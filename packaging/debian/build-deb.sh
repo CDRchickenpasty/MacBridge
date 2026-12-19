@@ -25,6 +25,7 @@ mkdir -p "$PKG/usr/bin" "$PKG/usr/lib/macbridge" "$PKG/usr/share/doc/macbridge" 
 install -Dm755 "$ROOT/build/mb-loader" "$PKG/usr/lib/macbridge/mb-loader"
 install -Dm755 "$ROOT/macbridge" "$PKG/usr/bin/macbridge"
 # patch macbridge to find loader + VERSION beside it in /usr/lib/macbridge
+# shellcheck disable=SC2016 # intentional: pattern for sed, not shell expansion
 sed -i 's|SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE\[0\]}")")" && pwd)"|SCRIPT_DIR="/usr/lib/macbridge"|' "$PKG/usr/bin/macbridge"
 install -Dm644 "$ROOT/VERSION" "$PKG/usr/lib/macbridge/VERSION"
 install -Dm644 "$ROOT/README.md" "$PKG/usr/share/doc/macbridge/README.md"

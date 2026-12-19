@@ -316,7 +316,7 @@ static int do_ldst(a64_cpu_t *c, uint32_t insn, uint64_t addr) {
     if (opc == 1) { /* LDR zero-extend */
         uint64_t v;
         if (load_bytes(c, addr, nb, &v, 0) != 0) return -1;
-        wr_reg(c, rt, size == 3 ? v : v, size == 3 ? 1 : 0);
+        wr_reg(c, rt, v, size == 3 ? 1 : 0);
         return 0;
     }
     if (opc == 2) { /* LDRSW / LDRSH etc sign-extend to 64 (or 32) */

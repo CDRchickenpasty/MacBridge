@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MacBridge — Apple Silicon compatibility layer for x86-64 Linux</title>
+<meta name="description" content="An experimental Apple Silicon compatibility layer for x86-64 Linux: ARM64 dynamic binary translation plus macOS API reimplementation. No VM, no macOS install.">
+<style>
+:root{--navy:#060d1f;--navy2:#0b1730;--blue:#2f8cff;--blue2:#5aa9ff;--text:#e8eefc;--muted:#9fb0d0;--line:#1c2b4a;--ok:#3ad29f;--warn:#ffb020;--pl:#7c8db0}
+*{box-sizing:border-box}body{margin:0;background:var(--navy);color:var(--text);font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,Inter,sans-serif}
+a{color:var(--blue2);text-decoration:none}a:hover{text-decoration:underline}
+.wrap{max-width:1000px;margin:0 auto;padding:0 20px}
+header{background:radial-gradient(900px 300px at 50% -60px,rgba(47,140,255,.28),transparent),linear-gradient(180deg,var(--navy2),var(--navy));border-bottom:1px solid var(--line);padding:32px 0 40px;text-align:center}
+.logo{width:96px;height:96px}
+h1{font-size:2.6rem;margin:8px 0 4px;letter-spacing:-.02em}
+h2{font-size:1.4rem;margin:0 0 12px}
+p.tag{color:var(--muted);max-width:760px;margin:0 auto 18px}
+.badges{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin:14px 0}
+.badges img{height:20px}
+.btn{display:inline-block;background:var(--blue);color:#fff;padding:10px 18px;border-radius:8px;font-weight:600;margin:4px}
+.btn:hover{background:#4b9bff;text-decoration:none}.btn.ghost{background:transparent;border:1px solid var(--line);color:var(--text)}
+section{padding:34px 0;border-bottom:1px solid var(--line)}
+pre.code{background:#030814;border:1px solid var(--line);border-radius:10px;padding:14px 16px;overflow:auto;position:relative}
+pre.code code{color:#cfe2ff;font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.copy{position:absolute;top:8px;right:8px;background:#13233f;border:1px solid var(--line);color:var(--muted);border-radius:6px;padding:4px 8px;cursor:pointer;font-size:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.card{background:var(--navy2);border:1px solid var(--line);border-radius:12px;padding:16px}
+.card h3{margin:0 0 6px;font-size:1rem}
+.status{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);margin-right:6px}
+.status.w{color:var(--ok);border-color:#1f6a55}.status.e{color:var(--warn);border-color:#6b5215}.status.u{color:var(--muted)}.status.p{color:var(--pl)}
+table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid var(--line);padding:8px;text-align:left;vertical-align:top}
+footer{padding:28px 0;color:var(--muted);font-size:14px;text-align:center}
+.faq dt{font-weight:600;margin-top:14px}.faq dd{margin:4px 0 0;color:var(--muted)}
+code.inline{background:#13233f;padding:1px 6px;border-radius:4px}
+</style>
+</head>
+<body>
+<header class="wrap">
+  <img class="logo" src="assets/logo.svg" alt="MacBridge logo">
+  <h1>MacBridge</h1>
+  <p class="tag">An experimental Apple Silicon compatibility layer for x86-64 Linux, combining ARM64 dynamic binary translation with macOS API reimplementation. No virtual machine, no macOS installation.</p>
+  <div class="badges">
+    <img alt="Release" src="https://img.shields.io/github/v/release/CDRchickenpasty/MacBridge?include_prereleases&sort=semver&label=release&color=2f8cff">
+    <img alt="CI" src="https://img.shields.io/github/actions/workflow/status/CDRchickenpasty/MacBridge/ci.yml?branch=main&label=build">
+    <img alt="License" src="https://img.shields.io/github/license/CDRchickenpasty/MacBridge?color=2f8cff">
+    <img alt="Status" src="https://img.shields.io/badge/status-early%20experimental-ffb020">
+  </div>
+  <a class="btn" href="https://github.com/CDRchickenpasty/MacBridge/releases">Download</a>
+  <a class="btn ghost" href="https://github.com/CDRchickenpasty/MacBridge">View on GitHub</a>
+</header>
+<main>
+<div class="wrap">
+  <section id="install">
+    <h2>Install</h2>
+    <pre class="code"><button class="copy" data-target="inst">Copy</button><code id="inst">curl -fL https://raw.githubusercontent.com/CDRchickenpasty/MacBridge/main/install.sh -o macbridge-install.sh
+bash macbridge-install.sh</code></pre>
+    <p><label for="dist">Distribution:</label>
+      <select id="dist">
+        <option>Ubuntu / Debian (.deb)</option>
+        <option>Arch Linux (PKGBUILD)</option>
+        <option>Portable tarball</option>
+        <option>From source</option>
+      </select>
+      <span id="distcmd" class="inline"></span>
+    </p>
+  </section>
+
+  <section id="what">
+    <h2>What is MacBridge?</h2>
+    <p>MacBridge aims to run <strong>Apple Silicon (ARM64) macOS applications</strong> on ordinary <strong>x86-64 Linux</strong> as native Linux processes — Wine-style, but for macOS on the opposite CPU architecture. Guest ARM64 Mach-O code is decoded/translated in userspace, Darwin syscalls are translated to Linux, and macOS libSystem APIs are reimplemented as host shims.</p>
+    <div class="card" style="margin-top:12px">
+      <span class="status w">Working</span><span class="status e">Experimental</span><span class="status u">Untested</span><span class="status p">Planned</span>
+      <p style="margin:8px 0 0;color:var(--muted)">Nothing is advertised as working until it is verified by CI on the target architecture. See the repo's STATUS.md and COMPATIBILITY.md.</p>
+    </div>
+  </section>
+
+  <section id="features">
+    <h2>Features</h2>
+    <div class="grid">
+      <div class="card"><h3>ARM64 Mach-O loader</h3><p>Parses 64-bit ARM64 Mach-O and fat binaries, selects the Apple Silicon slice, maps segments at preferred addresses with MAP_FIXED_NOREPLACE.</p></div>
+      <div class="card"><h3>AArch64 execution engine</h3><p>Userspace decoder/interpreter of ARM64 user instructions with NZCV flags, branches, loads/stores, and Darwin syscall dispatch. x86-64 block recompilation is planned.</p></div>
+      <div class="card"><h3>Darwin compatibility</h3><p>ptrace-based translation of direct Darwin syscalls (exit, read, write, open, mmap, stat, ...) with flag, errno and struct layouts.</p></div>
+      <div class="card"><h3>dyld linking</h3><p>Rebase/bind/lazy/weak opcodes, chained fixups (PTR_64 / PTR_64_OFFSET), export tries, dylib loading and missing-symbol diagnostics.</p></div>
+      <div class="card"><h3>libSystem shims</h3><p>Host implementations of ~110 libSystem symbols (stdio, malloc, strings, time, file I/O) callable from guest code.</p></div>
+      <div class="card"><h3>Linux distribution support</h3><p>Ubuntu, Debian, Arch Linux and derivatives via capability detection and APT/Pacman backends.</p></div>
+    </div>
+  </section>
+
+  <section id="compat">
+    <h2>Compatibility snapshot</h2>
+    <table>
+      <tr><th>Component</th><th>Status</th></tr>
+      <tr><td>ARM64 Mach-O parsing / mapping</td><td><span class="status e">Experimental</span></td></tr>
+      <tr><td>ARM64 basic instruction engine (fixtures)</td><td><span class="status e">Experimental</span></td></tr>
+      <tr><td>Darwin syscall translation</td><td><span class="status e">Experimental</span></td></tr>
+      <tr><td>dyld bind / chained fixups</td><td><span class="status e">Experimental</span></td></tr>
+      <tr><td>libSystem shims (~110 symbols)</td><td><span class="status e">Experimental</span></td></tr>
+      <tr><td>x86-64 Mach-O execution</td><td><span class="status p">Not supported (out of scope)</span></td></tr>
+      <tr><td>Objective-C / Foundation / AppKit</td><td><span class="status p">Planned</span></td></tr>
+      <tr><td>Metal → Vulkan translation</td><td><span class="status p">Planned</span></td></tr>
+      <tr><td>Real-world macOS apps</td><td><span class="status u">Untested</span></td></tr>
+    </table>
+  </section>
+
+  <section id="usage">
+    <h2>Usage</h2>
+    <pre class="code"><button class="copy" data-target="use">Copy</button><code id="use">macbridge run Example.app
+macbridge run ./some-arm64-macho-binary
+macbridge install Example.dmg
+macbridge list
+macbridge doctor
+macbridge test
+macbridge config
+macbridge update
+macbridge uninstall</code></pre>
+  </section>
+
+  <section id="faq" class="faq">
+    <h2>FAQ</h2>
+    <dl>
+      <dt>Does it run Intel Mac apps?</dt><dd>No. MacBridge targets Apple Silicon (ARM64) macOS executables only; x86-64 Mach-O images are rejected with an explicit architecture error.</dd>
+      <dt>Does it need a VM or macOS install?</dt><dd>No virtual machine, no guest kernel, no macOS installation and no Apple hardware. It runs guest code as a Linux process.</dd>
+      <dt>Is it usable for real apps yet?</dt><dd>Not realistically. Only the documented loader/engine/shim subset exists; Objective-C, Foundation, AppKit and Metal are planned.</dd>
+      <dt>Where are release downloads?</dt><dd>On the <a href="https://github.com/CDRchickenpasty/MacBridge/releases">Releases page</a>. Experimental builds may be pre-releases; artifacts appear there when CI publishes them.</dd>
+      <dt>How do I report an app compatibility issue?</dt><dd>Open an issue using the application compatibility template on GitHub.</dd>
+    </dl>
+  </section>
+
+  <section id="trouble">
+    <h2>Troubleshooting</h2>
+    <ul>
+      <li><strong>Exit 125</strong> — non-ARM64 Mach-O (x86-64) or universal binary without an arm64 slice.</li>
+      <li><strong>Exit 126</strong> — malformed Mach-O or preferred virtual address range unavailable; rerun with <code class="inline">--verbose</code>.</li>
+      <li><strong>Exit 123</strong> — unresolved imported symbols; the loader lists them.</li>
+      <li><strong>Exit 124</strong> — invalid/missing entry point.</li>
+      <li><strong>Build issues</strong> — install <code class="inline">gcc</code>, <code class="inline">make</code>, <code class="inline">python3</code>, then run <code class="inline">make test</code>.</li>
+    </ul>
+  </section>
+</div>
+</main>
+<footer>
+  <p>MacBridge is an independent open-source project (MIT) and is not affiliated with or endorsed by Apple Inc. <a href="https://github.com/CDRchickenpasty/MacBridge">github.com/CDRchickenpasty/MacBridge</a></p>
+</footer>
+<script>
+const d=document.getElementById('dist'),c=document.getElementById('distcmd');
+const cmds={
+ 'Ubuntu / Debian (.deb)':'sudo apt install ./macbridge_<version>_amd64.deb',
+ 'Arch Linux (PKGBUILD)':'cd packaging/arch && makepkg -si',
+ 'Portable tarball':'tar -xzf macbridge-<version>-linux-x86_64.tar.gz && cd macbridge-<version> && make && bash install.sh',
+ 'From source':'git clone https://github.com/CDRchickenpasty/MacBridge && cd MacBridge && make && make test && bash install.sh'
+};
+function upd(){c.textContent=cmds[d.value]}d.onchange=upd;upd();
+document.querySelectorAll('.copy').forEach(b=>b.onclick=()=>{
+ const t=document.getElementById(b.dataset.target).textContent;
+ navigator.clipboard&&navigator.clipboard.writeText(t).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1200)});
+});
+</script>
+</body>
+</html>

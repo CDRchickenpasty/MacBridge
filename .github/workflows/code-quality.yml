@@ -28,6 +28,6 @@ jobs:
       - name: cppcheck
         run: |
           cppcheck --enable=warning,performance --error-exitcode=1 --suppress=missingIncludeSystem \
-            --inline-suppr -I src src/macho.c src/dyld.c src/shims.c src/darwin_syscall.c src/main.c
+            --inline-suppr -I src src/macho.c src/dyld.c src/shims.c src/darwin_syscall.c src/arm64.c src/main.c
       - name: Tests
         run: make test

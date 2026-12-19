@@ -47,7 +47,7 @@ struct mb_syscall_info {
 
 typedef struct {
     uint64_t darwin;
-    int linux;
+    int linux_nr;
     int argkind;
     const char *name;
 } sys_map_t;
@@ -82,7 +82,7 @@ int mb_darwin_syscall_to_linux(uint64_t darwin_nr, int *argkind) {
     for (size_t i = 0; i < sizeof(g_sysmap) / sizeof(g_sysmap[0]); i++) {
         if (g_sysmap[i].darwin == darwin_nr) {
             if (argkind) *argkind = g_sysmap[i].argkind;
-            return g_sysmap[i].linux;
+            return g_sysmap[i].linux_nr;
         }
     }
     return -1;
@@ -322,6 +322,7 @@ int mb_ptrace_run(pid_t pid, int *exit_code, char *err, size_t errlen) {
                     if (getregs(pid, &r) != 0) continue;
                     tracked = 1;
                     tracked_argkind = kind;
+                    (void)tracked_argkind;
                     tracked_stat_pending = 0;
                     if (linux_nr < 0) {
                         tracked_unsupported = 1;

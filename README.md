@@ -3,7 +3,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
-    <img alt="MacBridge — a native macOS compatibility layer for Linux" src="assets/banner-light.svg" width="860">
+    <img alt="MacBridge — an Apple Silicon compatibility layer for x86-64 Linux" src="assets/banner-light.svg" width="860">
   </picture>
 </p>
 
@@ -11,11 +11,12 @@
   <a href="https://github.com/CDRchickenpasty/MacBridge/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/CDRchickenpasty/MacBridge?include_prereleases&sort=semver&label=release&color=0b63ff"></a>
   <a href="https://github.com/CDRchickenpasty/MacBridge/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/CDRchickenpasty/MacBridge/ci.yml?branch=main&label=build"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/CDRchickenpasty/MacBridge?color=0b63ff"></a>
-  <img alt="Architecture" src="https://img.shields.io/badge/arch-x86--64-0b63ff">
+  <img alt="Host architecture" src="https://img.shields.io/badge/host-x86--64-0b63ff">
+  <img alt="Guest architecture" src="https://img.shields.io/badge/guest-ARM64%20(Apple%20Silicon)-0b63ff">
   <img alt="Status" src="https://img.shields.io/badge/status-experimental%20%2F%20early-ffb020">
 </p>
 
-<p align="center"><b>Run compatible x86-64 macOS (Mach-O) applications directly on Linux — no VM, no macOS installation, no emulation of a whole computer.</b></p>
+<p align="center"><b>Run Apple Silicon (ARM64) macOS applications on x86-64 Linux — no VM, no macOS installation, no guest kernel, no Apple hardware.</b></p>
 
 ---
 
@@ -28,69 +29,86 @@ bash macbridge-install.sh
 
 Or from a source checkout: `git clone https://github.com/CDRchickenpasty/MacBridge && cd MacBridge && bash install.sh`.
 
-> **Status: v0.1.0-alpha.1, early experimental software.** Loader, shims and
-> generated test fixtures exist; CI generates, builds and tests them on
-> Ubuntu, Debian and Arch. Most real-world macOS applications are **not**
+> **Status: early experimental software.** This project is at the start of a
+> multi-year effort. The ARM64 Mach-O loader, AArch64 userspace engine and
+> Darwin/libSystem foundations exist and are exercised by generated fixtures in
+> CI on Ubuntu, Debian and Arch. Most real-world macOS applications are **not**
 > expected to run yet — see [Functionality status](#functionality-status).
 
 ## What is MacBridge?
 
-MacBridge is a userspace compatibility layer for macOS applications on
-x86-64 Linux, built on the Wine model. It parses Mach-O executables, maps
-them at macOS's preferred virtual addresses, resolves imports against host
-libSystem shims, translates direct Darwin system calls, and lets x86-64
-macOS code run natively as an ordinary Linux process.
+MacBridge is a userspace compatibility layer for **Apple Silicon macOS
+applications** on **x86-64 Linux**, built on the Wine model plus a reverse
+Rosetta-style CPU translator:
+
+```
+ARM64 macOS app (.app / ARM64 Mach-O / universal binary)
+        │  load ARM64 slice, map segments
+        ▼
+ARM64 → x86-64 userspace binary translation engine
+        │  AArch64 instruction decoder / execution (JIT planned)
+        ▼
+Darwin / macOS compatibility layer
+        │  Darwin syscalls → Linux; libSystem / dyld / frameworks
+        ▼
+Native Linux system services (kernel, Wayland/X11, Vulkan) on x86-64 hardware
+```
 
 | | Virtual machine | Whole-Mac emulation | **MacBridge** |
 |---|---|---|---|
 | Guest kernel | Yes | Yes | **No** |
 | macOS installation | Required | Required | **No** |
 | Apple proprietary files | Usually | Yes | **No** |
-| CPU path | Host | Software | **Native x86-64** |
+| CPU path | Host | Full system | **ARM64 userspace translation → x86-64** |
+| Intel Mac support | — | — | **Out of scope (target is Apple Silicon)** |
 | Process | Guest OS | Emulator | **One Linux process per app** |
 
 ## Functionality status
 
+Legend: **Working** = verified by CI; **Experimental** = implemented, fixture-tested in CI, not yet verified on real apps; **Untested**; **Planned**.
+
 | Area | Status | Notes |
 |---|---|---|
-| Mach-O parser (64-bit, fat) | **Implemented** | x86-64 slice selected; malformed inputs rejected |
-| Segment mapping (`MAP_FIXED_NOREPLACE`) | **Implemented** | no host mapping clobbering |
-| `LC_MAIN` entry | **Implemented** | Darwin `_start` ABI: argc/argv/envp/apple |
-| `LC_UNIXTHREAD` entry | **Implemented** | full `x86_THREAD_STATE64` restore |
-| dyld rebase / bind / lazy / weak opcodes | **Implemented** | pointer + absolute32 types |
-| Chained fixups (`PTR_64`, `PTR_64_OFFSET`) | **Implemented** | other formats report an error |
-| Export trie, dylib loading (`DYLD_LIBRARY_PATH`) | **Implemented** | libSystem via shims |
-| Darwin direct syscalls (exit, read, write, open, close, getpid, access, mmap, munmap, mprotect, lseek, stat/fstat/lstat(+64)) | **Implemented** | ptrace translation; unknown = ENOSYS |
-| libSystem shims (~110 symbols) | **Implemented** | file I/O, malloc, strings, stdio, stdlib, time |
-| Generated fixtures + regression tests | **Implemented** | `make test`; CI runs on Ubuntu, Debian, Arch |
-| Real-world macOS CLI apps | **Untested / partial** | compatibility table is mostly "unknown" |
-| Objective-C / Foundation | **Planned** | Milestone 5 |
+| ARM64 Mach-O parser (64-bit, fat) | **Experimental** | arm64 slice selected; x86-64-only images rejected (`MB_ERR_ARCH`) |
+| Segment mapping (`MAP_FIXED_NOREPLACE`) | **Experimental** | preferred vmaddrs; no host mapping clobbering |
+| `LC_MAIN` entry (ARM64) | **Experimental** | Darwin `_start` ABI in x0–x3, LR sentinel return |
+| `LC_UNIXTHREAD` (`ARM_THREAD_STATE64`) | **Experimental** | full GRP/SP/PC/CPSR restore |
+| AArch64 instruction engine | **Experimental** | userspace decoder: MOVZ/MOVN/MOVK, ADR/ADRP, ADD/SUB/logic, branches, LDR/STR/LDP/STP, MADD, SVC; NZCV flags |
+| ARM64 → x86-64 dynamic recompilation (block cache) | **Planned** | decoder is shared with the planned JIT |
+| Darwin direct syscalls (ARM64 `svc`) | **Experimental** | exit, read, write, open, close, getpid, access, mmap, munmap, mprotect, lseek, stat/fstat/lstat(+64); unknown = ENOSYS |
+| dyld rebase / bind / lazy / weak opcodes | **Experimental** | pointer + absolute32 types |
+| Chained fixups (`PTR_64`, `PTR_64_OFFSET`) | **Experimental** | other formats report an error |
+| Export trie, dylib loading (`DYLD_LIBRARY_PATH`) | **Experimental** | libSystem via shims |
+| libSystem shims (~110 symbols) | **Experimental** | file I/O, malloc, strings, stdio, stdlib, time |
+| Generated ARM64 fixtures + regression tests | **Working (CI)** | `make test` across Ubuntu 22.04/24.04, Debian 12/13, Arch; gcc + clang |
+| Real-world Apple Silicon macOS apps | **Untested** | compatibility table is mostly "unknown" |
+| Objective-C runtime / Foundation | **Planned** | Milestone 5 |
 | AppKit / native GUI | **Planned** | Milestone 6 |
-| ARM64 → x86-64 userspace translation | **Planned** | Milestone 7; arm64 Mach-O rejected (exit 125) |
 | Metal → Vulkan | **Planned** | Milestone 8 |
 | `.dmg` install | **Experimental** | requires 7-Zip; HFS+/APFS layout dependent |
 
 ## Quick usage
 
 ```bash
-macbridge run Example.app          # resolve Info.plist CFBundleExecutable, execute it
-macbridge run ./some-macho-binary  # run a Mach-O executable
+macbridge run Example.app          # resolve Info.plist CFBundleExecutable, execute its ARM64 binary
+macbridge run ./some-arm64-macho   # run an ARM64 Mach-O executable
 macbridge install Example.dmg      # extract .app(s) into the MacBridge prefix
 macbridge list                     # installed apps
 macbridge config                   # show config / prefix
 macbridge doctor                   # host + loader diagnostics
-macbridge test                     # loader regression suite
+macbridge test                     # loader/engine regression suite
 macbridge uninstall                # remove launcher (keeps apps unless --purge)
 ```
 
 Or drive the loader directly:
 
 ```bash
-./build/mb-loader tests/fixtures/exit42_main ; echo $?   # 42
+./build/mb-loader tests/fixtures/exit42_main ; echo $?   # 42 (ARM64 code executed on x86-64)
+./build/mb-loader tests/fixtures/hello_chain             # Hello, world!
 ./build/mb-loader --dry-run --verbose tests/fixtures/hello_chain
 ```
 
-**Loader exit codes:** 126 malformed/unmappable · 125 unsupported arch ·
+**Loader exit codes:** 126 malformed/unmappable · 125 unsupported arch (x86-64 Mach-O) ·
 124 bad entry · 123 unresolved symbols · otherwise the guest process's own
 exit status.
 
@@ -98,16 +116,14 @@ exit status.
 
 ```mermaid
 flowchart TD
-    A["macOS Mach-O (.app / CLI / dylib / fat)"] --> B["mb-loader: parse + validate"]
+    A["Apple Silicon macOS app<br/>(.app / ARM64 Mach-O / fat)"] --> B["mb-loader: parse + validate<br/>select ARM64 slice"]
     B --> C["map segments at preferred vmaddr<br/>MAP_FIXED_NOREPLACE"]
     C --> D["dyld link: rebase, bind, lazy, chained fixups,<br/>export trie, dylibs"]
-    D --> E["shims: libSystem-compatible host functions<br/>(_write, _malloc, _printf, ...)"]
-    E --> F["fork + ptrace child"]
-    F --> G["native x86-64 guest code"]
-    G -->|"direct Darwin syscall (rax >= 0x2000000)"| H["ptrace translator:<br/>number, flags, errno, struct stat64"]
-    G -->|"libSystem import"| E
-    H --> I["Linux kernel"]
-    E --> I
+    D --> E["ARM64 execution engine<br/>AArch64 decoder / translation"]
+    E -->|"direct Darwin syscall (svc, x16 = 0x2000000|nr)"| F["Darwin → Linux syscall translator:<br/>number, flags, errno, struct stat64"]
+    E -->|"bound libSystem import"| G["libSystem host shims<br/>(_write, _malloc, _printf, ...)"]
+    F --> H["Linux kernel"]
+    G --> H
 ```
 
 See [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -154,13 +170,16 @@ prefix for installed apps is `~/.local/share/macbridge/prefix/Applications`.
 
 ## Performance and limitations
 
-- Guest x86-64 code runs **natively**; overhead is the ptrace syscall
-  interception (direct Darwin syscalls) and the libSystem shim boundary.
-- No JIT/emulation overhead on x86-64; ARM64 binaries are **not** supported
-  (`MB_ERR_ARCH`, exit 125).
+- Guest ARM64 code is translated in userspace (decoder/execution engine today;
+  x86-64 block recompilation with caching is planned). Expect interpreter speed
+  until the JIT lands.
+- No Intel/x86-64 Mach-O backend (`MB_ERR_ARCH`, exit 125); the target is
+  Apple Silicon binaries only.
 - Only the libSystem shim surface in [COMPATIBILITY.md](COMPATIBILITY.md) is
   available; any other imported symbol produces an explicit unresolved-symbol
   list (exit 123). Missing APIs never return fake success.
+- The instruction engine covers a documented subset of AArch64; unknown
+  instructions report their opcode and PC.
 - No Objective-C runtime, no Foundation/AppKit, no Metal/CoreGraphics.
 - Real-world application coverage is essentially untested.
 
@@ -168,13 +187,13 @@ prefix for installed apps is `~/.local/share/macbridge/prefix/Applications`.
 
 | Milestone | Contents | Status |
 |---|---|---|
-| 1 | Native x86-64 Mach-O execution and exit codes | implemented (CI) |
-| 2 | Hello World via translated Darwin syscalls | implemented (CI) |
-| 3 | Dynamic linking, libSystem shims | in development |
-| 4 | Unmodified macOS CLI applications | in development |
+| 1 | ARM64 Mach-O loader + execution of a minimal ARM64 executable returns its exit code | implemented (CI) |
+| 2 | ARM64 "Hello World" using translated Darwin syscalls / libSystem | implemented (CI) |
+| 3 | ARM64 dynamic linking, libSystem shims | in development |
+| 4 | Unmodified ARM64 macOS CLI applications | in development |
 | 5 | Objective-C Foundation app | planned |
 | 6 | GUI app in a native Linux window | planned |
-| 7 | ARM64 → x86-64 userspace translation | planned |
+| 7 | ARM64 → x86-64 dynamic recompilation + block cache | planned (decoder exists) |
 | 8 | Wider frameworks, Metal→Vulkan | planned |
 
 See [ROADMAP.md](ROADMAP.md), [STATUS.md](STATUS.md), [TODO.md](TODO.md),
@@ -186,7 +205,7 @@ See [ROADMAP.md](ROADMAP.md), [STATUS.md](STATUS.md), [TODO.md](TODO.md),
 git clone https://github.com/CDRchickenpasty/MacBridge
 cd MacBridge
 make            # gcc -std=gnu11 -O2 -o build/mb-loader src/*.c
-make test       # generates fixtures, runs tests/run.sh
+make test       # generates ARM64 fixtures, runs tests/run.sh
 make CC=clang test
 ```
 
@@ -195,9 +214,9 @@ Requires: x86-64 Linux, GCC or Clang, GNU Make, Python 3.
 ## Troubleshooting
 
 - **`mb-loader` not built** — run `make`; or set `MB_LOADER=/path/to/mb-loader`.
+- **Exit 125** — x86-64 Mach-O or universal binary without an ARM64 slice (target is Apple Silicon).
 - **Exit 126** — malformed Mach-O or preferred address range already mapped. Run with `--verbose`.
-- **Exit 125** — arm64 slice only; ARM64 translation is Milestone 7.
-- **Exit 124** — no valid `LC_MAIN`/`LC_UNIXTHREAD` entry point.
+- **Exit 124** — no valid `LC_MAIN`/`ARM_THREAD_STATE64` entry point.
 - **Exit 123** — unresolved imports; missing symbols are printed.
 - **`macbridge run x.app` fails** — `Info.plist` lacks `CFBundleExecutable` or binary not executable.
 - **`macbridge install x.dmg` fails** — install 7-Zip (`p7zip-full` / `7zip`).

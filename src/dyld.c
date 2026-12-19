@@ -382,7 +382,7 @@ static int process_rebase_stream(mb_link_ctx_t *ctx, uint32_t off, uint32_t size
         uint8_t op = byte & 0xF0, imm = byte & 0x0F;
         switch (op) {
         case 0x00: return MB_OK; /* DONE */
-        case 0x10: type = imm; break;
+        case 0x10: type = imm; (void)type; break;
         case 0x20: { seg_index = imm; uint64_t v; if (read_uleb(b, size, &pos, &v)) { seterr(err, errlen, "bad rebase uleb"); return MB_ERR_FORMAT; } addr_off = v;
             if (seg_index >= ctx->img->nsegs) { seterr(err, errlen, "rebase segment %llu out of range", (unsigned long long)seg_index); return MB_ERR_FORMAT; }
             seg_valid = 1; break; }

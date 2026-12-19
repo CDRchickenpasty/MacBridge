@@ -151,8 +151,8 @@ mb_capabilities() {
   [[ -n ${DISPLAY:-} && $display == none ]] && display=x11
   [[ -n ${XDG_SESSION_TYPE:-} && $display == none ]] && display=$XDG_SESSION_TYPE
   # GPU by PCI vendor id (capability, independent of distro)
+  local v
   if command -v lspci >/dev/null 2>&1; then
-    local v
     v=$(lspci -nn 2>/dev/null | awk '/VGA compatible controller|3D controller/ {print}' | head -1)
     case "$v" in
       *10de*) gpu=nvidia ;; *1002*) gpu=amd ;; *8086*) gpu=intel ;;
@@ -191,7 +191,7 @@ EOF
 
 # Probe reflink support on the home filesystem with an 8 MiB temp copy.
 mb_reflink_supported() {
-  local d tmpdir
+  local tmpdir
   tmpdir=$(mktemp -d "${HOME:-/tmp}/.mb-reflink.XXXXXX" 2>/dev/null) || return 1
   dd if=/dev/zero of="$tmpdir/a" bs=1M count=8 status=none 2>/dev/null
   if cp --reflink=always "$tmpdir/a" "$tmpdir/b" 2>/dev/null; then rm -rf "$tmpdir"; return 0; fi
