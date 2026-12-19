@@ -1,0 +1,27 @@
+# Maintainer: CDRchickenpasty
+pkgname=macbridge
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Userspace macOS application compatibility layer for Linux (Mach-O loader, no VM)"
+arch=('x86_64')
+url="https://github.com/CDRchickenpasty/MacBridge"
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'python')
+makedepends=('gcc' 'make')
+optdepends=('p7zip: extract .dmg installers')
+source=()
+sha256sums=()
+
+package() {
+  # Build from the checkout this PKGBUILD lives in (../.. from packaging/arch)
+  local root="$(cd "${startdir}/../.." && pwd)"
+  make -C "$root" >/dev/null
+  install -Dm755 "$root/build/mb-loader" "$pkgdir/usr/lib/macbridge/mb-loader"
+  install -Dm755 "$root/macbridge" "$pkgdir/usr/lib/macbridge/macbridge"
+  sed -i 's|SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE\[0\]}")")" && pwd)"|SCRIPT_DIR="/usr/lib/macbridge"|' "$pkgdir/usr/lib/macbridge/macbridge"
+  install -Dm644 "$root/VERSION" "$pkgdir/usr/lib/macbridge/VERSION"
+  install -Dm755 "$root/uninstall.sh" "$pkgdir/usr/lib/macbridge/uninstall.sh"
+  install -Dm644 "$root/README.md" "$pkgdir/usr/share/doc/macbridge/README.md"
+  install -d "$pkgdir/usr/bin"
+  ln -s /usr/lib/macbridge/macbridge "$pkgdir/usr/bin/macbridge"
+}

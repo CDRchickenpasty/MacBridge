@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# MacBridge CLI — run x86-64 macOS (Mach-O) applications on Linux without a VM.
+# shellcheck shell=bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+MB_VERSION=$(cat "$SCRIPT_DIR/VERSION" 2>/dev/null || echo dev)
+LOADER="${MB_LOADER:-$SCRIPT_DIR/mb-loader}"
+[[ -x $LOADER ]] || LOADER="$SCRIPT_DIR/build/mb-loader"
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/macbridge"
+CONFIG_FILE="$CONFIG_DIR/config.env"
+PREFIX="${XDG_DATA_HOME:-$HOME/.local/share}/macbridge/prefix"
+APPS_DIR="$PREFIX/Applications"
+mkdir -p "$CONFIG_DIR" "$APPS_DIR"
+# shellcheck disable=SC1090
+[[ -r $CONFIG_FILE ]] && source "$CONFIG_FILE"
+
+die()  { echo "macbridge: error: $*" >&2; exit 1; }
+warn() { echo "macbridge: warning: $*" >&2; }
+say()  { echo "macbridge: $*"; }
+
+need_loader() {
+  [[ -x $LOADER ]] || die "mb-loader not built. Run: make (in the MacBridge source directory), or set MB_LOADER=/path/to/mb-loader"
+}
+
+# Resolve the executable inside a .app bundle via Info.plist (XML or binary).
+bundle_executable() {
+  local app=$1
+  python3 - "$app" <<'PY'
+import plistlib, sys, os
+app = sys.argv[1]
+plist = os.path.join(app, "Contents", "Info.plist")
+try:
+    with open(plist, "rb") as f:
+        info = plistlib.load(f)
+    exe = info.get("CFBundleExecutable")
+    if not exe:
+        print("", end="")
+    else:
+        print(os.path.join(app, "Contents", "MacOS", exe), end="")
+except Exception as e:
+    print("", end="")
+PY
+}
+
+cmd_run() {
+  local target=${1:-}
+  shift || true
+  [[ -n $target ]] || die "usage: macbridge run <Example.app | ./macho-binary> [args...]"
+  need_loader
+  if [[ -d $target && $target == *.app ]]; then
+    local exe; exe=$(bundle_executable "$target")
+    [[ -n $exe && -x $exe ]] || exe="$target/Contents/MacOS/$(basename "${target%.app}")"
+    [[ -x $exe ]] || die "cannot find executable in bundle $target (Info.plist CFBundleExecutable missing or not executable)"
+    exec "$LOADER" "$exe" "$@"
+  elif [[ -f $target ]]; then
+    exec "$LOADER" "$target" "$@"
+  else
+    die "not found: $target"
+  fi
+}
+
+# Install a .app directory or a .dmg (needs 7z from p7zip/7zip for DMG extraction).
+cmd_install() {
+  local src=${1:-}
+  [[ -n $src ]] || die "usage: macbridge install <Example.app | Example.dmg>"
+  [[ -e $src ]] || die "not found: $src"
+  if [[ -d $src && $src == *.app ]]; then
+    cp -a "$src" "$APPS_DIR/" || die "copy failed"
+    say "Installed $(basename "$src") into $APPS_DIR"
+    return 0
+  fi
+  if [[ $src == *.dmg ]]; then
+    local sevenzip=""
+    for c in 7z 7zz 7za; do command -v $c >/dev/null 2>&1 && { sevenzip=$c; break; }; done
+    [[ -n $sevenzip ]] || die "DMG extraction needs 7-Zip (Ubuntu/Debian: p7zip-full, Arch: 7zip). Install it, then retry."
+    local tmp; tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' RETURN
+    say "Extracting $src with $sevenzip (DMG/HFS+) ..."
+    "$sevenzip" x -y -o"$tmp/outer" "$src" >/dev/null 2>&1 || die "7z failed to open $src (is this a UDIF DMG?)"
+    local hfs; hfs=$(find "$tmp/outer" -maxdepth 1 -type f \( -name '*.hfs' -o -name '*.hfsplus' \) | head -1)
+    local app=""
+    if [[ -n $hfs ]]; then
+      "$sevenzip" x -y -o"$tmp/root" "$hfs" >/dev/null 2>&1 || die "7z failed to extract the HFS+ image inside the DMG"
+      app=$(find "$tmp/root" -maxdepth 4 -type d -name '*.app' | head -1)
+    else
+      app=$(find "$tmp/outer" -maxdepth 4 -type d -name '*.app' | head -1)
+    fi
+    [[ -n $app ]] || die "no .app bundle found inside $src"
+    cp -a "$app" "$APPS_DIR/" || die "copy failed"
+    say "Installed $(basename "$app") into $APPS_DIR"
+    return 0
+  fi
+  die "unsupported installer type: $src (expected .app or .dmg)"
+}
+
+cmd_list() {
+  echo "Installed applications ($APPS_DIR):"
+  local found=0
+  for app in "$APPS_DIR"/*.app; do
+    [[ -d $app ]] || continue
+    basename "$app"; found=1
+  done
+  [[ $found == 1 ]] || echo "  (none — use: macbridge install Example.dmg)"
+}
+
+cmd_config() {
+  local sub=${1:-show}
+  case "$sub" in
+    show|"")
+      echo "config:   $CONFIG_FILE"
+      echo "prefix:   $PREFIX"
+      echo "loader:   $LOADER"
+      [[ -r $CONFIG_FILE ]] && cat "$CONFIG_FILE" || echo "(no settings saved)"
+      ;;
+    set)
+      shift; [[ $# -eq 2 ]] || die "usage: macbridge config set KEY VALUE"
+      grep -v "^$1=" "$CONFIG_FILE" 2>/dev/null > "$CONFIG_FILE.tmp" || true
+      echo "$1=$2" >> "$CONFIG_FILE.tmp"; mv "$CONFIG_FILE.tmp" "$CONFIG_FILE"
+      say "saved $1=$2"
+      ;;
+    *) die "usage: macbridge config [show|set KEY VALUE]" ;;
+  esac
+}
+
+cmd_doctor() {
+  echo "MacBridge $MB_VERSION"
+  echo "loader: $LOADER $([[ -x $LOADER ]] && echo "(present)" || echo "(MISSING — run: make)")"
+  [[ -x $LOADER ]] && echo "built: $(stat -c '%y' "$LOADER" 2>/dev/null || true)"
+  echo "--- host capabilities"
+  if [[ -r "$SCRIPT_DIR/lib/common.sh" ]]; then
+    # shellcheck source=lib/common.sh
+    source "$SCRIPT_DIR/lib/common.sh"
+    mb_capabilities
+  fi
+  echo "--- loader self check"
+  if [[ -x $LOADER && -x $SCRIPT_DIR/tests/run.sh ]]; then
+    (cd "$SCRIPT_DIR" && bash tests/run.sh --build-only >/dev/null 2>&1) && echo "tests build: ok" || echo "tests build: check 'make test'"
+  fi
+  echo "--- prefix"
+  echo "apps dir: $APPS_DIR ($(find "$APPS_DIR" -maxdepth 1 -name '*.app' 2>/dev/null | wc -l) app bundles)"
+  echo "--- arch"
+  echo "host: $(uname -m); executable x86-64 Mach-O: yes; arm64 Mach-O: not yet (Milestone 7)"
+}
+
+cmd_test() {
+  local tests="$SCRIPT_DIR/tests/run.sh"
+  if [[ ! -f $tests && -f "$(dirname "$SCRIPT_DIR")/tests/run.sh" ]]; then
+    tests="$(dirname "$SCRIPT_DIR")/tests/run.sh"
+  fi
+  [[ -f $tests ]] || die "tests/run.sh not found; run from the source tree"
+  bash "$tests" "$@"
+}
+
+cmd_update() {
+  say "Update: pull the MacBridge source, then run 'make' and 'bash install.sh' again."
+}
+
+cmd_uninstall() {
+  local u="$SCRIPT_DIR/uninstall.sh"
+  [[ -f $u ]] || u="$(dirname "$SCRIPT_DIR")/uninstall.sh"
+  exec bash "$u" "$@"
+}
+
+usage() {
+  cat <<EOF
+macbridge $MB_VERSION — run x86-64 macOS (Mach-O) apps on Linux (userspace, no VM)
+
+Usage: macbridge <command> [args]
+  run <Example.app|macho-binary> [args...]   execute a Mach-O executable natively
+  install <Example.app|Example.dmg>          install an app into the MacBridge prefix
+  list                                       list installed apps
+  config [show | set KEY VALUE]              show/edit MacBridge configuration
+  doctor                                     host + loader diagnostics
+  test                                       run the loader regression tests
+  update                                     update instructions (re-pull + make)
+  uninstall [--purge]                        remove MacBridge
+  version
+EOF
+}
+
+main() {
+  [[ $# -gt 0 ]] || { usage; exit 2; }
+  local cmd=$1; shift
+  case "$cmd" in
+    run) cmd_run "$@" ;;
+    install) cmd_install "$@" ;;
+    list) cmd_list ;;
+    config) cmd_config "$@" ;;
+    doctor) cmd_doctor ;;
+    test) cmd_test "$@" ;;
+    update) cmd_update ;;
+    uninstall) cmd_uninstall "$@" ;;
+    version|--version|-V) echo "macbridge $MB_VERSION" ;;
+    help|-h|--help) usage ;;
+    *) usage >&2; die "unknown command: $cmd" ;;
+  esac
+}
+main "$@"

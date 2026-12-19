@@ -1,0 +1,9 @@
+build/
+tests/fixtures/
+*.o
+__pycache__/
+*.pyc
+*.deb
+*.pkg.tar.*
+dist/
+.DS_Store

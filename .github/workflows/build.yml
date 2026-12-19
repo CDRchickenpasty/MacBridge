@@ -1,0 +1,68 @@
+name: Build packages
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    name: Build release artifacts (x86-64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Build + test + package in Ubuntu 24.04 container
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" ubuntu:24.04 bash -lc '
+            set -euo pipefail
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y --no-install-recommends make python3 gcc ca-certificates dpkg-dev >/dev/null
+            cp -r /src /tmp/m && cd /tmp/m
+            make
+            make test
+            bash packaging/build-tarball.sh --out /out
+            bash packaging/debian/build-deb.sh --out /out
+          ' 2>&1 | tee build.log
+
+      - name: Build Arch package
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" archlinux:latest bash -lc '
+            set -euo pipefail
+            pacman -Sy --noconfirm --needed base-devel gcc make python git >/dev/null
+            useradd -m builder
+            cp -r /src /tmp/m && chown -R builder:builder /tmp/m
+            su builder -c "cd /tmp/m/packaging/arch && makepkg -f --nodeps --noconfirm"
+            cp /tmp/m/packaging/arch/*.pkg.tar.* /out/
+          ' 2>&1 | tee -a build.log
+
+      - name: Checksums
+        run: |
+          cd dist
+          rm -f SHA256SUMS
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: macbridge-packages
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload failure log
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: package-failure-log
+          path: build.log
+          retention-days: 14

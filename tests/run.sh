@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# MacBridge loader regression tests (unit tests + end-to-end fixtures).
+# Requires: Linux x86-64, gcc, python3. Does not require root.
+# Usage: bash tests/run.sh [--build-only]
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BUILD="$HERE/build"
+FIX="$HERE/tests/fixtures"
+BIN="$BUILD/mb-loader"
+
+PASS=0 FAIL=0 SKIP=0
+ok()   { echo "PASS: $*"; PASS=$((PASS+1)); }
+bad()  { echo "FAIL: $*"; FAIL=$((FAIL+1)); }
+skip() { echo "SKIP: $*"; SKIP=$((SKIP+1)); }
+
+is_x86_64() { [[ $(uname -m) == x86_64 ]]; }
+
+build() {
+  mkdir -p "$BUILD"
+  gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
+      -o "$BIN" \
+      "$HERE/src/macho.c" "$HERE/src/dyld.c" "$HERE/src/shims.c" \
+      "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" "$HERE/src/main.c" \
+      || return 1
+  return 0
+}
+
+if ! build; then
+  echo "FAIL: build mb-loader"
+  exit 1
+fi
+ok "build mb-loader"
+
+python3 "$HERE/scripts/gen-fixtures.py" "$FIX" >/dev/null || { echo "FAIL: generate fixtures"; exit 1; }
+ok "generate fixtures"
+
+if [[ ${1:-} == --build-only ]]; then
+  echo "build-only: done"; exit 0
+fi
+
+# run_expect NAME EXPECTED_RC ARGS...
+run_expect() {
+  local name=$1 exp=$2; shift 2
+  local out rc
+  out=$("$BIN" "$@" 2>&1); rc=$?
+  if [[ $rc == "$exp" ]]; then
+    ok "$name (rc=$rc)"
+  else
+    bad "$name: expected rc $exp, got $rc; output: $out"
+  fi
+}
+
+run_output() {
+  local name=$1 exp=$2; shift 2
+  local out rc
+  out=$("$BIN" "$@" 2>&1); rc=$?
+  if [[ $rc == 0 && $out == *"$exp"* ]]; then
+    ok "$name"
+  else
+    bad "$name: rc=$rc, wanted output containing '$exp', got: $out"
+  fi
+}
+
+if ! is_x86_64; then
+  skip "execution tests need x86_64 host (arch is $(uname -m)); only parser tests below"
+fi
+
+# ---- parser / loader diagnostics (arch-independent where possible)
+run_expect "bad magic -> 126" 126 "$FIX/bad_magic"
+run_expect "truncated header -> 126" 126 "$FIX/truncated_header"
+run_expect "bad LC size -> 126" 126 "$FIX/bad_lc_size"
+run_expect "entry outside segment -> 124" 124 "$FIX/entry_outside"
+run_expect "no entry point -> 124" 124 "$FIX/no_entry"
+run_expect "x86-64-only image -> 125 (arch, not target)" 125 "$FIX/x86_only"
+run_expect "missing symbol -> 123" 123 "$FIX/missing_symbol"
+
+if is_x86_64; then
+  # ---- ARM64 Mach-O execution via the AArch64 engine on x86-64
+  run_expect "exit0_main (arm64) returns 0" 0 "$FIX/exit0_main"
+  run_expect "exit42_main (arm64) returns 42" 42 "$FIX/exit42_main"
+  run_expect "exit123_main (arm64) returns 123" 123 "$FIX/exit123_main"
+  run_expect "exit7_unixthread (arm64 svc exit) returns 7" 7 "$FIX/exit7_unixthread"
+  run_expect "exit99_unixthread (arm64 svc exit) returns 99" 99 "$FIX/exit99_unixthread"
+
+  # ---- bind opcodes + libSystem shims
+  run_output "hello_bind prints Hello, world!" "Hello, world!" "$FIX/hello_bind"
+  run_output "hello_chain (chained fixups) prints Hello, world!" "Hello, world!" "$FIX/hello_chain"
+
+  # ---- fat binary selects arm64 slice (x86 slice present but must be ignored)
+  run_output "fat_x86_and_arm selects arm64 slice" "Hello, world!" "$FIX/fat_x86_and_arm"
+
+  # ---- dry-run diagnostics
+  out=$("$BIN" --dry-run --verbose "$FIX/hello_bind" 2>&1); rc=$?
+  if [[ $rc == 0 && $out == *"LC_MAIN"* && $out == *"linked"* ]]; then
+    ok "dry-run reports LC_MAIN and linking"
+  else
+    bad "dry-run output unexpected: $out"
+  fi
+  out=$("$BIN" --dry-run --verbose "$FIX/exit7_unixthread" 2>&1); rc=$?
+  if [[ $rc == 0 && $out == *"LC_UNIXTHREAD"* ]]; then
+    ok "dry-run reports LC_UNIXTHREAD"
+  else
+    bad "dry-run LC_UNIXTHREAD output unexpected: $out"
+  fi
+
+  # ---- args reach the guest: hello_bind takes none; use exit code check with extra args
+  run_expect "extra args are passed (exit42_main with args)" 42 "$FIX/exit42_main" foo bar
+
+  # ---- chained fixups dry-run info
+  out=$("$BIN" --dry-run --verbose "$FIX/hello_chain" 2>&1); rc=$?
+  if [[ $rc == 0 && $out == *"chained"* ]]; then
+    ok "dry-run reports chained fixups"
+  else
+    bad "dry-run chained fixups output unexpected: $out"
+  fi
+
+  # ---- syscall translation: hello writes 14 bytes; check exact stdout only
+  out=$("$BIN" "$FIX/hello_bind" 2>/dev/null); rc=$?
+  if [[ $rc == 0 && $out == "Hello, world!" ]]; then
+    ok "hello_bind stdout exact"
+  else
+    bad "hello_bind stdout unexpected (rc=$rc): '$out'"
+  fi
+fi
+
+echo
+echo "Passed: $PASS  Failed: $FAIL  Skipped: $SKIP"
+[[ $FAIL -eq 0 ]]

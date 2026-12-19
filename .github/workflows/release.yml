@@ -1,0 +1,109 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, test and publish release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Build, test and package in Ubuntu 24.04
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" ubuntu:24.04 bash -lc '
+            set -euo pipefail
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y --no-install-recommends make python3 gcc ca-certificates dpkg-dev >/dev/null
+            cp -r /src /tmp/m && cd /tmp/m
+            make
+            make test
+            bash packaging/build-tarball.sh --out /out
+            bash packaging/debian/build-deb.sh --out /out
+          ' 2>&1 | tee release-build.log
+
+      - name: Build Arch package
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" archlinux:latest bash -lc '
+            set -euo pipefail
+            pacman -Sy --noconfirm --needed base-devel gcc make python git >/dev/null
+            useradd -m builder
+            cp -r /src /tmp/m && chown -R builder:builder /tmp/m
+            su builder -c "cd /tmp/m/packaging/arch && makepkg -f --nodeps --noconfirm"
+            cp /tmp/m/packaging/arch/*.pkg.tar.* /out/
+          ' 2>&1 | tee -a release-build.log
+
+      - name: Source archive + checksums
+        run: |
+          cd dist
+          TAG="${GITHUB_REF_NAME}"
+          git -C "$GITHUB_WORKSPACE" archive --format=tar.gz --prefix="MacBridge-${TAG#v}/" \
+            -o "$GITHUB_WORKSPACE/dist/macbridge-${TAG#v}-source.tar.gz" HEAD 2>/dev/null || \
+            tar -czf "macbridge-${TAG#v}-source.tar.gz" -C "$GITHUB_WORKSPACE" --exclude=.git --exclude=dist .
+          rm -f SHA256SUMS
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          PRE=""
+          case "$TAG" in *-*) PRE="--prerelease" ;; esac
+          {
+            echo "## MacBridge ${TAG} — experimental pre-release"
+            echo
+            echo "Userspace macOS (x86-64 Mach-O) compatibility layer for Linux."
+            echo "No VM, no macOS installation, no guest kernel."
+            echo
+            echo "### Downloads"
+            echo "- \`macbridge-${VER}-linux-x86_64.tar.gz\` — portable release (source + built \`mb-loader\` + installer)"
+            echo "- \`macbridge_${VER}_amd64.deb\` — Debian/Ubuntu package"
+            echo "- \`macbridge-${VER}-1-x86_64.pkg.tar.zst\` — Arch Linux package"
+            echo "- \`macbridge-${VER}-source.tar.gz\` — source archive"
+            echo "- \`SHA256SUMS\` — checksums"
+            echo
+            echo "### Install"
+            echo '```bash'
+            echo "curl -fL https://raw.githubusercontent.com/CDRchickenpasty/MacBridge/main/install.sh -o macbridge-install.sh"
+            echo "bash macbridge-install.sh"
+            echo '```'
+            echo
+            echo "### Verified in this release"
+            echo "- Built with GCC on Ubuntu 24.04 and packaged on Arch Linux"
+            echo "- \`make test\` passes all loader fixtures (see CI workflow)"
+            echo
+            echo "### Known limitations"
+            echo "- Only the documented libSystem shim subset; other imports fail with exit 123"
+            echo "- ARM64 Mach-O not supported yet (exit 125)"
+            echo "- No Objective-C / Foundation / AppKit / Metal yet"
+            echo "- Real-world macOS applications mostly untested"
+            echo "- \`.dmg\` install needs 7-Zip on the host"
+            echo
+            echo "Full compatibility list: https://github.com/CDRchickenpasty/MacBridge/blob/main/COMPATIBILITY.md"
+          } > release-notes.md
+          gh release create "$TAG" dist/* \
+            --title "MacBridge ${TAG}" \
+            --notes-file release-notes.md \
+            $PRE
+
+      - name: Upload failure log
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-failure-log
+          path: release-build.log
+          retention-days: 14

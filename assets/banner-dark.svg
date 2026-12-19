@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 200" width="860" height="200" role="img" aria-label="MacBridge">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#070d1c"/>
+      <stop offset="1" stop-color="#0e1e3c"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#2f7bff"/>
+      <stop offset="1" stop-color="#64e2ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="860" height="200" rx="18" fill="url(#bg)"/>
+  <g transform="translate(56 50)">
+    <path d="M0 50 C0 22 22 0 50 0 H74 V24 H50 C36 24 24 36 24 50 V76 H0 Z" fill="url(#accent)"/>
+    <path d="M100 50 C100 78 78 100 50 100 H26 V76 H50 C64 76 76 64 76 50 V24 H100 Z" fill="#ffffff" opacity="0.92"/>
+    <rect x="43" y="43" width="14" height="14" rx="3" fill="#2f7bff"/>
+  </g>
+  <text x="196" y="94" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-weight="700" font-size="44" fill="#ffffff">MacBridge</text>
+  <text x="198" y="126" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="17" fill="#9fb4d8">A native macOS compatibility layer for Linux</text>
+  <text x="198" y="152" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#5f7fb3">Mach-O loader · dyld shim · libSystem shims · Darwin syscalls · x86-64 native</text>
+</svg>
