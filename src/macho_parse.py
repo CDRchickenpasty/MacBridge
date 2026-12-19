@@ -1,13 +1,16 @@
-/
- * macho_parse.py — standalone Mach-O/universal parser for tests and the compat database.
- * Uses only Python stdlib; mirrors src/macho.h so tests can run without compiling C.
- */
+#!/usr/bin/env python3
+"""macho_parse.py -- standalone Mach-O/universal parser for tests and the
+compatibility database. Uses only Python stdlib; mirrors src/macho.h so tests
+can run without compiling C.
+"""
 import struct
 import sys
 
 MH_MAGIC_64 = 0xfeedfacf
 FAT_MAGIC = 0xcafebabe
 FAT_MAGIC_64 = 0xcafebabf
+CPU_TYPE_X86_64 = 0x01000007
+CPU_TYPE_ARM64 = 0x0100000c
 LC_NAMES = {
     0x19: "LC_SEGMENT_64", 0x02: "LC_SYMTAB", 0x05: "LC_UNIXTHREAD",
     0x0c: "LC_LOAD_DYLIB", 0x80000018: "LC_LOAD_WEAK_DYLIB",
@@ -22,6 +25,7 @@ def parse(path):
     with open(path, "rb") as f:
         data = f.read()
     magic = struct.unpack("<I", data[:4])[0]
+    slices = None
     if magic in (FAT_MAGIC, FAT_MAGIC_64):
         nfat = struct.unpack(">I", data[4:8])[0]
         ent = 20 if magic == FAT_MAGIC else 32
@@ -34,16 +38,16 @@ def parse(path):
                 cpu, sub, foff, size, align, _res = struct.unpack(">IIQQII", data[off:off + 32])
             slices.append({"cputype": cpu, "cpusubtype": sub, "offset": foff, "size": size})
             off += ent
-        # pick x86_64 if present
-        chosen = next((s for s in slices if s["cputype"] == 0x01000007), slices[0])
+        chosen = next((s for s in slices if s["cputype"] == CPU_TYPE_ARM64), None)
+        if chosen is None:
+            raise ValueError("no ARM64 slice in universal binary")
         base = chosen["offset"]
     else:
         base = 0
-        slices = None
     hdr = data[base:base + 32]
     if len(hdr) < 32:
         raise ValueError("file too small")
-    m, cpu, sub, ftype, ncmds, sizeofcmds, flags, _res = struct.unpack("<IiiIIIII", hdr)
+    m, cpu, sub, ftype, ncmds, sizeofcmds, flags, _res = struct.unpack("<IIIIIIII", hdr)
     if m != MH_MAGIC_64:
         raise ValueError("not 64-bit Mach-O (magic %08x)" % m)
     cmds = []

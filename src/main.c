@@ -1,19 +1,19 @@
 /*
- * main.c — MacBridge loader entry point (ARM64 target).
+ * main.c — MacBridge loader entry point (Apple Silicon / ARM64 target).
  *
  * Usage: mb-loader [--dry-run] [--verbose] [--] <arm64-macho> [args...]
  *
- * Loads an ARM64 (Apple Silicon) macOS Mach-O executable, links it against
- * the Darwin/libSystem compatibility layer and executes its instructions via
- * the ARM64 engine (src/arm64.c) on this x86-64 host.
+ * Loads an ARM64 macOS Mach-O executable, links it against the
+ * Darwin/libSystem compatibility layer and executes its ARM64 instructions
+ * through the userspace engine (src/arm64.c) on this x86-64 host.
  *
- * Exit codes (distinguish loader failures from guest exit statuses):
- *   125  MB_ERR_ARCH (x86-64 or other non-arm64 Mach-O — unsupported)
+ * Exit codes:
+ *   125  MB_ERR_ARCH (x86-64 or non-arm64 Mach-O — out of scope)
  *   126  MB_ERR_FORMAT / MB_ERR_MAP / MB_ERR_OVERLAP
  *   124  MB_ERR_ENTRY (no valid entry point)
  *   123  MB_ERR_SYMBOL (unresolved imports)
  *   2    loader usage error
- * Otherwise the exit status of the executed Mach-O process itself.
+ * Otherwise the exit status of the executed ARM64 Mach-O process itself.
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -60,37 +60,39 @@ int main(int argc, char **argv) {
     char **guest_argv = argv + argi;
 
     char err[1024] = {0};
+    mb_image_t image;
     mb_link_ctx_t ctx;
     memset(&ctx, 0, sizeof(ctx));
     ctx.lookup_shim = mb_shim_lookup;
     ctx.verbose = verbose;
 
-    int rc = mb_macho_open(path, &ctx.img, err, sizeof(err));
+    int rc = mb_macho_open(path, &image, err, sizeof(err));
     if (rc != MB_OK) {
         fprintf(stderr, "mb-loader: %s: %s\n", path, err);
         return exit_for_rc(rc);
     }
+    ctx.img = &image;
     if (verbose) {
         fprintf(stderr, "mb-loader: %s: %s slice, %zu segments, %zu dylibs, entry_kind=%s\n",
-                path, ctx.img.arch_name, ctx.img.nsegs, ctx.img.ndylibs,
-                ctx.img.entry_kind == MB_ENTRY_MAIN ? "LC_MAIN" :
-                ctx.img.entry_kind == MB_ENTRY_UNIXTHREAD ? "LC_UNIXTHREAD" : "none");
+                path, image.arch_name, image.nsegs, image.ndylibs,
+                image.entry_kind == MB_ENTRY_MAIN ? "LC_MAIN" :
+                image.entry_kind == MB_ENTRY_UNIXTHREAD ? "LC_UNIXTHREAD" : "none");
     }
-    rc = mb_macho_map(&ctx.img, err, sizeof(err));
+    rc = mb_macho_map(&image, err, sizeof(err));
     if (rc != MB_OK) {
         fprintf(stderr, "mb-loader: %s: %s\n", path, err);
-        mb_macho_close(&ctx.img);
+        mb_macho_close(&image);
         return exit_for_rc(rc);
     }
     if (verbose)
-        fprintf(stderr, "mb-loader: mapped, entry 0x%llx\n", (unsigned long long)ctx.img.entry);
+        fprintf(stderr, "mb-loader: mapped, entry 0x%llx\n", (unsigned long long)image.entry);
 
     rc = mb_link_image(&ctx, err, sizeof(err));
     if (rc != MB_OK) {
         fprintf(stderr, "mb-loader: linking %s failed: %s\n", path, err);
         for (size_t i = 0; i < ctx.missing_count; i++)
             fprintf(stderr, "  missing symbol: %s\n", ctx.missing[i]);
-        mb_macho_close(&ctx.img);
+        mb_macho_close(&image);
         mb_link_ctx_free(&ctx);
         return exit_for_rc(rc);
     }
@@ -99,11 +101,10 @@ int main(int argc, char **argv) {
                 ctx.bind_count, ctx.lazy_bind_count, ctx.weak_bind_count,
                 ctx.chained_fixups_count, ctx.rebase_count);
 
-    /* Optional external dylibs from DYLD_LIBRARY_PATH (libSystem is covered by
-     * the host shim table). */
+    /* Optional external ARM64 dylibs from DYLD_LIBRARY_PATH. */
     const char *dlpath = getenv("DYLD_LIBRARY_PATH");
-    for (size_t i = 0; i < ctx.img.ndylibs; i++) {
-        const char *dname = ctx.img.dylibs[i].name;
+    for (size_t i = 0; i < image.ndylibs; i++) {
+        const char *dname = image.dylibs[i].name;
         if (strstr(dname, "libSystem.B.dylib")) continue;
         if (!dlpath) continue;
         char buf[4096];
@@ -122,15 +123,15 @@ int main(int argc, char **argv) {
         fprintf(stderr, "mb-loader: unresolved symbols:\n");
         for (size_t i = 0; i < ctx.missing_count; i++)
             fprintf(stderr, "  %s\n", ctx.missing[i]);
-        mb_macho_close(&ctx.img);
+        mb_macho_close(&image);
         mb_link_ctx_free(&ctx);
         return exit_for_rc(MB_ERR_SYMBOL);
     }
 
     if (dry_run) {
         printf("OK: %s maps and links cleanly (entry 0x%llx, %zu segments)\n",
-               path, (unsigned long long)ctx.img.entry, ctx.img.nsegs);
-        mb_macho_close(&ctx.img);
+               path, (unsigned long long)image.entry, image.nsegs);
+        mb_macho_close(&image);
         mb_link_ctx_free(&ctx);
         return 0;
     }
@@ -145,12 +146,12 @@ int main(int argc, char **argv) {
     rc = mb_a64_run(&ctx, guest_argc, guest_argv, environ, verbose, &exit_code, err, sizeof(err));
     if (rc != MB_OK) {
         fprintf(stderr, "mb-loader: arm64 engine: %s\n", err);
-        mb_macho_close(&ctx.img);
+        mb_macho_close(&image);
         mb_link_ctx_free(&ctx);
         return exit_for_rc(rc);
     }
     if (verbose) fprintf(stderr, "mb-loader: guest exited %d\n", exit_code);
-    mb_macho_close(&ctx.img);
+    mb_macho_close(&image);
     mb_link_ctx_free(&ctx);
     return exit_code;
 }

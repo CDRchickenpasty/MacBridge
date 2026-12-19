@@ -1,31 +1,27 @@
 # MacBridge roadmap
 
-Status values: **not started**, **in development**, **implemented (untested)**,
-**tested**, **blocked**.
+Legend: **not started**, **in development**, **implemented (CI-tested)**, **planned**, **blocked**.
 
 | # | Milestone | Status | Notes |
 |---|-----------|--------|-------|
-| 1 | Native x86-64 Mach-O execution; correct exit code | implemented (untested) | Loader maps, links, enters; LC_MAIN and LC_UNIXTHREAD paths; `tests/fixtures/exit*_main` and `exit*_unixthread` |
-| 2 | "Hello World" via translated Darwin syscalls/libSystem | implemented (untested) | `_write`/`_exit` shims + direct-syscall ptrace translator; fixtures `hello_bind`, `exit7_unixthread` |
-| 3 | Dynamic linking + basic libSystem | in development | dyld info bind/rebase/lazy/weak opcodes, chained fixups (PTR_64/64_OFFSET), export trie, dylib loading via DYLD_LIBRARY_PATH, missing-symbol diagnostics |
-| 4 | Unmodified macOS CLI apps | in development | needs more libSystem surface (pthread, stdio, getopt, locale), real-world Mach-O quirks; not started beyond shims |
-| 5 | Basic Objective-C Foundation app | not started | needs ObjC runtime + Foundation; evaluate GNUstep / Darling libobjc |
-| 6 | First GUI app in a native Linux window | not started | needs AppKit/CoreGraphics/CoreAnimation + Wayland/X11 backend |
-| 7 | ARM64 → x86-64 userspace binary translation | not started | architecture ready: entry rejected with clear code; separate DBT module planned (FEX/Box64 references), cache translated blocks |
-| 8 | Wider frameworks, Metal→Vulkan, real apps | not started | Metal→Vulkan modelled after MoltenVK/DXVK design; Metal shim later |
+| 1 | ARM64 Mach-O loader + minimal ARM64 executable execution returns its exit code | implemented (CI-tested) | LC_MAIN + ARM_THREAD_STATE64; fixtures `exit42_main`, `exit7_unixthread` |
+| 2 | ARM64 "Hello World" via translated Darwin syscalls / libSystem | implemented (CI-tested) | `hello_bind`, `hello_chain` -> "Hello, world!" on x86-64 |
+| 3 | ARM64 dynamic linking + basic libSystem | in development | dyld opcodes, chained fixups, export trie, shim dispatch |
+| 4 | Unmodified ARM64 macOS CLI applications | in development | widen AArch64 decoder + libSystem shims |
+| 5 | Basic Objective-C Foundation app | planned | ObjC runtime + Foundation; evaluate GNUstep / Darling |
+| 6 | First GUI app in a native Linux window | planned | AppKit/CoreGraphics/CoreAnimation + Wayland/X11 |
+| 7 | ARM64→x86-64 dynamic recompilation + block cache | planned | decoder in `src/arm64.c` is the front end; add x86-64 codegen + cache |
+| 8 | Wider frameworks, Metal→Vulkan, real apps | planned | Metal translation design after MoltenVK/DXVK model |
 
-## Immediate next work (Milestone 3→4)
+## Next work items
 
-1. Run `tests/run.sh` on the host; fix any compile/runtime issues found.
-2. Broaden libSystem shims for coreutils-style CLI tools: `_getopt`, `_getopt_long`,
-   `_readlink`, `_realpath`, `_fnmatch`, `_glob`, `_pthread_*`, `_getpwuid`,
-   `_localeconv`, `_setlocale`, `_strerror`, `_perror`, `_select`/`_poll`,
-   `_ioctl` (termios), `_sigaction`.
-3. Verify real x86-64 Mach-O binaries (e.g. Apple's open-source `cctools`/`shell_cmds`
-   builds) against the compatibility DB; record results in COMPATIBILITY.md.
-4. Syscall table growth: `lseek`/`pread`/`pwrite`, `fcntl` flag translation,
-   `sigaction`, `clock_gettime`, `gettimeofday`, `getdirentries64`, `unlinkat`,
-   `renameat`, `mkdirat`, `openat` if used directly.
-5. Dylib loading from a user-provided macOS root (prefix) for non-libSystem dylibs.
-6. Start Milestone 5 research: choose ObjC runtime (GNUstep libobjc2 vs Darling's)
-   and Foundation (GNUstep Base vs swift-corelibs-foundation vs Darling).
+1. Expand AArch64 decoder: 64/32-bit immediate & register forms, load/store
+   pre/post-index & register offset, multiply/divide (UDIV/SDIV/MADD/MSUB),
+   conditional select (CSEL/CSINC/CSINV/CSNEG), shifts (LSLV/LSRV/ASRV/RORV),
+   bitfield (BFM/SBFM/UBFM), MRS/MSR aliases, FP/SIMD (NEON) subset.
+2. Replace interpreter inner loop with x86-64 block recompiler: decode to IR,
+   emit x86-64, cache keyed by guest PC; keep interpreter as reference backend.
+3. Syscall coverage: clock_gettime/gettimeofday, sigaction/sigprocmask,
+   getdirentries64/opendir, fcntl, ioctl, poll/select, unlinkat/renameat.
+4. Threading: pthread shims mapped to host pthreads; TLS (TPIDRRO_EL0).
+5. ObjC runtime and Foundation planning; pick reusable upstreams.
