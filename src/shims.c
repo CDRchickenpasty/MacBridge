@@ -146,7 +146,7 @@ static void *shim_memcpy(void *d, const void *s, size_t n) { return memcpy(d, s,
 static void *shim_memmove(void *d, const void *s, size_t n) { return memmove(d, s, n); }
 static void *shim_memset(void *d, int c, size_t n) { return memset(d, c, n); }
 static int shim_memcmp(const void *a, const void *b, size_t n) { return memcmp(a, b, n); }
-static void *shim_memchr(const void *s, int c, size_t n) { return memchr(s, c, n); }
+static void *shim_memchr(const void *s, int c, size_t n) { return (void *)(uintptr_t)memchr(s, c, n); }
 static void shim_bzero(void *s, size_t n) { memset(s, 0, n); }
 
 /* ---------------------------------------------------------------- strings */
@@ -158,9 +158,9 @@ static char *shim_strcpy(char *d, const char *s) { return strcpy(d, s); }
 static char *shim_strncpy(char *d, const char *s, size_t n) { return strncpy(d, s, n); }
 static char *shim_strcat(char *d, const char *s) { return strcat(d, s); }
 static char *shim_strncat(char *d, const char *s, size_t n) { return strncat(d, s, n); }
-static char *shim_strchr(const char *s, int c) { return strchr(s, c); }
-static char *shim_strrchr(const char *s, int c) { return strrchr(s, c); }
-static char *shim_strstr(const char *h, const char *n) { return strstr(h, n); }
+static char *shim_strchr(const char *s, int c) { return (char *)(uintptr_t)strchr(s, c); }
+static char *shim_strrchr(const char *s, int c) { return (char *)(uintptr_t)strrchr(s, c); }
+static char *shim_strstr(const char *h, const char *n) { return (char *)(uintptr_t)strstr(h, n); }
 static char *shim_strdup(const char *s) { return strdup(s); }
 static char *shim_strndup(const char *s, size_t n) { return strndup(s, n); }
 static int shim_strcasecmp(const char *a, const char *b) { return strcasecmp(a, b); }
