@@ -145,7 +145,6 @@ int mb_macho_open(const char *path, mb_image_t *img, char *err, size_t errlen) {
     if (img->buf == MAP_FAILED) { seterr(err, errlen, "mmap: %s", strerror(errno)); close(fd); img->fd = -1; return MB_ERR_IO; }
 
     uint8_t *slice = img->buf;
-    uint32_t magic = rd32(img->buf);
     uint32_t bmagic = be32(img->buf);
     if (bmagic == FAT_MAGIC || bmagic == FAT_MAGIC_64) {
         uint32_t nfat = be32(img->buf + 4);
