@@ -146,13 +146,14 @@ int mb_macho_open(const char *path, mb_image_t *img, char *err, size_t errlen) {
 
     uint8_t *slice = img->buf;
     uint32_t magic = rd32(img->buf);
-    if (magic == FAT_MAGIC || magic == FAT_MAGIC_64) {
+    uint32_t bmagic = be32(img->buf);
+    if (bmagic == FAT_MAGIC || bmagic == FAT_MAGIC_64) {
         uint32_t nfat = be32(img->buf + 4);
         if (nfat == 0 || nfat > MB_MAX_SLICES) {
             seterr(err, errlen, "universal binary has invalid slice count %u", nfat);
             return MB_ERR_FORMAT;
         }
-        size_t entsz = (magic == FAT_MAGIC) ? 20 : 32;
+        size_t entsz = (bmagic == FAT_MAGIC) ? 20 : 32;
         size_t off = 8;
         int chosen = -1;
         int saw_x86 = 0;
@@ -161,7 +162,7 @@ int mb_macho_open(const char *path, mb_image_t *img, char *err, size_t errlen) {
             uint32_t cpu = be32(img->buf + off);
             uint32_t sub = be32(img->buf + off + 4);
             uint64_t foff, fsize;
-            if (magic == FAT_MAGIC) {
+            if (bmagic == FAT_MAGIC) {
                 foff = be32(img->buf + off + 8);
                 fsize = be32(img->buf + off + 12);
             } else {
