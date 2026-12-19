@@ -206,27 +206,36 @@ def gen_hello(outdir, name, chained=False, symbols=("_write", "_exit")):
         strxs[s] = len(strtab)
         strtab += s.encode() + b"\0"
 
+    # __DATA holds the GOT slots (bound by dyld): 8-byte pointer for _write at 0,
+    # _exit at 8. The generated code always reads offsets 0 and 8; the fixture
+    # with a missing symbol binds its second slot to "_not_a_real_symbol".
+    got_calls = ["_write", symbols[1] if len(symbols) > 1 else "_exit"]
+
     if chained:
+        names_blob = b"".join(s.encode() + b"\0" for s in got_calls)
         cf = bytearray()
         cf += struct.pack("<IIIIIII", 0, 28, 68, 76, 2, 1, 0)
         cf += struct.pack("<IIII", 3, 0, 16, 0)
         cf += struct.pack("<IHHQIHH", 24, 4096, 1, 0x4000, 0, 1, 0)
         assert len(cf) == 68, len(cf)
-        cf += struct.pack("<I", 1 | (0 << 8) | (0 << 9))    # _write
-        cf += struct.pack("<I", 1 | (0 << 8) | (7 << 9))    # _exit
+        nameoff = 0
+        for s in got_calls:
+            cf += struct.pack("<I", 1 | (0 << 8) | (nameoff << 9))
+            nameoff += len(s) + 1
         assert len(cf) == 76
-        cf += b"_write\0_exit\0"
-        assert len(cf) == 89, len(cf)
+        cf += names_blob
+        expected = 76 + len(names_blob)
         chain = struct.pack("<Q", (1 << 63) | (2 << 51) | 0) + \
                 struct.pack("<Q", (1 << 63) | (0 << 51) | 1)
-        n = 3
+        n = len(got_calls) + 1
         bind_off = LINKEDIT_FILE
         bind_size = len(cf)
         symoff = bind_off + bind_size
         stroff = symoff + n * 16
         strsize = len(strtab)
-        linkedit = bytes(cf) + nlist(strxs["_write"], 0x01, 0, 0) + nlist(strxs["_exit"], 0x01, 0, 0) + \
+        linkedit = bytes(cf) + b"".join(nlist(strxs[s], 0x01, 0, 0) for s in got_calls) + \
             nlist(strxs["_main"], 0x0F, 1, entry) + bytes(strtab)
+        assert len(cf) == expected, (len(cf), expected)
         lcs = [
             lc_segment("__TEXT", VM_TEXT, 0x2000, 0, 0x2000, 7, 5),
             lc_segment("__DATA", DATA_VM, 0x1000, 0x2000, 0x1000, 3, 3),
@@ -252,26 +261,25 @@ def gen_hello(outdir, name, chained=False, symbols=("_write", "_exit")):
     bind = bytearray()
     bind += bytes([0x11])                  # SET_DYLIB_ORDINAL_IMM 1
     bind += bytes([0x51])                  # SET_TYPE_IMM 1 (pointer)
-    bind += bytes([0x40]) + b"_write\0"
-    bind += bytes([0x70 | 1]) + lebs(0)    # segment 1 (__DATA), offset 0
-    bind += bytes([0x90])                  # DO_BIND
-    bind += bytes([0x40]) + b"_exit\0"
-    bind += bytes([0x70 | 1]) + lebs(8)
-    bind += bytes([0x90])
+    for i, nm in enumerate(got_calls):
+        bind += bytes([0x40]) + nm.encode() + b"\0"
+        bind += bytes([0x70 | 1]) + lebs(i * 8)
+        bind += bytes([0x90])              # DO_BIND
     bind += bytes([0x00])                  # DONE
     bind_off = LINKEDIT_FILE
     bind_size = len(bind)
+    n = len(got_calls) + 1
     symoff = bind_off + bind_size
-    stroff = symoff + 3 * 16
+    stroff = symoff + n * 16
     strsize = len(strtab)
-    linkedit = bytes(bind) + nlist(strxs["_write"], 0x01, 0, 0) + nlist(strxs["_exit"], 0x01, 0, 0) + \
+    linkedit = bytes(bind) + b"".join(nlist(strxs[s], 0x01, 0, 0) for s in got_calls) + \
         nlist(strxs["_main"], 0x0F, 1, entry) + bytes(strtab)
     lcs = [
         lc_segment("__TEXT", VM_TEXT, 0x2000, 0, 0x2000, 7, 5),
         lc_segment("__DATA", DATA_VM, 0x1000, 0x2000, 0x1000, 3, 3),
         lc_segment("__LINKEDIT", LINKEDIT_VM, align(len(linkedit)), LINKEDIT_FILE, len(linkedit), 1, 1),
         lc_dylib("/usr/lib/libSystem.B.dylib"),
-        lc_symtab(symoff, 3, stroff, strsize),
+        lc_symtab(symoff, n, stroff, strsize),
         lc_dyld_info(bind_off, bind_size),
         lc_main(PAGE),
     ]
