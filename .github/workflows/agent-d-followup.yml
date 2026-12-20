@@ -1,0 +1,244 @@
+name: Agent D follow-up round 2 validation (temporary)
+
+on:
+  push:
+    branches: [feat/agent-d-cf-appkit]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-d-followup2-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Reconcile/registration/B-compat/tests on 58e7dba
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Show branch head and base
+        run: |
+          set -euo pipefail
+          echo "HEAD=$(git rev-parse HEAD)"
+          echo "MAIN=$(git rev-parse origin/main 2>/dev/null || echo none)"
+          git cat-file -e 58e7dba^{commit} 2>/dev/null || \
+            git fetch --no-tags --depth=1 origin 58e7dba
+          git merge-base --is-ancestor 58e7dba HEAD
+          echo "base 58e7dba is an ancestor of HEAD"
+          git log --oneline -3
+      - name: Install toolchain and X11/Xvfb
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y gcc clang lld llvm libx11-dev xvfb x11-utils python3 make ca-certificates >/dev/null
+          ls /usr/bin/ld64.lld
+          clang --version | head -1
+      - name: Copy trees (D-only, A+B+D, C->D, D->C)
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/d-only /tmp/d-ab /tmp/c-d /tmp/d-c
+          for d in /tmp/d-only /tmp/d-ab /tmp/c-d /tmp/d-c; do
+            mkdir -p "$d"
+            git archive HEAD | tar -x -C "$d"
+          done
+      - name: Branch diff vs 58e7dba is additions-only to owned files + script
+        run: |
+          set -euo pipefail
+          git diff --name-status 58e7dba HEAD | tee branch-diff.txt
+          bad=0
+          while read -r st f; do
+            case "$f" in
+              src/cf/*|src/appkit/*|src/mb_cf.h|src/mb_appkit.h|\
+              src/mb_app_bundle.h|src/app_bundle.c|\
+              tests/programs/cf_core.c|tests/programs/agent-d/*|\
+              .github/workflows/agent-d-followup.yml) ;;
+              *) echo "UNEXPECTED DIFF ENTRY: $st $f"; bad=1 ;;
+            esac
+            test "$st" = "A" || { echo "NON-ADDITION: $st $f"; bad=1; }
+          done < branch-diff.txt
+          test "$bad" = "0"
+          echo "branch diff additions-only (temporary workflow included)"
+      - name: D-only registration --check/apply/--check/apply twice
+        run: |
+          set -euo pipefail
+          cd /tmp/d-only
+          python3 tests/programs/agent-d/apply_registration.py --check . | tee check-before.log
+          test "$(grep -c 'would patch' check-before.log)" -eq 30
+          test "$(grep -c 'already applied' check-before.log || true)" -eq 0
+          python3 tests/programs/agent-d/apply_registration.py . | tee apply1.log
+          test "$(grep -c '^patched' apply1.log)" -eq 30
+          python3 tests/programs/agent-d/apply_registration.py --check . | tee check-after1.log
+          test "$(grep -c 'already applied' check-after1.log)" -eq 30
+          test "$(grep -c 'would patch' check-after1.log || true)" -eq 0
+          python3 tests/programs/agent-d/apply_registration.py . | tee apply2.log
+          test "$(grep -c 'already applied' apply2.log)" -eq 30
+          test "$(grep -c '^patched' apply2.log || true)" -eq 0
+          python3 tests/programs/agent-d/apply_registration.py --check . | tee check-after2.log
+          test "$(grep -c 'already applied' check-after2.log)" -eq 30
+          echo "D-only registration idempotent: 30 edits, apply twice, no change"
+          grep -n '^cf_core' tests/programs.manifest
+      - name: A+B+D registration (order A then B then D)
+        run: |
+          set -euo pipefail
+          cd /tmp/d-ab
+          python3 tests/programs/agent-a/apply_registration.py --check . > a-check-before.log
+          python3 tests/programs/agent-a/apply_registration.py . > a-apply.log
+          python3 tests/programs/agent-a/apply_registration.py --check . > a-check-after.log
+          python3 tests/programs/agent-b/apply_registration.py --check . > b-check-before.log
+          grep -q 'registration check passed (dry run)' b-check-before.log
+          python3 tests/programs/agent-b/apply_registration.py . > b-apply.log
+          python3 tests/programs/agent-b/apply_registration.py --check . > b-check-after.log
+          grep -q 'registration check passed (dry run)' b-check-after.log
+          python3 tests/programs/agent-d/apply_registration.py --check . | tee d-check-before.log
+          test "$(grep -c 'would patch' d-check-before.log)" -eq 29
+          test "$(grep -c 'already applied' d-check-before.log)" -eq 1
+          python3 tests/programs/agent-d/apply_registration.py . | tee d-apply1.log
+          test "$(grep -c '^patched' d-apply1.log)" -eq 29
+          test "$(grep -c 'already applied' d-apply1.log)" -eq 1
+          python3 tests/programs/agent-d/apply_registration.py --check . | tee d-check1.log
+          test "$(grep -c 'already applied' d-check1.log)" -eq 30
+          test "$(grep -c 'would patch' d-check1.log || true)" -eq 0
+          python3 tests/programs/agent-d/apply_registration.py . | tee d-apply2.log
+          test "$(grep -c 'already applied' d-apply2.log)" -eq 30
+          test "$(grep -c '^patched' d-apply2.log || true)" -eq 0
+          echo "A+B+D registration applied; D idempotent after A/B"
+          echo "--- manifest entries ---"
+          grep -vE '^[[:space:]]*(#|$)' tests/programs.manifest
+          echo "--- shared anchor spot checks ---"
+          grep -n 'SRCS :=\|HDRS :=' Makefile
+          grep -n 'src/main.c" -lm' tests/run.sh
+          grep -c 'Agent A: threading' tests/run.sh
+          grep -c 'agent B suite hook\|agent B dyld' tests/run.sh
+          grep -c 'AppKit GUI app bundle' tests/run.sh
+          grep -n 'mb_app_bundle.h' src/main.c src/shims.c
+          grep -n 'lookup_shim' src/main.c | head -3
+          grep -n 'mb_objc_bootstrap' src/main.c | head -2
+          grep -n 'F("dyld_stub_binder", mb_darwin_dyld_stub_binder)' src/shims.c
+          grep -n 'mb_cf_shim_lookup\|mb_appkit_shim_lookup' src/shims.c
+          grep -n 'mb_cf_shim_call\|mb_appkit_shim_call' src/shims.c
+      - name: C->D and D->C registration anchor compatibility
+        run: |
+          set -euo pipefail
+          echo "=== C then D (C script anchors first) ==="
+          cd /tmp/c-d
+          python3 tests/programs/agent-c/apply_registration.py --check . > c-check-before.log
+          python3 tests/programs/agent-c/apply_registration.py . > c-apply.log
+          python3 tests/programs/agent-c/apply_registration.py --check . > c-check-after.log
+          python3 tests/programs/agent-d/apply_registration.py --check . | tee cd-d-check-before.log
+          test "$(grep -c 'would patch' cd-d-check-before.log)" -eq 29
+          test "$(grep -c 'already applied' cd-d-check-before.log)" -eq 1
+          python3 tests/programs/agent-d/apply_registration.py . > cd-d-apply.log
+          python3 tests/programs/agent-d/apply_registration.py --check . > cd-d-check-after.log
+          test "$(grep -c 'already applied' cd-d-check-after.log)" -eq 30
+          echo "--- Makefile after C then D ---"
+          grep -n -A 2 '^SRCS :=\|^HDRS :=' Makefile
+          make -n build/mb-loader >/dev/null
+          echo "C->D Makefile continuation valid (make -n ok)"
+          echo "=== D then C ==="
+          cd /tmp/d-c
+          python3 tests/programs/agent-d/apply_registration.py --check . > dc-d-check-before.log
+          python3 tests/programs/agent-d/apply_registration.py . > dc-d-apply.log
+          python3 tests/programs/agent-c/apply_registration.py --check . | tee dc-c-check-before.log
+          python3 tests/programs/agent-c/apply_registration.py . > dc-c-apply.log
+          python3 tests/programs/agent-c/apply_registration.py --check . > dc-c-check-after.log
+          echo "--- main.c includes after D then C ---"
+          grep -n '#include "mb_app_bundle.h"\|#include "arm64.h"\|#include "mb_objc.h"' src/main.c
+          make -n build/mb-loader >/dev/null
+          echo "D->C registration anchors valid (main.c include order + make -n ok)"
+      - name: Build with -Werror and C3 compile-verify with real B header
+        run: |
+          set -euo pipefail
+          for d in /tmp/d-only /tmp/d-ab; do
+            cd "$d"
+            make clean >/dev/null 2>&1 || true
+            make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"
+            bash tests/programs/agent-d/build-test-app.sh
+            gcc -std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter \
+                -c src/app_bundle.c -o build/app_bundle-c3.o
+            gcc -std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter \
+                -fsyntax-only src/macho.c src/dyld.c
+            echo "C3 compile-verify with real mb_dyld.h: OK ($d)"
+          done
+          cd /tmp/d-ab
+          echo "=== B header selection evidence ==="
+          grep -n 'has_include("mb_dyld.h")\|MB_HAVE_DYLD_API' src/app_bundle.c | head -8
+          nm build/app_bundle-c3.o | grep -q ' U mb_dyld_dlopen' \
+            && echo "B path selected: mb_dyld_dlopen referenced (undefined call)"
+          if nm build/app_bundle-c3.o | grep -q 'load_dylib_fallback'; then
+            echo "ERROR: fallback symbol present"; exit 1
+          else
+            echo "fallback compiled out: B image graph primary"
+          fi
+          if grep -n 'mb_dyld_dlclose' src/app_bundle.c; then
+            echo "mb_dyld_dlclose appears (check: call or comment only)"
+          fi
+          echo "=== no copied-image double free (B owns image) ==="
+          grep -n 'ctx.loaded\|nloaded' src/app_bundle.c | head -20
+          echo "=== dyld_stub_binder coexistence with A ==="
+          nm build/mb-loader | grep 'dyld_stub_binder' || true
+          nm build/obj/cf_string.o | grep 'mb_dyld_stub_binder' || true
+          test "$(grep -c 'F("dyld_stub_binder", mb_darwin_dyld_stub_binder)' src/shims.c)" -eq 1
+          test "$(nm build/mb-loader | grep -c ' T dyld_stub_binder$' || true)" -eq 0
+          test "$(nm build/mb-loader | grep -c ' t mb_dyld_stub_binder$')" -eq 1
+          grep -n 'mb_dyld_stub_binder' src/cf/cf_string.c | head -3
+          echo "dyld_stub_binder: A shim entry + D local static; no global duplicate"
+      - name: Run tests under Xvfb (D-only and A+B+D) and gate
+        run: |
+          set -uo pipefail
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp > /tmp/xvfb.log 2>&1 &
+          echo $! > /tmp/xvfb.pid
+          export DISPLAY=:99
+          export MB_APPKIT_TESTS=1
+          for i in $(seq 1 50); do
+            xdpyinfo >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          xdpyinfo >/dev/null || { cat /tmp/xvfb.log; exit 1; }
+          for d in /tmp/d-only /tmp/d-ab; do
+            cd "$d"
+            log="$d/agent-d-run.log"
+            timeout 420 bash tests/run.sh > "$log" 2>&1
+            rc=$?
+            echo "=== run.sh $d rc=$rc ==="
+            tail -6 "$log"
+            passed=$(awk '/^Passed:/ {print $2}' "$log" | tail -1)
+            failed=$(awk '/^Passed:/ {print $4}' "$log" | tail -1)
+            skipped=$(awk '/^Passed:/ {print $6}' "$log" | tail -1)
+            comps=$(grep -c '^PASS: JIT differential' "$log" || true)
+            echo "MEASURED $d: passed=$passed failed=$failed skipped=$skipped comparisons=$comps"
+            grep -E '^PASS: (clang-compiled cf_core|JIT differential cf_core|AppKit TestApp|JIT differential TestApp)' "$log" || true
+            echo "SKIP lines: $(grep -c '^SKIP:' "$log" || true)"
+            grep '^SKIP:' "$log" || true
+            test "$rc" -eq 0
+            test "$failed" = "0"
+            test "$skipped" = "0"
+            test "$passed" -ge 103
+            test "$comps" -ge 34
+          done
+          kill "$(cat /tmp/xvfb.pid)" 2>/dev/null || true
+          echo "ALL GATES PASS (D-only and A+B+D)"
+      - name: Extract logs (intentional sentinel failure)
+        if: always()
+        run: |
+          echo "=== LOG EXTRACTION SENTINEL ==="
+          for f in /tmp/d-only/check-before.log /tmp/d-only/apply1.log \
+                   /tmp/d-only/check-after1.log /tmp/d-only/apply2.log \
+                   /tmp/d-only/check-after2.log \
+                   /tmp/d-ab/d-check-before.log /tmp/d-ab/d-apply1.log \
+                   /tmp/d-ab/d-check1.log /tmp/d-ab/d-apply2.log \
+                   /tmp/c-d/cd-d-check-before.log /tmp/c-d/cd-d-check-after.log \
+                   /tmp/d-c/dc-c-check-before.log /tmp/d-c/dc-c-apply.log \
+                   /tmp/d-c/dc-c-check-after.log; do
+            echo "--- $f ---"
+            cat "$f" 2>/dev/null || true
+          done
+          for d in /tmp/d-only /tmp/d-ab; do
+            echo "--- $d/agent-d-run.log summary ---"
+            grep -E '^(Passed:|FAIL:|SKIP:)' "$d/agent-d-run.log" 2>/dev/null | tail -20 || true
+            echo "--- $d agent-d trace lines ---"
+            grep -E 'AppKit TestApp|cf_core' "$d/agent-d-run.log" 2>/dev/null | tail -10 || true
+          done
+          exit 1
