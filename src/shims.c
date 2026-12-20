@@ -21,6 +21,7 @@
 #include <sys/mman.h>
 #include <sys/time.h>
 #include <sys/uio.h>
+#include <sys/random.h>
 #include <limits.h>
 
 #include "shims.h"
@@ -267,10 +268,39 @@ static gid_t shim_getgid(void) { return getgid(); }
 static gid_t shim_getegid(void) { return getegid(); }
 
 /* ---------------------------------------------------------------- random */
-
-static uint32_t shim_arc4random(void) { return (uint32_t)arc4random(); }
-static uint32_t shim_arc4random_uniform(uint32_t bound) { return bound ? (uint32_t)arc4random_uniform(bound) : 0; }
-static void shim_arc4random_buf(void *buf, size_t n) { arc4random_buf(buf, n); }
+/* Portable helpers (Ubuntu 22.04's glibc lacks arc4random). */
+static uint32_t shim_arc4random(void) {
+    uint32_t v = 0;
+    if (getrandom(&v, sizeof(v), 0) != (ssize_t)sizeof(v)) {
+        int fd = open("/dev/urandom", O_RDONLY);
+        if (fd >= 0) {
+            ssize_t r = read(fd, &v, sizeof(v));
+            (void)r;
+            close(fd);
+        }
+    }
+    return v;
+}
+static uint32_t shim_arc4random_uniform(uint32_t bound) {
+    if (bound == 0) return 0;
+    uint32_t threshold = (uint32_t)(-bound) % bound;
+    uint32_t r;
+    do { r = shim_arc4random(); } while (r < threshold);
+    return r % bound;
+}
+static void shim_arc4random_buf(void *buf, size_t n) {
+    uint8_t *p = (uint8_t *)buf;
+    size_t done = 0;
+    if (getrandom(buf, n, 0) == (ssize_t)n) return;
+    int fd = open("/dev/urandom", O_RDONLY);
+    if (fd < 0) return;
+    while (done < n) {
+        ssize_t r = read(fd, p + done, n - done);
+        if (r <= 0) break;
+        done += (size_t)r;
+    }
+    close(fd);
+}
 
 /* ---------------------------------------------------------------- stack check */
 
