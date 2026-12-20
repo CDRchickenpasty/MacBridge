@@ -106,8 +106,42 @@ jobs:
           set -o pipefail
           make
           bash tests/run.sh 2>&1 | tee clang-program-tests.log
+          grep -q 'Passed: 99  Failed: 0  Skipped: 0' clang-program-tests.log
+          test "$(grep -c 'PASS.*JIT differential' clang-program-tests.log)" -eq 32
       - name: Measure interpreter vs JIT performance
-        run: bash scripts/bench-perf.sh 2>&1 | tee perf.log
+        shell: bash
+        run: |
+          # Build the pinned PR #6 loader and use the same guest binaries for both.
+          baseline=4c17a7b2dcb885e56d4aedcc78876fb9247190c8
+          git fetch --no-tags --depth=1 origin "$baseline"
+          git worktree add --detach "$RUNNER_TEMP/macbridge-pr6" "$baseline"
+          gcc --version | sed -n '1p'
+          clang --version | sed -n '1p'
+          ld64.lld --version
+          make CC=gcc -C "$RUNNER_TEMP/macbridge-pr6"
+          make CC=gcc -B
+          {
+            echo "PR #6: $baseline"
+            PAIRS=7 MB_LOADER="$RUNNER_TEMP/macbridge-pr6/build/mb-loader" bash scripts/bench-perf.sh
+            echo "PR #7: $(git rev-parse HEAD)"
+            PAIRS=7 bash scripts/bench-perf.sh
+          } 2>&1 | tee perf.log
+      - name: Count and decode frequent interpreter fallbacks
+        shell: bash
+        run: |
+          for workload in image sort matmul; do
+            echo "$workload"
+            trace="$RUNNER_TEMP/$workload.trace"
+            env -u MB_NO_JIT MB_JIT=1 ./build/mb-loader -vv \
+              "tests/fixtures/clang/bench-$workload-O2" 2>"$trace"
+            grep 'jit stats:' "$trace"
+            awk '/^  pc=.* insn=/ {print "0x" substr($2, 6)}' "$trace" |
+              sort | uniq -c | sort -nr | sed -n '1,8p' |
+              while read -r count word; do
+                printf '%7d ' "$count"
+                bash scripts/disasm-words.sh "$word"
+              done
+          done
       - name: Upload failure log
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -131,7 +165,9 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y shellcheck python3
       - name: ShellCheck
         run: shellcheck -x install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh scripts/build-clang-programs.sh scripts/bench-perf.sh
+      - name: Benchmark harness regression tests
+        run: bash tests/bench-perf.sh
       - name: Python syntax
-        run: python3 -m py_compile scripts/gen-fixtures.py src/macho_parse.py
+        run: python3 -m py_compile scripts/gen-fixtures.py scripts/bench-perf.py src/macho_parse.py
       - name: Shell syntax
         run: for f in install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh scripts/build-clang-programs.sh scripts/bench-perf.sh; do bash -n "$f"; done
