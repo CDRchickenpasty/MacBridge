@@ -139,6 +139,22 @@ static mb_dyld_node_t *dyld_dep_node(mb_dyld_node_t *req, int ordinal) {
     return d->node;
 }
 
+/* LC_REEXPORT_DYLIB re-exports all symbols of the dependency. Used as a
+ * fallback when the trie's re-export terminal is absent or unhelpful. */
+static int dyld_node_reexports(dyld_env_t *env, mb_dyld_node_t *node,
+                                const char *name, int depth,
+                                void **addr_inout, int *weak_def_out) {
+    if (!node || depth > 16) return 0;
+    for (size_t i = 0; i < node->lc.ndeps; i++) {
+        mb_dyld_dep_t *d = &node->lc.deps[i];
+        if (d->kind != DYLD_DEP_REEXPORT || !d->node) continue;
+        if (dyld_node_lookup_export(env, d->node, name, depth + 1,
+                                    addr_inout, weak_def_out))
+            return 1;
+    }
+    return 0;
+}
+
 /* Look up a symbol in one dependency's export list, following re-exports. */
 static int dyld_reexport_lookup(dyld_env_t *env, mb_dyld_node_t *node,
                                 int ordinal, const char *name, int depth,
@@ -184,6 +200,9 @@ static int dyld_node_lookup_export(dyld_env_t *env, mb_dyld_node_t *node,
             dyld_logf(env ? env->verbose : 0,
                       "\"%s\": malformed export trie for \"%s\"",
                       node->resolved, name);
+            if (dyld_node_reexports(env, node, name, depth + 1,
+                                    addr_inout, weak_def_out))
+                return 1;
             return 0;
         }
         if (r == 1) {
@@ -204,6 +223,12 @@ static int dyld_node_lookup_export(dyld_env_t *env, mb_dyld_node_t *node,
                     *weak_def_out = (flags & MB_EXPORT_WEAK_DEFINITION) || weak;
                 return 1;
             }
+            if (dyld_node_reexports(env, node, imp_name, depth + 1,
+                                    addr_inout, weak_def_out)) {
+                if (weak_def_out && (flags & MB_EXPORT_WEAK_DEFINITION))
+                    *weak_def_out = 1;
+                return 1;
+            }
             /* The re-export target may be in the flat namespace. */
             if (env) {
                 void *fp = dyld_lookup_flat_env(env, imp_name);
@@ -217,6 +242,9 @@ static int dyld_node_lookup_export(dyld_env_t *env, mb_dyld_node_t *node,
             return 0;
         }
     }
+    if (dyld_node_reexports(env, node, name, depth + 1,
+                            addr_inout, weak_def_out))
+        return 1;
     /* Fall back to defined external symbols in LC_SYMTAB. */
     if (!node->lc.has_symtab || node->lc.nsyms == 0) return 0;
     const mb_image_t *img = node->img;
