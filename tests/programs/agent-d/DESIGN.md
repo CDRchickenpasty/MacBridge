@@ -1677,3 +1677,36 @@ Gate counts on merged 58e7dba:
 - PR #8 checks: normal CI jobs pass on the reconciled head; the validation
   workflow's only failing job is the intentional sentinel step (removed with
   the workflow before the final head). Base 58e7dba CI: 15 passed.
+
+
+## FOLLOW-UP ROUND 3 — count reconciliation (A+B+D)
+
+Measured on 58e7dba with A+D and A+B+D applied (temporary workflow commit
+bc1b323, job 156422978722 / run 50692574690; only the intentional sentinel
+failed):
+- A+D main `tests/run.sh`: `Passed: 119  Failed: 0  Skipped: 0`; PASS lines
+  119; `PASS.*JIT differential` lines 38; cf_core/AppKit lines present.
+- A+B+D main `tests/run.sh`: `Passed: 120  Failed: 0  Skipped: 0`; PASS
+  lines 120; `PASS.*JIT differential` lines 38; hook wrapper at main log
+  line 118: `PASS: agent B dyld suite (image graph, symbols, fixups, ObjC
+  sections)`.
+- B hook captured log `build/agent-b.log`: 18 PASS, 0 FAIL, 6 `interp==JIT`;
+  `Host checks: 52 passed, 0 failed`; `Agent B: Passed: 18  Failed: 0
+  Comparisons: 6`. B standalone run: same 18/0/6 and Host checks 52.
+- Main delta A+B+D minus A+D: checks +1 (the wrapper), comparisons 0.
+
+Root cause (b): B's registered hook in `tests/run.sh` (lines 230-241;
+source B `apply_registration.py` `agent_b_run_block` lines 71-82 /
+REGISTRATION.md lines 15-28) redirects `run-agent-b.sh` output to
+`$BUILD/agent-b.log` and emits one wrapper `ok()`/`bad()`/`skip()`; B's 18
+PASS lines and 6 comparisons stay in the log and B's own summary, not in
+the main `Passed:` counters or `PASS.*JIT differential` grep.
+
+Correct totals: D-only 103/0/0/34 (unchanged); A+D 119/0/0/38; B separate
+18/0/0/6; aggregate per-agent A+B+D = 137/0/0/44 (99+16+18+4 checks,
+32+4+6+2 comparisons). Main summary alone is 120/38 (= A+D 119/38 + 1
+wrapper check); main summary + B separate = 138/44 if the wrapper is
+counted on top. To hit 137/44 the coordinator must drop/replace the wrapper
+or use the aggregate formula `main_PASS - 1 + B_PASS = 137` and
+`main_JIT_differential + B_COMPARISONS = 44`. D's `apply_registration.py`
+has no counting issue; C is not merged, so no C counts are guessed.
