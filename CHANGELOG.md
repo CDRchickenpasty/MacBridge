@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.3 (in development)
+
+- Fix the three-different decoder mask (`0x9F208C00 == 0x0E200000`, i.e. bit 10
+  and bit 11 are zero and bit 15 is zero) and correct its opcode table:
+  000 SADDL/UADDL, 001 SADDW/UADDW, 010 SSUBL/USUBL, 011 SSUBW/USUBW,
+  100 ADDHN/RADDHN, 101 SABAL/UABAL, 110 SABDL/UABDL, 111 SUBHN/RSUBHN.
+  Verified against LLVM: `0x6eb01021` = `uaddw2 v1.2d, v1.2d, v16.4s`.
+- Implement `EXT` (`0x6e004001`), `ADDV` (`0x4eb1b800`), `UZP1` (`0x4e411881`),
+  `CMEQ`/`CMTST` (`0x6ea18ca1`), scalar `SCVTF` (`0x5e61d800`) and indexed-element
+  `FMUL`/`FMLA`/`FMLS` (`0x4fc09231`).
+- `CCMP`/`CCMN` were already added in 0.3.2 (`0x7a41a968` = `ccmp w11, #1, #8, ge`).
+- Trace lines now include `x0`/`x1`/`x2`/`x8`/`NZCV` so CI logs show register
+  values alongside the instruction stream.
+- CI: install `llvm` explicitly, verify `llvm-mc` exists before testing, detect
+  versioned `llvm-mc-*` binaries, and treat a missing disassembler as an error.
+- New regression test `tests/programs/neon_instr.c` covering UADDW2, EXT, ADDV,
+  CMEQ, SCVTF, UZP1, FMUL-by-element, ZIP1 and UZP2 with lane/signedness checks.
+
 ## 0.3.2 (in development)
 
 - arm64: implement `CCMP`/`CCMN` (register and immediate forms) — the

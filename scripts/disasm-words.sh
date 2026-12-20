@@ -11,13 +11,12 @@ if [[ ${#words[@]} -eq 0 ]]; then
 fi
 
 decoder=""
-if command -v llvm-mc >/dev/null 2>&1; then
-  decoder=llvm-mc
-elif command -v llvm-mc-18 >/dev/null 2>&1; then
-  decoder=llvm-mc-18
-elif command -v llvm-mc-17 >/dev/null 2>&1; then
-  decoder=llvm-mc-17
-fi
+for cand in llvm-mc llvm-mc-21 llvm-mc-20 llvm-mc-19 llvm-mc-18 llvm-mc-17 llvm-mc-16 llvm-mc-15; do
+  if command -v "$cand" >/dev/null 2>&1; then
+    decoder=$cand
+    break
+  fi
+done
 
 if [[ -n $decoder ]]; then
   for w in "${words[@]}"; do
