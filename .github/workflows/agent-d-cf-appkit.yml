@@ -62,7 +62,7 @@ jobs:
                 -fno-stack-protector -c tests/programs/cf_core.c \
                 -o build/agent-d/cf_core.o
           ld64.lld -arch arm64 -platform_version macos 11.0 11.0 -e _main \
-                   -undefined dynamic_lookup -bind_at_load \
+                   -undefined dynamic_lookup \
                    -o build/agent-d/cf_core \
                    build/agent-d/cf_core.o build/agent-d/support.o
       - name: Run cf_core under interpreter and JIT

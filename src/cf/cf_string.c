@@ -845,6 +845,7 @@ static void mb_dyld_stub_binder(void) {
 
 static const cf_shim_entry_t g_cf_shims[] = {
     { "_dyld_stub_binder", (void *)(uintptr_t)&mb_dyld_stub_binder, 0 },
+    { "dyld_stub_binder", (void *)(uintptr_t)&mb_dyld_stub_binder, 0 },
     CF_F(CFGetTypeID), CF_F(CFRetain), CF_F(CFRelease), CF_F(CFEqual), CF_F(CFHash),
 
     CF_F(CFStringCreateWithCString), CF_F(CFStringCreateWithBytes),
