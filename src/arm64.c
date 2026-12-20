@@ -791,6 +791,23 @@ static void x_store_m(jb_t *b, int w, int base, int32_t disp, int src) {
     jb8(b, 0x89);
     jb_modrm_mem(b, src, base, disp);
 }
+/* XMM0 is caller-saved. MOVSD from memory clears its high lane, so
+ * MOVUPS writes both the scalar result and the architecturally required zero.
+ * Both inputs are read before the store, including when Rd aliases Rm. */
+static void x_scalar_double(jb_t *b, int rd, int rn, int rm, int multiply) {
+    int32_t base = (int32_t)offsetof(a64_cpu_t, v);
+    int32_t stride = (int32_t)sizeof(((a64_cpu_t *)0)->v[0]);
+    jb8(b, 0xF2); jb_rex(b, 0, 0, X_R14);
+    jb8(b, 0x0F); jb8(b, 0x10); /* movsd xmm0, [rn] */
+    jb_modrm_mem(b, 0, X_R14, base + rn * stride);
+    jb8(b, 0xF2); jb_rex(b, 0, 0, X_R14);
+    jb8(b, 0x0F); jb8(b, multiply ? 0x59 : 0x58); /* mulsd / addsd */
+    jb_modrm_mem(b, 0, X_R14, base + rm * stride);
+    jb_rex(b, 0, 0, X_R14);
+    jb8(b, 0x0F); jb8(b, 0x11); /* movups [rd], xmm0 */
+    jb_modrm_mem(b, 0, X_R14, base + rd * stride);
+}
+
 static void x_store_sz(jb_t *b, int base, int32_t disp, int size) {
     if (size == 8) x_store_m(b, 1, base, disp, X_AX);
     else if (size == 4) x_store_m(b, 0, base, disp, X_AX);
@@ -859,7 +876,7 @@ static uint64_t mb_jit_cbz_pc(uint64_t value, int nz, uint64_t target, uint64_t 
 }
 
 typedef struct {
-    int kind;   /* 1 movwide, 2 adr, 3 addsub imm, 4 addsub shift, 5 ldst, 6 b, 7 bl, 8 bcond, 9 cbz, 10 ret */
+    int kind;   /* 1 movwide, 2 adr, 3 addsub imm, 4 addsub shift, 5 ldst, 6 b, 7 bl, 8 bcond, 9 cbz, 10 ret, 11 scalar double */
     int sf, sub, S, shift, amt, size, opc, cond, nz;
     int rd, rn, rm, rt;
     uint64_t imm, target, fall, pc;
@@ -870,6 +887,15 @@ typedef struct {
 static int jit_decode(uint32_t insn, uint64_t pc, jinsn_t *d) {
     memset(d, 0, sizeof(*d));
     d->pc = pc; d->insn = insn; d->rd = d->rn = d->rm = d->rt = 31;
+    /* Only FMUL and FADD Dd, Dn, Dm. Leave other precisions to the interpreter. */
+    if ((insn & 0xFFE0DC00u) == 0x1E600800u) {
+        d->kind = 11;
+        d->opc = (int)((insn >> 13) & 1);
+        d->rd = (int)(insn & 31);
+        d->rn = (int)((insn >> 5) & 31);
+        d->rm = (int)((insn >> 16) & 31);
+        return 1;
+    }
     if ((insn & 0x1F800000u) == 0x12800000u) {          /* MOVZ/MOVN/MOVK */
         int opc = (int)((insn >> 29) & 3);
         if (opc == 3) return 0;
@@ -1202,6 +1228,8 @@ static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out)
             x_mov_ri(&b, X_CX, d->fall);
             x_call(&b, (void *)(uintptr_t)mb_jit_cbz_pc);
             last_is_branch = 1;
+        } else if (d->kind == 11) {
+            x_scalar_double(&b, d->rd, d->rn, d->rm, d->opc == 0);
         } else if (d->kind == 10) { /* RET */
             jit_read_g(&b, &al, d->rn, 0, X_AX);
             last_is_branch = 1;

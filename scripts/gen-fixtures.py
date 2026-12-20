@@ -154,6 +154,16 @@ def gen_engine_regressions(outdir):
             insn,                    # op v0.4s, v0.4s, v1.4s
             0x0E043C00, 0xD65F03C0,  # umov w0, v0.s[0]; ret
         ])
+    # Poison the upper half, then compute (1.5 * 2 + 2) * 3 with D31
+    # aliasing each source in turn. A stale upper lane adds 7 to the result.
+    emit("jit_scalar_fp", [
+        0x528000E0, 0x4E040C1F,  # mov w0, #7; dup v31.4s, w0
+        0x1E6F1001, 0x1E601002,  # fmov d1, #1.5; fmov d2, #2
+        0x1E62083F, 0x0E143FE0,  # fmul d31, d1, d2; umov w0, v31.s[2]
+        0x1E7F285F, 0x1E611001,  # fadd d31, d2, d31; fmov d1, #3
+        0x1E610BFF, 0x1E7803E1,  # fmul d31, d31, d1; fcvtzs w1, d31
+        0x0B010000, 0xD65F03C0,  # add w0, w0, w1; ret
+    ])
     emit("jit_fallback_loop", [
         0x52800000, 0x52800141,  # mov w0, #0; mov w1, #10
         0x11000400, 0x51000421,  # loop: add w0, w0, #1; sub w1, w1, #1

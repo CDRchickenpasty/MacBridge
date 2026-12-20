@@ -110,6 +110,15 @@ if is_x86_64; then
   run_expect "vector CMTST (true, low byte)" 255 "$FIX/vec_cmtst"
   run_expect "vector CMEQ (false)" 0 "$FIX/vec_cmeq"
 
+  MB_JIT=0 run_expect "scalar double aliases and clears high lane" 15 "$FIX/jit_scalar_fp"
+  out=$(env -u MB_NO_JIT MB_JIT=1 MB_JIT_STATS=1 "$BIN" "$FIX/jit_scalar_fp" 2>&1); rc=$?
+  # Only DUP, three FMOVs, UMOV and FCVTZS should fall back.
+  if [[ $rc == 15 && $out == *"interpreter_fallbacks=6 "* ]]; then
+    ok "JIT translates two scalar FMULs and one FADD"
+  else
+    bad "JIT scalar double (rc=$rc): $out"
+  fi
+
   # A decode miss between cached blocks must not leave either page non-executable.
   MB_JIT=0 run_expect "loop in interpreter" 10 "$FIX/jit_fallback_loop"
   out=$(env -u MB_NO_JIT MB_JIT=1 MB_JIT_STATS=1 "$BIN" "$FIX/jit_fallback_loop" 2>&1); rc=$?
