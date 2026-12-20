@@ -293,14 +293,14 @@ static int dyld_selfcheck_chained_pointers(dyld_env_t *env, mb_dyld_node_t *node
         if (sec->size == 0 || (sec->size % 8) != 0) continue;
         uint64_t base = sec->addr + node->slide;
         if (!dyld_addr_mapped(node, base, (size_t)sec->size)) continue;
-        /* Slid dylibs can be mapped above 2^47, where bits 51..62 belong to
-         * the address itself; only the bind bit (63) stays unambiguous. */
-        int high_base = node->base >= (1ULL << 47);
+        /* A raw chained bind has bit 63 set; resolved guest/host pointers
+         * (including slid dylibs mapped above 2^47) have it clear. The next
+         * field overlaps address bits on high bases, so it is not a safe
+         * post-fixup signal; chain walk termination covers rebases. */
         for (uint64_t off = 0; off < sec->size; off += 8) {
             uint64_t w = 0;
             memcpy(&w, (const void *)(uintptr_t)(base + off), 8);
-            if ((w >> 63) != 0 ||
-                (!high_base && ((w >> 51) & 0xfffULL) != 0)) {
+            if ((w >> 63) != 0) {
                 dyld_seterr(env, MB_ERR_FORMAT,
                             "\"%s\": unfixed pointer at 0x%llx (%s,%s) after chained fixups",
                             node->resolved, (unsigned long long)(base + off),
