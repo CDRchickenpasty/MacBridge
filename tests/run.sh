@@ -103,6 +103,25 @@ if is_x86_64; then
   run_expect "exit7_unixthread (arm64 svc exit) returns 7" 7 "$FIX/exit7_unixthread"
   run_expect "exit99_unixthread (arm64 svc exit) returns 99" 99 "$FIX/exit99_unixthread"
 
+  # ---- Fixed encodings independent of the cross compiler
+  MB_JIT=0 run_expect "32-bit STR preserves high byte" 222 "$FIX/word_roundtrip"
+  run_expect "vector ADD" 10 "$FIX/vec_add"
+  run_expect "vector SUB" 4 "$FIX/vec_sub"
+  run_expect "vector CMTST (true, low byte)" 255 "$FIX/vec_cmtst"
+  run_expect "vector CMEQ (false)" 0 "$FIX/vec_cmeq"
+
+  # A decode miss between cached blocks must not leave either page non-executable.
+  MB_JIT=0 run_expect "loop in interpreter" 10 "$FIX/jit_fallback_loop"
+  out=$(env -u MB_NO_JIT MB_JIT=1 MB_JIT_STATS=1 "$BIN" "$FIX/jit_fallback_loop" 2>&1); rc=$?
+  stats_re='blocks_cached=([0-9]+) block_invocations=([0-9]+)'
+  if [[ $rc == 10 && $out =~ $stats_re ]] &&
+      (( BASH_REMATCH[1] >= 2 && BASH_REMATCH[2] > BASH_REMATCH[1] )); then
+    ok "JIT runs multiple blocks and reuses cached code"
+  else
+    bad "JIT fallback loop (rc=$rc): $out"
+  fi
+  MB_JIT=1 run_expect "JIT crosses page boundaries" 42 "$FIX/jit_pages"
+
   # ---- bind opcodes + libSystem shims
   run_output "hello_bind prints Hello, world!" "Hello, world!" "$FIX/hello_bind"
   run_output "hello_chain (chained fixups) prints Hello, world!" "Hello, world!" "$FIX/hello_chain"
@@ -136,9 +155,9 @@ if is_x86_64; then
   fi
 
   # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)
-  if command -v clang >/dev/null 2>&1 && command -v ld64.lld >/dev/null 2>&1; then
+  if command -v "${CLANG:-clang}" >/dev/null 2>&1 && command -v "${LD64_LLD:-ld64.lld}" >/dev/null 2>&1; then
     if bash "$HERE/scripts/build-clang-programs.sh" "$FIX/clang" >/dev/null 2>"$FIX/clang-build.log"; then
-      ok "build compiled ARM64 Mach-O programs (clang + ld64.lld, O0..O3)"
+      ok "build compiled ARM64 Mach-O programs (O0..O3)"
     else
       bad "build compiled ARM64 Mach-O programs (see log below)"
       echo "--- compiler failures ---"
