@@ -34,6 +34,16 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#if defined(__has_include)
+#if __has_include("mb_dyld.h")
+#include "mb_dyld.h"
+#define MB_HAVE_DYLD_API 1
+#endif
+#endif
+#ifndef MB_HAVE_DYLD_API
+#define MB_HAVE_DYLD_API 0
+#endif
+
 static char g_err[1024];
 
 /* Combined shim lookup used by this loader: existing libSystem shims first,
@@ -76,12 +86,16 @@ int mb_app_bundle_is_app(const char *app_path) {
     return 0;
 }
 
-/* Fallback dylib loader: mb_link_add_dylib_file -> mb_macho_open ->
- * mb_macho_map currently rejects an image without LC_MAIN/LC_UNIXTHREAD even
- * though it has already mapped the dylib's segments. A real MH_DYLIB has no
- * entry point, so this fallback tolerates that single MB_ERR_ENTRY from map
- * and performs the same registration + own-fixups link as dyld.c. Replaced by
- * agent B's mb_dyld_dlopen after merge. */
+#if !MB_HAVE_DYLD_API
+/* Fallback dylib loader used until agent B's mb_dyld.h is merged.
+ * mb_link_add_dylib_file -> mb_macho_open -> mb_macho_map currently rejects
+ * an image without LC_MAIN/LC_UNIXTHREAD even though it has already mapped
+ * the dylib's segments. A real MH_DYLIB has no entry point, so this fallback
+ * tolerates that single MB_ERR_ENTRY from map and performs the same
+ * registration + own-fixups link as dyld.c. A zero-base dylib is slid to a
+ * high free address before mapping (mmap_min_addr). Replaced by agent B's
+ * mb_dyld_dlopen after merge, aligned with its published contract
+ * (absolute paths, dlclose no-op). */
 static int load_dylib_fallback(mb_link_ctx_t *ctx, const char *path) {
     if (ctx->nloaded >= MB_MAX_LOADED_DYLIBS) {
         set_err("too many loaded dylibs (%d max)", MB_MAX_LOADED_DYLIBS);
@@ -144,6 +158,7 @@ static int load_dylib_fallback(mb_link_ctx_t *ctx, const char *path) {
     }
     return MB_OK;
 }
+#endif /* !MB_HAVE_DYLD_API */
 
 static int normalize_app_dir(const char *app_path, char *out, size_t outlen) {
     if (!app_path || !app_path[0]) return -1;
@@ -310,23 +325,62 @@ int mb_app_bundle_launch_ex(const char *app_path, int argc, char **argv,
             if (verbose) fprintf(stderr, "mb-app-bundle: %s: system dylib (shims)\n", dname);
             continue;
         }
-        mb_image_t *dim = NULL;
-        (void)dim;
+        char abspath[4096];
+        if (!realpath(dpath, abspath)) {
+            set_err("cannot resolve dylib path %s: %s", dpath, strerror(errno));
+            mb_link_ctx_free(&ctx);
+            mb_macho_close(&image);
+            CFRelease(bundle);
+            return MB_ERR_SYMBOL;
+        }
+#if MB_HAVE_DYLD_API
+        /* Agent B contract: mb_dyld_dlopen takes an absolute path and returns
+         * the mapped mb_image_t (or NULL). mb_dyld_dlclose is a documented
+         * no-op and the handle stays valid; the image is duplicated into
+         * ctx.loaded so the existing mb_link_image bind step can resolve the
+         * main image's imports against it. */
+        mb_image_t *dim = mb_dyld_dlopen(abspath);
+        if (!dim) {
+            set_err("mb_dyld_dlopen failed for %s", abspath);
+            mb_link_ctx_free(&ctx);
+            mb_macho_close(&image);
+            CFRelease(bundle);
+            return MB_ERR_SYMBOL;
+        }
+        if (ctx.nloaded >= MB_MAX_LOADED_DYLIBS) {
+            set_err("too many loaded dylibs (%d max)", MB_MAX_LOADED_DYLIBS);
+            mb_link_ctx_free(&ctx);
+            mb_macho_close(&image);
+            CFRelease(bundle);
+            return MB_ERR_MAP;
+        }
+        mb_loaded_dylib_t *slot = &ctx.loaded[ctx.nloaded];
+        memset(slot, 0, sizeof(*slot));
+        slot->img = *dim;
+        {
+            size_t nlen = strlen(abspath);
+            if (nlen >= sizeof(slot->name)) nlen = sizeof(slot->name) - 1;
+            memcpy(slot->name, abspath, nlen);
+            slot->name[nlen] = '\0';
+        }
+        ctx.nloaded++;
+#else
         /* MB-STUB: agent-b mb_dyld_dlopen */
         /* Fallback until agent B's resolver is merged: map/register the
-         * dylib directly from Contents/Frameworks, tolerating a true
-         * MH_DYLIB (no entry point) as documented above. */
-        rc = load_dylib_fallback(&ctx, dpath);
+         * dylib directly from Contents/Frameworks (absolute path), tolerating
+         * a true MH_DYLIB (no entry point) and sliding a zero-base image. */
+        rc = load_dylib_fallback(&ctx, abspath);
         if (rc != MB_OK) {
             if (!g_err[0])
-                set_err("cannot load framework %s: %s", dpath,
+                set_err("cannot load framework %s: %s", abspath,
                         err[0] ? err : "link error");
             mb_link_ctx_free(&ctx);
             mb_macho_close(&image);
             CFRelease(bundle);
             return rc;
         }
-        if (verbose) fprintf(stderr, "mb-app-bundle: loaded dylib %s\n", dpath);
+#endif
+        if (verbose) fprintf(stderr, "mb-app-bundle: loaded dylib %s\n", abspath);
     }
 
     rc = mb_link_image(&ctx, err, sizeof(err));

@@ -32,9 +32,13 @@
  *          (absolute /System/Library and /usr/lib entries that are not present
  *          there are left to shims/agent B; a missing non-system framework is
  *          reported as MB_ERR_SYMBOL);
- *        - when agent B provides mb_dyld.h, mb_dyld_dlopen() is preferred;
- *          otherwise the fallback uses the existing mb_link_add_dylib_file()
- *          (maps/registers the dylib and links its own metadata). Stub sites
+ *        - agent B's mb_dyld.h contract is used when present: mb_dyld_dlopen()
+ *          is called with the realpath()-resolved absolute dylib path and its
+ *          returned image is registered for the main bind pass; mb_dyld_dlclose
+ *          is a documented no-op (not called; images live to process exit);
+ *          when mb_dyld.h is absent, the fallback maps the dylib from
+ *          Contents/Frameworks directly, tolerates a true MH_DYLIB (no entry
+ *          point) and slides a zero-base image above mmap_min_addr. Stub sites
  *          are marked MB-STUB: agent-b mb_dyld_dlopen.
  *      A framework that exists in Contents/Frameworks but is not required by
  *      the main image is not loaded (Apple loads lazily via dlopen).
