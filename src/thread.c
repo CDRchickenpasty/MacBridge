@@ -54,6 +54,7 @@
 #define MB_RWLOCK_MAGIC 0x4d425257u
 
 #define MB_GUEST_CTRL       4096u
+#define MB_GUEST_TLV_CAP    (64u * 1024u)
 #define MB_GUEST_STACK      (128u * 1024u)
 #define MB_GUEST_EXIT_STACK (32u * 1024u)
 #define MB_STUB_PAGE        4096u
@@ -72,6 +73,7 @@ struct mb_thread_impl {
     int joined;
     int finished;
     int guest;
+    int is_main_guest;
     int registered;
 
     /* Guest execution state (guest threads only). */
@@ -82,6 +84,7 @@ struct mb_thread_impl {
     uint8_t *stack;
     size_t stack_size;
     uint8_t *stub;
+    size_t guest_tlv_used;
     uint64_t guest_result_slot;
     uint64_t guest_stack_top;
     uint64_t guest_exit_sp;
@@ -106,6 +109,7 @@ static void *thread_entry(void *p);
 static void thread_finish(mb_thread_impl *t, void *retval);
 static void *guest_thread_entry(void *p);
 static void guest_call(void *ctx, uint64_t pc, void *arg);
+static void install_tls_hook(void);
 
 /* ---------------------------------------------------------------- registry */
 
@@ -156,12 +160,14 @@ static int registry_contains(mb_thread_impl *t) {
 static mb_thread_impl *ensure_current_thread(int guest) {
     pthread_once(&g_self_once, self_key_init);
     mb_tls_set_guest_call(guest_call, NULL);
+    install_tls_hook();
     mb_thread_impl *t = current_thread();
     if (t && t->magic == MB_THREAD_MAGIC) return t;
     t = (mb_thread_impl *)calloc(1, sizeof(*t));
     if (!t) return NULL;
     t->magic = MB_THREAD_MAGIC;
     t->guest = guest;
+    t->is_main_guest = 1;
     t->host = pthread_self();
     registry_add(t);
     set_current_thread(t);
@@ -254,6 +260,32 @@ static int ensure_base_image(void) {
 
 /* ---------------------------------------------------- guest thread resources */
 
+/* Per-thread TLV area allocator for guest worker threads: the copy of the
+ * image TLV area lives in the __MB_STACK synthetic segment (guest-valid for
+ * the interpreter's mem_ok).  The main image thread uses the image TLV area
+ * itself, so this returns -1 for it. */
+static int tls_area_alloc(size_t size, void **out) {
+    mb_thread_impl *t = current_thread();
+    if (!t || t->magic != MB_THREAD_MAGIC) return -1;
+    if (!t->guest || t->is_main_guest || !t->ctx.img || !t->stack) return -1;
+    size_t aligned = (size + 15u) & ~(size_t)15u;
+    if (aligned == 0) aligned = 16;
+    if (t->guest_tlv_used > MB_GUEST_TLV_CAP ||
+        aligned > MB_GUEST_TLV_CAP - t->guest_tlv_used)
+        return -1;
+    *out = t->stack + MB_GUEST_CTRL + t->guest_tlv_used;
+    t->guest_tlv_used += aligned;
+    return 0;
+}
+
+static pthread_once_t g_tls_hook_once = PTHREAD_ONCE_INIT;
+static void install_tls_hook_once(void) {
+    mb_tls_set_area_alloc(tls_area_alloc);
+}
+static void install_tls_hook(void) {
+    pthread_once(&g_tls_hook_once, install_tls_hook_once);
+}
+
 /* Guest trampoline (10 AArch64 instructions, see DESIGN.md):
  *   stp x29, x30, [sp, #-16]!
  *   sub sp, sp, #16
@@ -293,7 +325,8 @@ static int guest_resources_init(mb_thread_impl *t) {
     if (!segs) return -1;
     memcpy(segs, g_base_segs, g_base_nsegs * sizeof(*segs));
 
-    size_t stack_size = MB_GUEST_STACK + MB_GUEST_CTRL;
+    size_t stack_size = MB_GUEST_CTRL + MB_GUEST_TLV_CAP
+                      + MB_GUEST_EXIT_STACK + MB_GUEST_STACK;
     void *stack = mmap(NULL, stack_size, PROT_READ | PROT_WRITE,
                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (stack == MAP_FAILED) { free(segs); return -1; }
@@ -346,7 +379,8 @@ static int guest_resources_init(mb_thread_impl *t) {
     t->guest_result_slot = (uint64_t)(uintptr_t)stack + 0x100u;
     t->guest_stack_top = (uint64_t)(uintptr_t)stack + (uint64_t)stack_size;
     t->guest_exit_sp = (uint64_t)(uintptr_t)stack
-                     + (uint64_t)MB_GUEST_CTRL + (uint64_t)MB_GUEST_EXIT_STACK;
+                     + (uint64_t)MB_GUEST_CTRL + (uint64_t)MB_GUEST_TLV_CAP
+                     + (uint64_t)MB_GUEST_EXIT_STACK;
     return 0;
 }
 
@@ -380,6 +414,7 @@ static void guest_call(void *call_ctx, uint64_t pc, void *arg) {
 
 static void *guest_thread_entry(void *p) {
     mb_thread_impl *t = (mb_thread_impl *)p;
+    install_tls_hook();
     (void)mb_tls_thread_begin();
     int exit_code = 0;
     char err[256] = {0};
@@ -443,6 +478,7 @@ static int guest_thread_create(uint64_t *thread_out, uint64_t start, uint64_t ar
 static void *thread_entry(void *p) {
     mb_thread_impl *t = (mb_thread_impl *)p;
     set_current_thread(t);
+    install_tls_hook();
     (void)mb_tls_thread_begin();
     mb_tls_set_guest_call(guest_call, NULL);
     void *ret = t->start ? t->start(t->arg) : NULL;

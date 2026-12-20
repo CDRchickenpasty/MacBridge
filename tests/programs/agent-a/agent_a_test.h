@@ -42,13 +42,13 @@ static void aa_puts(const char *s) {
 }
 
 static void aa_zero(void *p, aa_u64 n) {
-    aa_u8 *b = (aa_u8 *)p;
+    volatile aa_u8 *b = (volatile aa_u8 *)p;
     while (n--) *b++ = 0;
 }
 
 static void aa_copy(void *d, const void *s, aa_u64 n) {
-    aa_u8 *dp = (aa_u8 *)d;
-    const aa_u8 *sp = (const aa_u8 *)s;
+    volatile aa_u8 *dp = (volatile aa_u8 *)d;
+    const volatile aa_u8 *sp = (const volatile aa_u8 *)s;
     while (n--) *dp++ = *sp++;
 }
 

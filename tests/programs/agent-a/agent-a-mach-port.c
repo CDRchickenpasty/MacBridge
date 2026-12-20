@@ -35,12 +35,14 @@ static void put_hdr(mbuf_t *m, aa_u32 remote, aa_u32 local, int id,
     m->h.local_port = local;
     m->h.voucher_port = 0;
     m->h.id = id;
-    for (aa_u32 i = 0; i < paylen; i++) m->payload[i] = (aa_u8)payload[i];
+    volatile aa_u8 *pp = m->payload;
+    for (aa_u32 i = 0; i < paylen; i++) pp[i] = (aa_u8)payload[i];
 }
 
 static int payload_is(const mbuf_t *m, const char *s, aa_u32 n) {
+    const volatile aa_u8 *pp = m->payload;
     for (aa_u32 i = 0; i < n; i++)
-        if (m->payload[i] != (aa_u8)s[i]) return 0;
+        if (pp[i] != (aa_u8)s[i]) return 0;
     return 1;
 }
 

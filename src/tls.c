@@ -36,6 +36,7 @@ typedef struct {
     const void *key;
     void *ptr;
     size_t size;
+    int owned;
 } tls_entry_t;
 
 typedef struct tls_thread {
@@ -57,18 +58,21 @@ static pthread_mutex_t g_tls_lock = PTHREAD_MUTEX_INITIALIZER;
 static tls_key_t g_keys[MB_TLS_MAX_KEYS];
 static void (*g_guest_call)(void *ctx, uint64_t pc, void *arg);
 static void *g_guest_call_ctx;
+static int (*g_area_alloc)(size_t size, void **out);
 
 /* Mach-O image TLV area, discovered from the mapped image header. */
 static pthread_once_t g_tlv_once = PTHREAD_ONCE_INIT;
 static int g_tlv_ok;
 static uint64_t g_tlv_vars_lo, g_tlv_vars_hi;
 static uint64_t g_tlv_area_lo, g_tlv_area_hi;
+static uint8_t *g_tlv_template;
+static size_t g_tlv_area_size;
 
 static void tls_state_free(void *p) {
     tls_thread_t *t = (tls_thread_t *)p;
     if (!t) return;
     for (size_t i = 0; i < t->nentries; i++) {
-        free(t->entries[i].ptr);
+        if (t->entries[i].owned) free(t->entries[i].ptr);
         t->entries[i].ptr = NULL;
     }
     free(t);
@@ -122,6 +126,7 @@ void *mb_thread_local_alloc(const void *key, size_t size) {
     e->key = key;
     e->ptr = p;
     e->size = size;
+    e->owned = 1;
     return p;
 }
 
@@ -143,6 +148,7 @@ int mb_thread_local_set(const void *key, void *value) {
         e = &t->entries[t->nentries++];
         e->key = key;
         e->size = 0;
+        e->owned = 0;
     }
     e->ptr = value;
     return 0;
@@ -200,7 +206,7 @@ static void tlv_scan_once(void) {
                 const char *segname = (const char *)(s + 16);
                 uint64_t addr = *(const uint64_t *)(s + 32);
                 uint64_t size = *(const uint64_t *)(s + 40);
-                if (strncmp(segname, "__DATA", 16) != 0) continue;
+                (void)segname;  /* TLV section names are unique; accept any segment */
                 if (strncmp(sectname, "__thread_vars", 16) == 0) {
                     vars_lo = addr;
                     vars_hi = addr + size;
@@ -224,10 +230,16 @@ static void tlv_scan_once(void) {
         if (bss_hi > hi) hi = bss_hi;
     }
     if (!lo || hi <= lo || hi - lo > MB_TLS_AREA_CAP) return;
+    size_t area_size = (size_t)(hi - lo);
+    uint8_t *snap = (uint8_t *)malloc(area_size);
+    if (!snap) return;
+    memcpy(snap, (const void *)(uintptr_t)lo, area_size);
     g_tlv_vars_lo = vars_lo;
     g_tlv_vars_hi = vars_hi;
     g_tlv_area_lo = lo;
     g_tlv_area_hi = hi;
+    g_tlv_area_size = area_size;
+    g_tlv_template = snap;
     g_tlv_ok = 1;
 }
 
@@ -253,11 +265,20 @@ void *mb_tlv_bootstrap(const void *descriptor) {
     const void *area_key = (const void *)(uintptr_t)g_tlv_area_lo;
     tls_entry_t *e = tls_find(t, area_key);
     if (!e) {
-        void *p = mb_thread_local_alloc(area_key, (size_t)area_size);
-        if (!p) return NULL;
-        memcpy(p, (const void *)(uintptr_t)g_tlv_area_lo, (size_t)area_size);
-        e = tls_find(t, area_key);
-        if (!e) return NULL;
+        if (t->nentries >= MB_TLS_MAX_ENTRIES) return NULL;
+        void *p = NULL;
+        if (g_area_alloc && g_area_alloc(g_tlv_area_size, &p) == 0 && p) {
+            memcpy(p, g_tlv_template, g_tlv_area_size);
+        } else {
+            /* Main image thread: the image TLV area itself is guest-valid
+             * and already holds the template values. */
+            p = (void *)(uintptr_t)g_tlv_area_lo;
+        }
+        e = &t->entries[t->nentries++];
+        e->key = area_key;
+        e->ptr = p;
+        e->size = g_tlv_area_size;
+        e->owned = 0;
     }
     if (off >= e->size) return NULL;
     return (void *)((uint8_t *)e->ptr + (size_t)off);
@@ -272,6 +293,12 @@ void mb_tls_set_guest_call(void (*call)(void *ctx, uint64_t pc, void *arg),
     pthread_mutex_lock(&g_tls_lock);
     g_guest_call = call;
     g_guest_call_ctx = ctx;
+    pthread_mutex_unlock(&g_tls_lock);
+}
+
+void mb_tls_set_area_alloc(int (*alloc)(size_t size, void **out)) {
+    pthread_mutex_lock(&g_tls_lock);
+    g_area_alloc = alloc;
     pthread_mutex_unlock(&g_tls_lock);
 }
 
@@ -386,7 +413,8 @@ void mb_tls_teardown(void) {
         if (!ran) break;
     }
 
-    for (size_t i = 0; i < t->nentries; i++) free(t->entries[i].ptr);
+    for (size_t i = 0; i < t->nentries; i++)
+        if (t->entries[i].owned) free(t->entries[i].ptr);
     free(t);
     pthread_setspecific(g_thread_key, NULL);
 }

@@ -65,6 +65,12 @@ void *mb_tlv_bootstrap(const void *descriptor);
 void mb_tls_set_guest_call(void (*call)(void *ctx, uint64_t pc, void *arg),
                            void *ctx);
 
+/* Register the guest-visible TLV area allocator (thread.c).  Returns 0 and
+ * sets *out to a copy of the image TLV area that lies inside the current
+ * guest thread's synthetic image segment; returns -1 when the caller is the
+ * main image thread (which uses the image TLV area directly). */
+void mb_tls_set_area_alloc(int (*alloc)(size_t size, void **out));
+
 /* Darwin guest ABI bridge for the TLV descriptor thunk (Mach-O symbol
  * __tlv_bootstrap): argument is the guest address of the 24-byte TLV
  * descriptor; returns the guest address of the per-thread variable copy. */

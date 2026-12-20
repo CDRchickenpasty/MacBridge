@@ -40,8 +40,9 @@ static void put_hdr(mbuf_t *m, aa_u32 remote, aa_u32 local, int id,
     m->h.local_port = local;
     m->h.voucher_port = 0;
     m->h.id = id;
+    volatile aa_u8 *pp = m->payload;
     for (aa_u32 i = 0; i < paylen; i++)
-        m->payload[i] = (aa_u8)(0x40u + (i & 0x3fu));
+        pp[i] = (aa_u8)(0x40u + (i & 0x3fu));
 }
 
 int main(void) {
@@ -96,9 +97,10 @@ int main(void) {
     if (g_recv.h.id != 0) aa_fail("agent-a-mach-errors", 21);
     if (g_recv.h.size != 24u + 512u) aa_fail("agent-a-mach-errors", 22);
     if (g_recv.h.local_port != q) aa_fail("agent-a-mach-errors", 23);
+    const volatile aa_u8 *rp = g_recv.payload;
     for (int i = 0; i < 512; i++) {
         aa_u8 expect = (aa_u8)(0x40u + (i & 0x3fu));
-        if (g_recv.payload[i] != expect) aa_fail("agent-a-mach-errors", 24);
+        if (rp[i] != expect) aa_fail("agent-a-mach-errors", 24);
     }
 
     /* 7. receive on a destroyed port -> MACH_RCV_INVALID_NAME */
