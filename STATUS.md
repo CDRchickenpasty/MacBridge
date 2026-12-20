@@ -18,8 +18,16 @@ Updated: 2026-12-19 — architectural refactor: Apple Silicon (ARM64) target on 
 - Entry: LC_MAIN (ARM64 Darwin `_start` ABI: x0=argc, x1=argv, x2=envp, x3=apple)
   and LC_UNIXTHREAD (`ARM_THREAD_STATE64`: x0–x30, SP, PC, CPSR)
 - AArch64 userspace execution engine (`src/arm64.c`): decoder/interpreter with
-  NZCV flags, branches, ADR/ADRP, ADD/SUB/logical, MOVZ/MOVN/MOVK, LDR/STR,
-  LDR literal, LDP/STP, MADD
+  NZCV flags, branches, ADR/ADRP, ADD/SUB (imm/shifted/extended), logical
+  (shifted + immediate), MOVZ/MOVN/MOVK, SBFM/BFM/UBFM bitfield, EXTR,
+  CSEL/CSINC/CSINV/CSNEG, UDIV/SDIV/LSLV/LSRV/ASRV/RORV, MADD/MSUB and
+  SMADDL/UMADDL/SMULH/UMULH, LDR/STR (imm/pre/post/reg/literal), LDP/STP
+  (offset/pre/post-index), SIMD&FP S/D/Q loads/stores
+- Scalar floating-point: FMOV (reg/imm/general), FADD/FSUB/FMUL/FDIV/FMAX/FMIN/
+  FMAXNM/FMINNM/FNMUL, FABS/FNEG/FSQRT, FCMP/FCMPE, FCSEL, FCVT,
+  FCVTZS/FCVTZU/SCVTF/UCVTF, FMADD/FMSUB/FNMADD/FNMSUB
+- Compiled ARM64 Mach-O programs: tests/programs/*.c built with Clang + ld64.lld
+  (arith, recursion, loops, strings, calls, fp) run by CI clang-arm64 job
 - Darwin direct syscalls via `SVC #0` (x16 = 0x2000000|nr): exit, read, write,
   open, close, getpid, access, mmap, munmap, mprotect, lseek, stat/fstat/lstat(+64)
   with flag/errno/struct stat64 translation

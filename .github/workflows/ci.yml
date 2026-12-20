@@ -81,6 +81,26 @@ jobs:
           path: sanitizers.log
           retention-days: 14
 
+  clang-arm64:
+    name: Clang + LLVM ARM64 Mach-O programs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install clang + lld
+        run: sudo apt-get update -qq && sudo apt-get install -y clang lld
+      - name: Build loader and run compiled ARM64 tests
+        run: |
+          set -o pipefail
+          make
+          bash tests/run.sh 2>&1 | tee clang-program-tests.log
+      - name: Upload failure log
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: failure-clang-arm64
+          path: clang-program-tests.log
+          retention-days: 14
+
   shellcheck:
     name: ShellCheck + Python syntax
     runs-on: ubuntu-latest
@@ -89,8 +109,8 @@ jobs:
       - name: Install tools
         run: sudo apt-get update -qq && sudo apt-get install -y shellcheck python3
       - name: ShellCheck
-        run: shellcheck -x install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh
+        run: shellcheck -x install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh scripts/build-clang-programs.sh
       - name: Python syntax
         run: python3 -m py_compile scripts/gen-fixtures.py src/macho_parse.py
       - name: Shell syntax
-        run: for f in install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh; do bash -n "$f"; done
+        run: for f in install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh scripts/build-clang-programs.sh; do bash -n "$f"; done

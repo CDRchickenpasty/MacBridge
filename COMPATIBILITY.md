@@ -32,6 +32,15 @@ reg), logical shifted register (AND/ORR/EOR/ANDS), B, BL, RET, BR, BLR,
 B.cond, CBZ/CBNZ, TBZ/TBNZ, LDR/STR (unsigned imm), LDR literal, LDP/STP
 (signed offset), MADD/MSUB, SVC, NOP/hints/barriers.
 
+Newly implemented (tested by compiled Clang + ld64.lld programs in the CI
+`clang-arm64` job): ADD/SUB extended register, logical immediate (bitmask
+decode), SBFM/BFM/UBFM bitfield, EXTR, CSEL/CSINC/CSINV/CSNEG, UDIV/SDIV,
+LSLV/LSRV/ASRV/RORV, SMADDL/UMADDL/SMULH/UMULH, LDR/STR unscaled/
+pre-index/post-index/register-offset, LDP/STP pre-index/post-index, SIMD&FP
+S/D/Q loads and stores, scalar FP FMOV/FADD/FSUB/FMUL/FDIV/FMAX/FMIN/
+FMAXNM/FMINNM/FNMUL/FABS/FNEG/FSQRT/FCMP/FCMPE/FCSEL/FCVT/FCVTZS/FCVTZU/
+SCVTF/UCVTF/FMADD/FMSUB/FNMADD/FNMSUB.
+
 Implemented but not fixture-exercised: 32-bit forms of the above, shift types
 LSL/LSR/ASR/ROR, flags helpers.
 

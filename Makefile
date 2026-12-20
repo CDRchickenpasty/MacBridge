@@ -6,6 +6,7 @@
 CC      ?= gcc
 CFLAGS  ?= -std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter
 LDFLAGS ?=
+LDLIBS  ?= -lm
 PREFIX  ?= $(HOME)/.local
 
 SRCS := src/macho.c src/dyld.c src/shims.c src/darwin_syscall.c src/arm64.c src/main.c
@@ -20,7 +21,7 @@ build/obj/%.o: src/%.c $(HDRS)
 
 build/mb-loader: $(OBJS)
 	@mkdir -p build
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS) $(LDLIBS)
 
 fixtures:
 	python3 scripts/gen-fixtures.py tests/fixtures

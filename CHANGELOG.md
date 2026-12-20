@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased — ARM64 compatibility expansion
+
+- Expanded `src/arm64.c` AArch64 interpreter: ADD/SUB extended register,
+  logical immediate, SBFM/BFM/UBFM bitfield, EXTR, conditional select,
+  UDIV/SDIV and variable shifts, 3-source multiplies, pre/post-index and
+  register-offset load/store, LDP/STP pre/post-index, SIMD&FP S/D/Q loads
+  and stores, and scalar floating-point (FMOV/FADD/FSUB/FMUL/FDIV/FMAX/FMIN/
+  FCMP/FCSEL/FCVT/FCVTZS/FCVTZU/SCVTF/UCVTF/FMA).
+- Added `tests/programs/` (arith, recursion, loops, strings, calls, fp) and
+  `scripts/build-clang-programs.sh`: real ARM64 Mach-O executables compiled
+  with Clang and linked with LLVM ld64.lld (freestanding, svc #0x80).
+- Added CI job `clang-arm64` to build and execute the compiled ARM64 programs.
+- `Makefile` links with `-lm`; `tests/run.sh` builds and runs compiled
+  programs when clang and ld64.lld are available.
+
 ## 0.2.0 (in development) — Apple Silicon (ARM64) target on x86-64 Linux
 
 - Architectural correction: MacBridge targets **ARM64 Apple Silicon macOS

@@ -20,7 +20,7 @@ build() {
   gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
       -o "$BIN" \
       "$HERE/src/macho.c" "$HERE/src/dyld.c" "$HERE/src/shims.c" \
-      "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" "$HERE/src/main.c" \
+      "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" "$HERE/src/main.c" -lm \
       || return 1
   return 0
 }
@@ -112,6 +112,24 @@ if is_x86_64; then
     ok "dry-run reports chained fixups"
   else
     bad "dry-run chained fixups output unexpected: $out"
+  fi
+
+  # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)
+  if command -v clang >/dev/null 2>&1 && command -v ld64.lld >/dev/null 2>&1; then
+    if bash "$HERE/scripts/build-clang-programs.sh" "$FIX/clang" >/dev/null; then
+      ok "build compiled ARM64 Mach-O programs (clang + ld64.lld)"
+      for t in arith recursion loops strings calls fp; do
+        if [[ -x "$FIX/clang/$t" ]]; then
+          run_output "clang-compiled $t prints OK" "OK $t" "$FIX/clang/$t"
+        else
+          skip "clang-compiled $t not built"
+        fi
+      done
+    else
+      bad "build compiled ARM64 Mach-O programs"
+    fi
+  else
+    skip "clang/ld64.lld not installed (compiled ARM64 program tests)"
   fi
 
   # ---- syscall translation: hello writes 14 bytes; check exact stdout only
