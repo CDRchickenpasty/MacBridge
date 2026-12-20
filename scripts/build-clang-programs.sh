@@ -4,12 +4,19 @@
 # dependency on Apple's SDK or libSystem (syscalls are inlined via svc #0x80).
 #
 # Usage: bash scripts/build-clang-programs.sh [output-dir]
+#
+# Programs and their optimisation levels come from tests/programs.manifest.
+# A program that fails to compile is recorded, the remaining programs are still
+# built, and the script exits non-zero so CI fails — one broken test can no
+# longer hide the rest of the suite.
 # Skips cleanly (exit 0) when clang or ld64.lld is not installed.
-set -euo pipefail
+set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${1:-$HERE/tests/fixtures/clang}"
 CC="${CLANG:-clang}"
 LD="${LD64_LLD:-ld64.lld}"
+MANIFEST="$HERE/tests/programs.manifest"
+FAILED="$OUT/.failed"
 
 if ! command -v "$CC" >/dev/null 2>&1 || ! command -v "$LD" >/dev/null 2>&1; then
   echo "skip: clang/ld64.lld not available"
@@ -17,6 +24,7 @@ if ! command -v "$CC" >/dev/null 2>&1 || ! command -v "$LD" >/dev/null 2>&1; the
 fi
 
 mkdir -p "$OUT"
+rm -f "$FAILED"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -26,19 +34,39 @@ BASE_CFLAGS=(-ffreestanding -fno-stack-protector -fno-builtin -ffp-contract=off
 SUPPORT_CFLAGS=(-O1 -ffreestanding -fno-builtin -fno-stack-protector)
 LD64_FLAGS=(-arch arm64 -platform_version macos 11.0 11.0 -e _main)
 
-"$CC" "${TARGET[@]}" "${SUPPORT_CFLAGS[@]}" \
-      -c "$HERE/tests/programs/support.c" -o "$TMP/support.o"
+if ! "$CC" "${TARGET[@]}" "${SUPPORT_CFLAGS[@]}" \
+      -c "$HERE/tests/programs/support.c" -o "$TMP/support.o" 2>"$TMP/support.log"; then
+  echo "error: support.c failed to compile:" >&2
+  sed -n '1,40p' "$TMP/support.log" >&2
+  echo "support" >> "$FAILED"
+  exit 1
+fi
 
-# Compatibility test programs at O0..O3 (vectorisation enabled).
-for src in "$HERE"/tests/programs/*.c; do
-  base="$(basename "$src" .c)"
-  if [ "$base" = "support" ]; then continue; fi
-  for opt in O0 O1 O2 O3; do
-    "$CC" "${TARGET[@]}" "-$opt" "${BASE_CFLAGS[@]}" -c "$src" -o "$TMP/$base-$opt.o"
-    "$LD" "${LD64_FLAGS[@]}" -o "$OUT/$base-$opt" "$TMP/$base-$opt.o" "$TMP/support.o"
-    echo "built $OUT/$base-$opt"
+record_fail() { echo "$1" >> "$FAILED"; echo "FAILED: $1" >&2; }
+
+manifest_entries() {
+  grep -vE '^[[:space:]]*(#|$)' "$MANIFEST" 2>/dev/null || true
+}
+
+while read -r base opts; do
+  [ -n "$base" ] || continue
+  src="$HERE/tests/programs/$base.c"
+  if [ ! -f "$src" ]; then
+    record_fail "$base (no source $src)"
+    continue
+  fi
+  for opt in $opts; do
+    if "$CC" "${TARGET[@]}" "-$opt" "${BASE_CFLAGS[@]}" -c "$src" \
+         -o "$TMP/$base-$opt.o" 2>"$TMP/$base-$opt.log" &&
+       "$LD" "${LD64_FLAGS[@]}" -o "$OUT/$base-$opt" \
+         "$TMP/$base-$opt.o" "$TMP/support.o" 2>>"$TMP/$base-$opt.log"; then
+      echo "built $OUT/$base-$opt"
+    else
+      record_fail "$base-$opt"
+      sed -n '1,40p' "$TMP/$base-$opt.log" >&2
+    fi
   done
-done
+done < <(manifest_entries)
 
 # Independently compiled benchmarks (matrix multiply, sorting, image, FP).
 if [ -d "$HERE/tests/benchmarks" ]; then
@@ -46,9 +74,21 @@ if [ -d "$HERE/tests/benchmarks" ]; then
     [ -e "$src" ] || continue
     base="$(basename "$src" .c)"
     for opt in O2 O3; do
-      "$CC" "${TARGET[@]}" "-$opt" "${BASE_CFLAGS[@]}" -c "$src" -o "$TMP/$base-$opt.o"
-      "$LD" "${LD64_FLAGS[@]}" -o "$OUT/bench-$base-$opt" "$TMP/$base-$opt.o" "$TMP/support.o"
-      echo "built $OUT/bench-$base-$opt"
+      if "$CC" "${TARGET[@]}" "-$opt" "${BASE_CFLAGS[@]}" -c "$src" \
+           -o "$TMP/$base-$opt.o" 2>"$TMP/$base-$opt.log" &&
+         "$LD" "${LD64_FLAGS[@]}" -o "$OUT/bench-$base-$opt" \
+           "$TMP/$base-$opt.o" "$TMP/support.o" 2>>"$TMP/$base-$opt.log"; then
+        echo "built $OUT/bench-$base-$opt"
+      else
+        record_fail "bench-$base-$opt"
+        sed -n '1,40p' "$TMP/$base-$opt.log" >&2
+      fi
     done
   done
 fi
+
+if [ -s "$FAILED" ]; then
+  echo "error: $(wc -l < "$FAILED") program(s) failed to build; the rest were still built" >&2
+  exit 1
+fi
+exit 0

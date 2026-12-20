@@ -137,42 +137,51 @@ if is_x86_64; then
 
   # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)
   if command -v clang >/dev/null 2>&1 && command -v ld64.lld >/dev/null 2>&1; then
-    if bash "$HERE/scripts/build-clang-programs.sh" "$FIX/clang" >/dev/null; then
+    BUILD_RC=0
+    if bash "$HERE/scripts/build-clang-programs.sh" "$FIX/clang" >/dev/null 2>"$FIX/clang-build.log"; then
       ok "build compiled ARM64 Mach-O programs (clang + ld64.lld, O0..O3)"
-      for t in arith recursion loops strings calls fp; do
-        for o in O0 O1 O2 O3; do
-          if [[ -x "$FIX/clang/$t-$o" ]]; then
-            run_output "clang-compiled $t-$o prints OK" "OK $t" "$FIX/clang/$t-$o"
-          else
-            skip "clang-compiled $t-$o not built"
-          fi
-        done
-      done
-      for b in matmul sort image fpbench; do
-        for o in O2 O3; do
-          if [[ -x "$FIX/clang/bench-$b-$o" ]]; then
-            run_output "benchmark $b-$o passes" "OK $b" "$FIX/clang/bench-$b-$o"
-          else
-            skip "benchmark $b-$o not built"
-          fi
-        done
-      done
-      # Differential testing: interpreter and JIT must produce identical output
-      for t in arith recursion loops strings calls fp; do
-        for o in O0 O1 O2 O3; do
-          if [[ -x "$FIX/clang/$t-$o" ]]; then
-            run_diff "JIT differential $t-$o == interpreter" "OK $t" "$FIX/clang/$t-$o"
-          fi
-        done
-      done
-      for b in matmul sort image fpbench; do
-        if [[ -x "$FIX/clang/bench-$b-O2" ]]; then
-          run_diff "JIT differential bench-$b-O2 == interpreter" "OK $b" "$FIX/clang/bench-$b-O2"
+    else
+      BUILD_RC=$?
+      bad "build compiled ARM64 Mach-O programs (see log below)"
+      echo "--- compiler failures ---"
+      sed -n '1,80p' "$FIX/clang-build.log" 2>/dev/null || true
+      echo "--- end compiler failures ---"
+    fi
+    # Program list comes from the shared manifest so no test can be built but
+    # left unregistered by the runner.
+    while read -r t opts; do
+      [[ -n ${t:-} ]] || continue
+      for o in $opts; do
+        if [[ -x "$FIX/clang/$t-$o" ]]; then
+          run_output "clang-compiled $t-$o prints OK" "OK $t" "$FIX/clang/$t-$o"
+        else
+          skip "clang-compiled $t-$o not built"
         fi
       done
-    else
-      bad "build compiled ARM64 Mach-O programs"
-    fi
+    done < <(grep -vE '^[[:space:]]*(#|$)' "$HERE/tests/programs.manifest")
+    for b in matmul sort image fpbench; do
+      for o in O2 O3; do
+        if [[ -x "$FIX/clang/bench-$b-$o" ]]; then
+          run_output "benchmark $b-$o passes" "OK $b" "$FIX/clang/bench-$b-$o"
+        else
+          skip "benchmark $b-$o not built"
+        fi
+      done
+    done
+    # Differential testing: interpreter and JIT must produce identical output
+    while read -r t opts; do
+      [[ -n ${t:-} ]] || continue
+      for o in $opts; do
+        if [[ -x "$FIX/clang/$t-$o" ]]; then
+          run_diff "JIT differential $t-$o == interpreter" "OK $t" "$FIX/clang/$t-$o"
+        fi
+      done
+    done < <(grep -vE '^[[:space:]]*(#|$)' "$HERE/tests/programs.manifest")
+    for b in matmul sort image fpbench; do
+      if [[ -x "$FIX/clang/bench-$b-O2" ]]; then
+        run_diff "JIT differential bench-$b-O2 == interpreter" "OK $b" "$FIX/clang/bench-$b-O2"
+      fi
+    done
   else
     skip "clang/ld64.lld not installed (compiled ARM64 program tests)"
   fi

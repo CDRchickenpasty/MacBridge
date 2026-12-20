@@ -57,10 +57,12 @@ int main(void) {
         check(4, out[0] == 0xffffffffu && out[1] == 0 && out[2] == 0xffffffffu && out[3] == 0);
     }
 
-    /* SCVTF: signed integer -> double, scalar. */
+    /* SCVTF: signed integer -> double, scalar (int64x1_t -> float64x1_t). */
     {
         volatile int64_t v = -42;
-        double d = vcvt_f64_s64(v);
+        int64x1_t input = vdup_n_s64(v);
+        float64x1_t result = vcvt_f64_s64(input);
+        double d = vget_lane_f64(result, 0);
         check(5, d == -42.0);
     }
 

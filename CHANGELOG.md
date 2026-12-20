@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.4 (in development)
+
+- tests: fix `neon_instr.c` SCVTF check to use the `int64x1_t -> float64x1_t`
+  intrinsic form (`vdup_n_s64` / `vget_lane_f64`); the previous code passed a
+  scalar to a vector intrinsic and did not compile.
+- tests: add `tests/programs.manifest` as the single source of truth for the
+  compiled ARM64 programs and their optimisation levels; both the build script
+  and the execution/JIT-differential loops in `tests/run.sh` read it, so a new
+  program cannot be built but left unregistered. `neon_instr` is now included.
+- tests: the build script compiles each program independently, records failures
+  in `<out>/.failed`, still builds the remaining programs, and exits non-zero so
+  CI fails; the runner prints the first 80 lines of compiler diagnostics and the
+  rest of the suite still runs.
+
 ## 0.3.3 (in development)
 
 - Fix the three-different decoder mask (`0x9F208C00 == 0x0E200000`, i.e. bit 10

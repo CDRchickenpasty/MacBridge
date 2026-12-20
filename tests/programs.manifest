@@ -1,0 +1,11 @@
+# tests/programs.manifest — single source of truth for compiled ARM64 tests.
+# Format: <name> <optimisation levels, space separated>
+# Both the build script, the execution loop and the JIT differential loop read
+# this file, so a new program cannot be built but forgotten by the runner.
+arith       O0 O1 O2 O3
+recursion   O0 O1 O2 O3
+loops       O0 O1 O2 O3
+strings     O0 O1 O2 O3
+calls       O0 O1 O2 O3
+fp          O0 O1 O2 O3
+neon_instr  O0 O1 O2 O3
