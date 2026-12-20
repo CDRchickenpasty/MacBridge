@@ -1,0 +1,52 @@
+name: Agent C — ObjC runtime + Foundation
+
+on:
+  push:
+    branches: [feat/agent-c-objc-foundation]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: ObjC/Foundation (gcc host, clang ARM64 guests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y make python3 gcc clang lld llvm libc6-dev >/dev/null
+      - name: Build loader
+        run: make clean >/dev/null 2>&1 || true; make
+      - name: Run ObjC/Foundation tests
+        shell: bash
+        run: |
+          set -o pipefail
+          bash tests/programs/agent-c/run-agent-c.sh 2>&1 | tee objc-tests.log
+      - name: Run existing loader regression suite
+        shell: bash
+        run: |
+          set -o pipefail
+          bash tests/run.sh 2>&1 | tee loader-tests.log
+      - name: ObjC metadata diagnostic (on failure)
+        if: failure()
+        run: |
+          for f in tests/fixtures/agent-c/*; do
+            [ -x "$f" ] && [ ! -f "$f.no" ] && {
+              echo "=== $f ==="
+              llvm-objdump --macho --objc-meta-data "$f" 2>&1 | head -80 || true
+            }
+          done
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: failure-agent-c
+          path: |
+            objc-tests.log
+            loader-tests.log
+          retention-days: 14

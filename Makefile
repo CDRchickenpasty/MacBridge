@@ -9,14 +9,17 @@ LDFLAGS ?=
 LDLIBS  ?= -lm
 PREFIX  ?= $(HOME)/.local
 
-SRCS := src/macho.c src/dyld.c src/shims.c src/darwin_syscall.c src/arm64.c src/main.c
-HDRS := src/macho.h src/dyld.h src/shims.h src/darwin_syscall.h src/arm64.h
+SRCS := src/macho.c src/dyld.c src/shims.c src/darwin_syscall.c src/arm64.c src/main.c \
+        $(wildcard src/objc_*.c) $(wildcard src/foundation/*.c)
+HDRS := src/macho.h src/dyld.h src/shims.h src/darwin_syscall.h src/arm64.h \
+        $(wildcard src/mb_*.h) $(wildcard src/objc_*.h) \
+        $(wildcard src/foundation/*.h)
 OBJS := $(SRCS:src/%.c=build/obj/%.o)
 
 all: build/mb-loader
 
 build/obj/%.o: src/%.c $(HDRS)
-	@mkdir -p build/obj
+	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 build/mb-loader: $(OBJS)

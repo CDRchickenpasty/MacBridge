@@ -26,6 +26,12 @@
 #include "dyld.h"
 #include "shims.h"
 #include "arm64.h"
+#include "mb_objc.h"
+
+static void *lookup_shim(const char *name) {
+    void *p = mb_shim_lookup(name);
+    return p ? p : mb_objc_lookup_symbol(name);
+}
 
 static void usage(void) {
     fprintf(stderr,
@@ -64,7 +70,7 @@ int main(int argc, char **argv) {
     mb_image_t image;
     mb_link_ctx_t ctx;
     memset(&ctx, 0, sizeof(ctx));
-    ctx.lookup_shim = mb_shim_lookup;
+    ctx.lookup_shim = lookup_shim;
     ctx.verbose = verbose;
 
     int rc = mb_macho_open(path, &image, err, sizeof(err));
@@ -135,6 +141,14 @@ int main(int argc, char **argv) {
         mb_macho_close(&image);
         mb_link_ctx_free(&ctx);
         return 0;
+    }
+
+    rc = mb_objc_bootstrap(&image);
+    if (rc != MB_OK) {
+        fprintf(stderr, "mb-loader: objc bootstrap failed: %s\n", err);
+        mb_macho_close(&image);
+        mb_link_ctx_free(&ctx);
+        return exit_for_rc(rc);
     }
 
     mb_shims_init();

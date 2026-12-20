@@ -1,0 +1,454 @@
+/*
+ * objc_runtime.c — core Objective-C runtime state: selectors, class
+ * registry, object allocation and reference counts.
+ */
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#include <unistd.h>
+
+#include "objc_internal.h"
+
+/* ------------------------------------------------------------------ selectors */
+
+typedef struct mb_sel_entry {
+    char *name;
+    struct mb_sel_entry *next;
+} mb_sel_entry_t;
+
+#define MB_SEL_BUCKETS 1024
+static mb_sel_entry_t *g_sel_buckets[MB_SEL_BUCKETS];
+
+static unsigned mb_str_hash(const char *s) {
+    unsigned h = 2166136261u;
+    while (*s) { h ^= (unsigned char)*s++; h *= 16777619u; }
+    return h;
+}
+
+const char *mb_objc_intern_sel(const char *s) {
+    if (!s) return NULL;
+    unsigned b = mb_str_hash(s) % MB_SEL_BUCKETS;
+    for (mb_sel_entry_t *e = g_sel_buckets[b]; e; e = e->next)
+        if (strcmp(e->name, s) == 0) return e->name;
+    mb_sel_entry_t *e = (mb_sel_entry_t *)malloc(sizeof(*e));
+    if (!e) return s;
+    e->name = strdup(s);
+    e->next = g_sel_buckets[b];
+    g_sel_buckets[b] = e;
+    return e->name;
+}
+
+void *sel_registerName(const char *name) { return (void *)mb_objc_intern_sel(name); }
+void *sel_getUid(const char *name) { return (void *)mb_objc_intern_sel(name); }
+const char *sel_getName(void *sel) { return (const char *)sel; }
+int sel_isEqual(void *a, void *b) {
+    if (a == b) return 1;
+    if (!a || !b) return 0;
+    return strcmp((const char *)a, (const char *)b) == 0;
+}
+
+/* ------------------------------------------------------------------ classes */
+
+static mb_class_info_t **g_infos;
+static size_t g_ninfos, g_capinfos;
+
+mb_class_ro_t *mb_objc_class_ro(mb_class_t *cls) {
+    if (!cls) return NULL;
+    uintptr_t d = cls->data & ~(uintptr_t)7;
+    if (!d) return NULL;
+    return (mb_class_ro_t *)d;
+}
+
+int mb_objc_is_host_class(mb_class_t *cls) {
+    mb_class_ro_t *ro = mb_objc_class_ro(cls);
+    return ro && (ro->flags & MB_RO_HOST);
+}
+
+int mb_objc_is_meta_class(mb_class_t *cls) {
+    mb_class_ro_t *ro = mb_objc_class_ro(cls);
+    return ro && (ro->flags & MB_RO_META);
+}
+
+mb_class_info_t *mb_objc_info_for_class(mb_class_t *cls) {
+    for (size_t i = 0; i < g_ninfos; i++)
+        if (g_infos[i]->cls == cls) return g_infos[i];
+    return NULL;
+}
+
+mb_class_info_t *mb_objc_info_for_name(const char *name, int is_meta) {
+    if (!name) return NULL;
+    for (size_t i = 0; i < g_ninfos; i++) {
+        if (!g_infos[i]->name) continue;
+        if (g_infos[i]->is_meta == is_meta &&
+            strcmp(g_infos[i]->name, name) == 0)
+            return g_infos[i];
+    }
+    return NULL;
+}
+
+void mb_objc_register_info_ptr(mb_class_info_t *info) {
+    if (g_ninfos == g_capinfos) {
+        size_t cap = g_capinfos ? g_capinfos * 2 : 32;
+        mb_class_info_t **n = (mb_class_info_t **)realloc(g_infos, cap * sizeof(*n));
+        if (!n) return;
+        g_infos = n; g_capinfos = cap;
+    }
+    g_infos[g_ninfos++] = info;
+}
+
+mb_class_info_t *mb_objc_register_info(mb_class_t *cls) {
+    if (!cls) return NULL;
+    mb_class_info_t *existing = mb_objc_info_for_class(cls);
+    if (existing) return existing;
+    mb_class_ro_t *ro = mb_objc_class_ro(cls);
+    if (!ro) return NULL;
+
+    mb_class_info_t *info = (mb_class_info_t *)calloc(1, sizeof(*info));
+    if (!info) return NULL;
+    info->cls = cls;
+    info->ro = ro;
+    info->name = ro->name;
+    info->is_meta = (ro->flags & MB_RO_META) != 0;
+    info->host = (ro->flags & MB_RO_HOST) != 0;
+    mb_objc_register_info_ptr(info);
+
+    if (!info->host && ro->baseMethods)
+        mb_objc_parse_method_list(info, ro->baseMethods, 1, 0, 0);
+
+    if (cls->isa && cls->isa != cls)
+        mb_objc_register_info(cls->isa);
+    if (cls->superclass)
+        mb_objc_register_info(cls->superclass);
+    return info;
+}
+
+void mb_objc_info_add_method(mb_class_info_t *info, const char *name,
+                             const char *types, void *imp, int imp_kind,
+                             int category, int seq) {
+    if (!info || !name) return;
+    mb_method_entry_t *e = (mb_method_entry_t *)calloc(1, sizeof(*e));
+    if (!e) return;
+    e->name = mb_objc_intern_sel(name);
+    e->types = types ? types : "";
+    e->imp = imp;
+    e->imp_kind = imp_kind;
+    e->category = category;
+    e->category_seq = seq;
+    /* Category methods are inserted at the front so they override the
+     * class's own methods; later categories win over earlier ones. */
+    if (category) {
+        mb_method_entry_t **pp = &info->methods;
+        while (*pp && (*pp)->category && (*pp)->category_seq >= seq)
+            pp = &(*pp)->next;
+        e->next = *pp;
+        *pp = e;
+    } else {
+        mb_method_entry_t **pp = &info->methods;
+        while (*pp) pp = &(*pp)->next;
+        *pp = e;
+    }
+}
+
+mb_method_entry_t *mb_objc_info_find_method(mb_class_info_t *info,
+                                            const char *name) {
+    if (!info || !name) return NULL;
+    const char *sel = mb_objc_intern_sel(name);
+    for (mb_method_entry_t *e = info->methods; e; e = e->next)
+        if (e->name == sel || strcmp(e->name, name) == 0) return e;
+    return NULL;
+}
+
+mb_method_entry_t *mb_objc_find_own_method(mb_class_t *cls, const char *name) {
+    mb_class_info_t *info = mb_objc_register_info(cls);
+    return mb_objc_info_find_method(info, name);
+}
+
+static int mb_imp_kind_from_types(const char *types) {
+    if (!types) return MB_IMP_HOST_NORMAL;
+    while (*types == 'r' || *types == 'n' || *types == 'N' ||
+           *types == 'o' || *types == 'O' || *types == 'R' || *types == 'V')
+        types++;
+    while (*types >= '0' && *types <= '9') types++;
+    if (*types == 'd') return MB_IMP_HOST_DOUBLE;
+    if (*types == 'f') return MB_IMP_HOST_FLOAT;
+    return MB_IMP_HOST_NORMAL;
+}
+
+void mb_objc_host_add_methods(mb_class_t *cls, int is_meta,
+                              const mb_host_method_t *methods) {
+    if (!cls || !methods) return;
+    mb_class_info_t *info = NULL;
+    if (is_meta)
+        info = mb_objc_register_info(cls->isa ? cls->isa : cls);
+    else
+        info = mb_objc_register_info(cls);
+    if (!info) return;
+    for (const mb_host_method_t *m = methods; m->name; m++) {
+        mb_objc_info_add_method(info, m->name, m->types, m->imp,
+                                mb_imp_kind_from_types(m->types), 0, 0);
+    }
+}
+
+mb_class_t *mb_objc_host_class_create(const char *name, mb_class_t *super,
+                                      uint32_t instance_size,
+                                      const mb_host_method_t *methods) {
+    mb_class_t *meta = (mb_class_t *)calloc(1, sizeof(*meta));
+    mb_class_t *cls = (mb_class_t *)calloc(1, sizeof(*cls));
+    mb_class_ro_t *mro = (mb_class_ro_t *)calloc(1, sizeof(*mro));
+    mb_class_ro_t *cro = (mb_class_ro_t *)calloc(1, sizeof(*cro));
+    if (!meta || !cls || !mro || !cro) {
+        free(meta); free(cls); free(mro); free(cro);
+        return NULL;
+    }
+    mb_class_ro_t *sro = super ? mb_objc_class_ro(super) : NULL;
+    uint32_t start = sro ? sro->instanceSize : 0;
+
+    mro->flags = MB_RO_HOST | MB_RO_META;
+    mro->instanceStart = (uint32_t)sizeof(mb_class_t);
+    mro->instanceSize = (uint32_t)sizeof(mb_class_t);
+    mro->name = strdup(name);
+
+    cro->flags = MB_RO_HOST | (super ? 0u : MB_RO_ROOT);
+    cro->instanceStart = start;
+    cro->instanceSize = instance_size > start ? instance_size : start + 8;
+    cro->name = strdup(name);
+
+    meta->isa = super ? super->isa : meta;
+    meta->superclass = super ? super->isa : NULL;
+    meta->data = (uintptr_t)mro;
+
+    cls->isa = meta;
+    cls->superclass = super;
+    cls->data = (uintptr_t)cro;
+
+    mb_objc_register_info(meta);
+    mb_objc_register_info(cls);
+    if (methods) mb_objc_host_add_methods(cls, 0, methods);
+    return cls;
+}
+
+static mb_class_t *mb_find_class_by_name(const char *name, int meta) {
+    mb_class_info_t *info = mb_objc_info_for_name(name, meta);
+    if (info) return info->cls;
+    mb_class_t *c = mb_foundation_class_named(name);
+    if (c) {
+        if (meta && !mb_objc_is_meta_class(c)) return c->isa;
+        return c;
+    }
+    return NULL;
+}
+
+void *objc_getClass(const char *name) { return mb_find_class_by_name(name, 0); }
+void *objc_lookUpClass(const char *name) { return mb_find_class_by_name(name, 0); }
+void *objc_getMetaClass(const char *name) {
+    mb_class_t *c = mb_find_class_by_name(name, 0);
+    return c ? c->isa : NULL;
+}
+mb_objc_class_t mb_objc_get_class(const char *name) { return objc_getClass(name); }
+
+void *object_getClass(void *obj) {
+    if (!obj) return NULL;
+    return *(void **)obj;
+}
+const char *class_getName(void *cls) {
+    mb_class_ro_t *ro = mb_objc_class_ro((mb_class_t *)cls);
+    return ro && ro->name ? ro->name : "";
+}
+const char *object_getClassName(void *obj) {
+    if (!obj) return "nil";
+    mb_class_t *cls = *(mb_class_t **)obj;
+    return class_getName(cls);
+}
+void *class_getSuperclass(void *cls) {
+    if (!cls) return NULL;
+    mb_class_t *c = (mb_class_t *)cls;
+    if (c == NULL) return NULL;
+    return c->superclass;
+}
+long long class_getInstanceSize(void *cls) {
+    mb_class_ro_t *ro = mb_objc_class_ro((mb_class_t *)cls);
+    return ro ? ro->instanceSize : 0;
+}
+int class_respondsToSelector(void *cls, void *sel) {
+    if (!cls || !sel) return 0;
+    mb_method_entry_t *m = (mb_method_entry_t *)mb_objc_lookup_method_entry(
+        (mb_class_t *)cls, (const char *)sel);
+    return m != NULL;
+}
+
+/* ------------------------------------------------------------------ allocation */
+
+#define MB_OBJ_HDR 16
+#define MB_REF_CAP 8192
+typedef struct {
+    void *obj;
+    long long rc;
+    int used;
+    int pending;
+    int removed;
+} mb_ref_slot_t;
+static mb_ref_slot_t g_refs[MB_REF_CAP];
+static long g_live, g_allocs, g_frees, g_balance_errors;
+
+static size_t mb_ptr_hash(void *p) {
+    uintptr_t x = (uintptr_t)p >> 4;
+    x ^= x >> 33; x *= 0xff51afd7ed558ccdULL; x ^= x >> 33;
+    return (size_t)x & (MB_REF_CAP - 1);
+}
+
+static mb_ref_slot_t *mb_ref_find(void *obj) {
+    if (!obj) return NULL;
+    size_t i = mb_ptr_hash(obj);
+    for (size_t n = 0; n < MB_REF_CAP; n++) {
+        mb_ref_slot_t *s = &g_refs[(i + n) & (MB_REF_CAP - 1)];
+        if (!s->used && !s->removed) return NULL;
+        if (s->used && s->obj == obj) return s;
+    }
+    return NULL;
+}
+
+static mb_ref_slot_t *mb_ref_insert(void *obj, long long rc) {
+    size_t i = mb_ptr_hash(obj);
+    for (size_t n = 0; n < MB_REF_CAP; n++) {
+        mb_ref_slot_t *s = &g_refs[(i + n) & (MB_REF_CAP - 1)];
+        if (!s->used) {
+            s->obj = obj; s->rc = rc; s->used = 1;
+            s->pending = 0; s->removed = 0;
+            return s;
+        }
+    }
+    return NULL;
+}
+
+static void mb_ref_remove(void *obj) {
+    mb_ref_slot_t *s = mb_ref_find(obj);
+    if (s) { s->used = 0; s->removed = 1; s->obj = NULL; }
+}
+
+void *mb_objc_alloc_raw(mb_class_t *cls, size_t extra) {
+    mb_class_ro_t *ro = mb_objc_class_ro(cls);
+    if (!ro) return NULL;
+    size_t size = ro->instanceSize;
+    if (size < sizeof(void *)) size = sizeof(void *);
+    unsigned char *raw = (unsigned char *)calloc(1, MB_OBJ_HDR + size + extra);
+    if (!raw) return NULL;
+    void *obj = raw + MB_OBJ_HDR;
+    *(mb_class_t **)obj = cls;
+    if (!mb_ref_insert(obj, 1)) { free(raw); return NULL; }
+    g_live++; g_allocs++;
+    return obj;
+}
+
+void *objc_alloc(void *cls) { return mb_objc_alloc_raw((mb_class_t *)cls, 0); }
+void *objc_allocWithZone(void *cls) { return objc_alloc(cls); }
+void *class_createInstance(void *cls, size_t extra) {
+    return mb_objc_alloc_raw((mb_class_t *)cls, extra);
+}
+void *objc_alloc_init(void *cls) {
+    void *obj = objc_alloc(cls);
+    if (!obj || !cls) return obj;
+    mb_method_entry_t *m = mb_objc_lookup_method_entry((mb_class_t *)cls, "init");
+    if (m && m->imp_kind != MB_IMP_GUEST) {
+        typedef uint64_t (*fn6_t)(uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t);
+        fn6_t fn;
+        memcpy(&fn, &m->imp, sizeof(fn));
+        uint64_t r = fn((uint64_t)(uintptr_t)obj,
+                        (uint64_t)(uintptr_t)mb_objc_intern_sel("init"),
+                        0, 0, 0, 0);
+        if (r) obj = (void *)(uintptr_t)r;
+    }
+    return obj;
+}
+
+void *mb_objc_retain_internal(void *obj) {
+    if (!obj) return NULL;
+    mb_ref_slot_t *s = mb_ref_find(obj);
+    if (s && s->rc >= 0) s->rc++;
+    return obj;
+}
+
+static void mb_objc_free_raw(void *obj) {
+    if (!obj) return;
+    mb_ref_remove(obj);
+    g_live--; g_frees++;
+    free((unsigned char *)obj - MB_OBJ_HDR);
+}
+
+void mb_objc_destroy_object(void *obj) {
+    if (!obj) return;
+    mb_objc_object_cleanup(obj);
+    mb_objc_free_raw(obj);
+}
+
+void mb_objc_dealloc_enqueue(void *obj) {
+    if (!obj) return;
+    mb_ref_slot_t *s = mb_ref_find(obj);
+    if (s) {
+        if (s->pending) return;
+        s->pending = 1;
+    }
+    mb_objc_weak_zero(obj);
+
+    mb_class_t *cls = *(mb_class_t **)obj;
+    mb_method_entry_t *m = (mb_method_entry_t *)mb_objc_lookup_method_entry(cls, "dealloc");
+    if (m && m->imp_kind == MB_IMP_GUEST) {
+        mb_objc_set_dealloc_hook(obj, cls, m);
+        return;
+    }
+    mb_objc_destroy_object(obj);
+}
+
+void mb_objc_release_internal(void *obj) {
+    if (!obj) return;
+    mb_ref_slot_t *s = mb_ref_find(obj);
+    if (!s) return; /* constant/immortal object */
+    if (s->rc <= 0) return;
+    s->rc--;
+    if (s->rc == 0) mb_objc_dealloc_enqueue(obj);
+}
+
+long mb_objc_refcount(void *obj) {
+    mb_ref_slot_t *s = mb_ref_find(obj);
+    return s ? (long)s->rc : -1;
+}
+
+long mb_objc_live_object_count(void) { return g_live; }
+long mb_objc_total_alloc_count(void) { return g_allocs; }
+long mb_objc_total_free_count(void) { return g_frees; }
+long mb_objc_balance_error_count(void) { return g_balance_errors; }
+
+/* ------------------------------------------------------------------ lifecycle */
+
+void mb_objc_runtime_init(void) {
+    static int inited;
+    if (inited) return;
+    inited = 1;
+    mb_foundation_init();
+    mb_objc_properties_init();
+}
+
+int mb_objc_eq(void *a, void *b) {
+    if (a == b) return 1;
+    if (!a || !b) return 0;
+    return mb_objc_objects_equal(a, b);
+}
+
+/* Rewrite __objc_selrefs entries from cstring pointers to canonical SELs. */
+int mb_objc_selreg_rewrite_selrefs(void *img) {
+    uint64_t addr = 0, size = 0;
+    if (mb_objc_find_macho_section(img, "__DATA", "__objc_selrefs",
+                                   &addr, &size) != 0)
+        return 0;
+    for (uint64_t off = 0; off + 8 <= size; off += 8) {
+        char **slot = (char **)(uintptr_t)(addr + off);
+        char *name = *slot;
+        if (!name) continue;
+        *slot = (char *)mb_objc_intern_sel(name);
+    }
+    return 0;
+}
+
+void *mb_objc_get_args_snapshot(void) { return mb_objc_fp_snapshot(); }

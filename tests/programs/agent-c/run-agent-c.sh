@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Build and run the agent-c Objective-C / Foundation tests.
+# Every test binary is compiled for ARM64 Darwin with clang -fobjc-arc and
+# executed through mb-loader in both interpreter and JIT modes.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../../.." && pwd)"
+BUILD="$ROOT/build"
+OUT="$ROOT/tests/fixtures/agent-c"
+LOADER="$BUILD/mb-loader"
+CLANG="${CLANG:-clang}"
+LD="${LD64_LLD:-ld64.lld}"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+mkdir -p "$OUT"
+if [[ ! -x "$LOADER" ]]; then
+  echo "agent-c: missing $LOADER; run make first" >&2
+  exit 1
+fi
+if ! command -v "$CLANG" >/dev/null 2>&1 || ! command -v "$LD" >/dev/null 2>&1; then
+  echo "skip: clang/ld64.lld not available"
+  exit 0
+fi
+
+TARGET=(--target=arm64-apple-macos11)
+CFLAGS=(-O0 -fobjc-arc -fno-constant-cfstrings -fobjc-runtime=macosx-11.0
+        -fno-stack-protector -ffreestanding -fno-builtin -I "$HERE")
+LDFLAGS=(-arch arm64 -platform_version macos 11.0 11.0 -e _main
+         -undefined dynamic_lookup)
+
+fail=0
+pass=0
+skip=0
+
+if ! "$CLANG" "${TARGET[@]}" -O1 -ffreestanding -fno-builtin -fno-stack-protector \
+      -c "$ROOT/tests/programs/support.c" -o "$TMP/support.o"; then
+  echo "FAIL: compile support.c" >&2
+  exit 1
+fi
+if ! "$CLANG" "${TARGET[@]}" -c "$HERE/objc_msgsend_stub.S" -o "$TMP/objc_stub.o"; then
+  echo "FAIL: compile objc_msgsend_stub.S" >&2
+  exit 1
+fi
+
+build_test() {
+  local src=$1 out=$2 log=$3
+  "$CLANG" "${TARGET[@]}" "${CFLAGS[@]}" -c "$src" -o "$TMP/test.o" 2>"$log" &&
+    "$LD" "${LDFLAGS[@]}" -o "$out" "$TMP/test.o" "$TMP/objc_stub.o" \
+      "$TMP/support.o" 2>>"$log"
+}
+
+check_test() {
+  local name=$1 marker=$2
+  local src="$HERE/$name.m" bin="$OUT/$name" log="$TMP/$name.log"
+  if ! build_test "$src" "$bin" "$log"; then
+    echo "FAIL: build $name" >&2
+    sed -n '1,60p' "$log" >&2
+    fail=$((fail + 1))
+    return
+  fi
+  local out0 rc0 out1 rc1
+  out0=$(MB_JIT=0 "$LOADER" "$bin" 2>&1); rc0=$?
+  out1=$(env -u MB_NO_JIT MB_JIT=1 "$LOADER" "$bin" 2>&1); rc1=$?
+  if [[ $rc0 != 0 || $rc1 != 0 ]]; then
+    echo "FAIL: $name rc interp=$rc0 jit=$rc1" >&2
+    echo "--- interpreter ---"; printf '%s\n' "$out0" | tail -30 >&2
+    echo "--- jit ---"; printf '%s\n' "$out1" | tail -30 >&2
+    fail=$((fail + 1))
+    return
+  fi
+  if [[ "$out0" != "$out1" ]]; then
+    echo "FAIL: $name interpreter/JIT output differs" >&2
+    diff <(printf '%s\n' "$out0") <(printf '%s\n' "$out1") >&2 || true
+    fail=$((fail + 1))
+    return
+  fi
+  if [[ "$out0" != *"$marker"* ]]; then
+    echo "FAIL: $name missing '$marker'; output: $out0" >&2
+    fail=$((fail + 1))
+    return
+  fi
+  echo "PASS: $name (interpreter == JIT, rc=0)"
+  pass=$((pass + 1))
+}
+
+check_test agent-c-objc-basic "OK objc-basic"
+check_test agent-c-objc-arc "OK objc-arc"
+check_test agent-c-objc-load-init "OK objc-load-init"
+check_test agent-c-objc-categories "OK objc-categories"
+check_test agent-c-foundation-string "OK foundation-string"
+check_test agent-c-foundation-collections "OK foundation-collections"
+check_test agent-c-foundation-nslog "OK foundation-nslog"
+check_test agent-c-foundation-exception "OK foundation-exception"
+check_test agent-c-objc-leak "OK objc-leak"
+
+if [[ -x "$OUT/agent-c-foundation-nslog" ]]; then
+  d1=$(MB_JIT=0 "$LOADER" "$OUT/agent-c-foundation-nslog" 2>&1 | sha256sum | cut -d' ' -f1)
+  d2=$(MB_JIT=0 "$LOADER" "$OUT/agent-c-foundation-nslog" 2>&1 | sha256sum | cut -d' ' -f1)
+  if [[ "$d1" == "$d2" ]]; then
+    echo "PASS: NSLog output deterministic digest $d1"
+    pass=$((pass + 1))
+  else
+    echo "FAIL: NSLog digest differs: $d1 vs $d2" >&2
+    fail=$((fail + 1))
+  fi
+fi
+
+echo
+echo "agent-c: Passed: $pass  Failed: $fail  Skipped: $skip"
+[[ $fail -eq 0 ]]

@@ -1,0 +1,134 @@
+/*
+ * objc_msgsend.c — message dispatch and the hook protocol used by the
+ * guest ARM64 objc_msgSend stub.
+ *
+ * The stub passes receiver/sel/out; the host fills the out structure with
+ * the IMP, its calling kind, the FP snapshot pointer and the actual
+ * receiver/selector to call with.  Hooks (+load, +initialize, dealloc) are
+ * returned as kind MB_IMP_HOOK; the stub runs the guest hook IMP, calls
+ * mb_objc_hook_done and retries.
+ */
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "objc_internal.h"
+
+static mb_fp_snapshot_t g_fp_snapshot;
+
+mb_fp_snapshot_t *mb_objc_fp_snapshot(void) { return &g_fp_snapshot; }
+
+static uint64_t mb_dispatch_at(mb_class_t *start, uint64_t self,
+                               uint64_t sel, mb_lookup_out_t *out) {
+    const char *name = (const char *)(uintptr_t)sel;
+    mb_method_entry_t *m = mb_objc_lookup_method_entry(start, name);
+    if (out) {
+        out->fp_ptr = (uint64_t)(uintptr_t)&g_fp_snapshot;
+        out->self = self;
+        out->sel = sel;
+    }
+    if (!m) {
+        if (out) { out->imp = 0; out->kind = MB_IMP_NONE; }
+        return 0;
+    }
+    if (out) {
+        out->imp = (uint64_t)(uintptr_t)m->imp;
+        out->kind = (uint64_t)m->imp_kind;
+    }
+    return 1;
+}
+
+uint64_t mb_objc_lookup_imp(uint64_t receiver, uint64_t sel, uint64_t out_addr) {
+    mb_lookup_out_t *out = (mb_lookup_out_t *)(uintptr_t)out_addr;
+    if (out) memset(out, 0, sizeof(*out));
+    mb_objc_runtime_init();
+    if (!receiver || !sel) {
+        if (out) {
+            out->kind = MB_IMP_NONE;
+            out->fp_ptr = (uint64_t)(uintptr_t)&g_fp_snapshot;
+            out->self = receiver;
+            out->sel = sel;
+        }
+        return 0;
+    }
+    if (mb_objc_try_hook(out)) return 0;
+    mb_class_t *rcls = *(mb_class_t **)(uintptr_t)receiver;
+    if (!rcls) {
+        if (out) { out->kind = MB_IMP_NONE; out->fp_ptr = (uint64_t)(uintptr_t)&g_fp_snapshot; out->self = receiver; out->sel = sel; }
+        return 0;
+    }
+    if (mb_objc_prepare_initialize(receiver, out)) return 0;
+    if (mb_objc_try_hook(out)) return 0;
+    return mb_dispatch_at(rcls, receiver, sel, out);
+}
+
+uint64_t mb_objc_lookup_super2_imp(uint64_t super_addr, uint64_t sel,
+                                   uint64_t out_addr) {
+    mb_lookup_out_t *out = (mb_lookup_out_t *)(uintptr_t)out_addr;
+    if (out) memset(out, 0, sizeof(*out));
+    mb_objc_runtime_init();
+    struct { void *self; mb_class_t *cls; } *sup =
+        (struct { void *self; mb_class_t *cls; } *)(uintptr_t)super_addr;
+    if (!sup || !sel) {
+        if (out) { out->kind = MB_IMP_NONE; out->fp_ptr = (uint64_t)(uintptr_t)&g_fp_snapshot; }
+        return 0;
+    }
+    if (mb_objc_try_hook(out)) return 0;
+    if (mb_objc_prepare_initialize((uint64_t)(uintptr_t)sup->self, out))
+        return 0;
+    if (mb_objc_try_hook(out)) return 0;
+    mb_class_t *start = sup->cls ? sup->cls->superclass : NULL;
+    return mb_dispatch_at(start, (uint64_t)(uintptr_t)sup->self, sel, out);
+}
+
+uint64_t mb_objc_lookup_super_imp(uint64_t super_addr, uint64_t sel,
+                                  uint64_t out_addr) {
+    mb_lookup_out_t *out = (mb_lookup_out_t *)(uintptr_t)out_addr;
+    if (out) memset(out, 0, sizeof(*out));
+    mb_objc_runtime_init();
+    struct { void *self; mb_class_t *cls; } *sup =
+        (struct { void *self; mb_class_t *cls; } *)(uintptr_t)super_addr;
+    if (!sup || !sel) {
+        if (out) { out->kind = MB_IMP_NONE; out->fp_ptr = (uint64_t)(uintptr_t)&g_fp_snapshot; }
+        return 0;
+    }
+    if (mb_objc_try_hook(out)) return 0;
+    if (mb_objc_prepare_initialize((uint64_t)(uintptr_t)sup->self, out))
+        return 0;
+    if (mb_objc_try_hook(out)) return 0;
+    mb_class_t *start = sup->cls;
+    return mb_dispatch_at(start, (uint64_t)(uintptr_t)sup->self, sel, out);
+}
+
+/* Host fallback entry points for binaries that do not link the ARM64 stub.
+ * They dispatch host methods (integer/pointer ABI) and return nil for
+ * guest-defined IMPs, which must run through the guest stub. */
+static uint64_t mb_host_dispatch_host_only(uint64_t receiver, uint64_t sel,
+                                           uint64_t a2, uint64_t a3,
+                                           uint64_t a4, uint64_t a5) {
+    mb_lookup_out_t out;
+    memset(&out, 0, sizeof(out));
+    uint64_t r = 0;
+    if (receiver) {
+        mb_class_t *rcls = *(mb_class_t **)(uintptr_t)receiver;
+        if (rcls) r = mb_objc_lookup_imp(receiver, sel, (uint64_t)(uintptr_t)&out);
+    }
+    if (!r) {
+        r = mb_objc_lookup_imp(receiver, sel, (uint64_t)(uintptr_t)&out);
+    }
+    if (!r || out.kind == MB_IMP_NONE || out.kind == MB_IMP_HOOK) return 0;
+    if (out.kind == MB_IMP_GUEST) return 0;
+    typedef uint64_t (*fn6_t)(uint64_t, uint64_t, uint64_t, uint64_t,
+                              uint64_t, uint64_t);
+    fn6_t fn;
+    memcpy(&fn, &out.imp, sizeof(fn));
+    return fn(out.self, out.sel, a2, a3, a4, a5);
+}
+
+uint64_t mb_objc_msgSend_host(void *self, void *op, ...) {
+    uint64_t a2 = 0, a3 = 0, a4 = 0, a5 = 0;
+    (void)a2; (void)a3; (void)a4; (void)a5;
+    return mb_host_dispatch_host_only((uint64_t)(uintptr_t)self,
+                                      (uint64_t)(uintptr_t)op, a2, a3, a4, a5);
+}
