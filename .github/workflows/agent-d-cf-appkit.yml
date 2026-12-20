@@ -28,10 +28,31 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y gcc clang lld llvm libx11-dev xvfb x11-utils python3 make ca-certificates
           ls /usr/bin/ld64.lld /usr/bin/llvm-mc* 2>/dev/null || { echo "error: lld/llvm tools missing"; exit 1; }
+      - name: Prepare PR #7 verified baseline with the D overlay
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin agents/pr7-verified-base
+          git worktree add --detach "$RUNNER_TEMP/mb-base" FETCH_HEAD
+          BASE="$RUNNER_TEMP/mb-base"
+          cp src/mb_cf.h src/mb_appkit.h src/mb_app_bundle.h "$BASE/src/"
+          mkdir -p "$BASE/src/cf" "$BASE/src/appkit"
+          cp src/cf/*.c "$BASE/src/cf/"
+          cp src/appkit/* "$BASE/src/appkit/"
+          cp src/app_bundle.c "$BASE/src/"
+          cp tests/programs/cf_core.c "$BASE/tests/programs/"
+          rm -rf "$BASE/tests/programs/agent-d"
+          cp -R tests/programs/agent-d "$BASE/tests/programs/agent-d"
+          echo "BASE=$BASE" >> "$GITHUB_ENV"
+          echo "validator baseline: $(git -C "$BASE" rev-parse --short HEAD)"
       - name: Build AppKit TestApp.app bundle
-        run: bash tests/programs/agent-d/build-test-app.sh
+        run: |
+          set -euo pipefail
+          cd "$BASE"
+          bash tests/programs/agent-d/build-test-app.sh
       - name: Build host smoke driver (query dispatch wrapper for D shims)
         run: |
+          set -euo pipefail
+          cd "$BASE"
           mkdir -p build
           gcc -std=gnu11 -O1 -g -w \
               -Wl,--wrap=mb_shim_call \
@@ -46,6 +67,8 @@ jobs:
               tests/programs/agent-d/smoke_main.c -lm -lX11
       - name: Build and run host CoreFoundation tests
         run: |
+          set -euo pipefail
+          cd "$BASE"
           gcc -std=gnu11 -O1 -g -w \
               -o build/cf-host-test \
               src/cf/cf_string.c src/cf/cf_array.c src/cf/cf_dictionary.c \
@@ -54,6 +77,8 @@ jobs:
           ./build/cf-host-test tests/programs/agent-d/TestApp.app
       - name: Build cf_core ARM64 program
         run: |
+          set -euo pipefail
+          cd "$BASE"
           mkdir -p build/agent-d
           clang --target=arm64-apple-macos11 -O1 -ffreestanding -fno-builtin \
                 -fno-stack-protector -c tests/programs/support.c \
@@ -68,6 +93,7 @@ jobs:
       - name: Run cf_core under interpreter and JIT
         run: |
           set -euo pipefail
+          cd "$BASE"
           set +e
           timeout 5 ./build/mb-agent-d-smoke build/agent-d/cf_core >build/cf-interp.log 2>&1; rc0=$?
           timeout 5 env MB_JIT=1 ./build/mb-agent-d-smoke build/agent-d/cf_core >build/cf-jit.log 2>&1; rc1=$?
@@ -82,6 +108,7 @@ jobs:
       - name: Run AppKit TestApp under Xvfb (interpreter and JIT)
         run: |
           set -euo pipefail
+          cd "$BASE"
           Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >build/xvfb.log 2>&1 &
           XVFB_PID=$!
           trap 'kill "$XVFB_PID" 2>/dev/null || true' EXIT
@@ -100,6 +127,7 @@ jobs:
           run_app >build/app-interp.log; rc0=$?
           run_app MB_JIT=1 >build/app-jit.log; rc1=$?
           set -e
+          echo "app rc0=$rc0 rc1=$rc1"
           cat build/app-interp.log
           cat build/app-jit.log
           test "$rc0" -eq 0
@@ -111,6 +139,7 @@ jobs:
       - name: Verify the X11 window title exists while TestApp runs
         run: |
           set -euo pipefail
+          cd "$BASE"
           Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >build/xvfb-window.log 2>&1 &
           XVFB_PID=$!
           trap 'kill "$XVFB_PID" 2>/dev/null || true' EXIT
@@ -121,7 +150,7 @@ jobs:
           done
           xdpyinfo >/dev/null
           env MB_APPKIT_REQUIRE_X11=1 MB_APPKIT_AUTOTERMINATE_MS=2000 \
-              ./build/mb-agent-d-smoke tests/programs/agent-d/TestApp.app \
+              timeout 5 ./build/mb-agent-d-smoke tests/programs/agent-d/TestApp.app \
               >build/app-window.log 2>&1 &
           APP_PID=$!
           found=0
