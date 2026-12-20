@@ -82,7 +82,19 @@ uint64_t mb_objc_lookup_super2_imp(uint64_t super_addr, uint64_t sel,
     if (mb_objc_prepare_initialize((uint64_t)(uintptr_t)sup->self, out))
         return 0;
     if (mb_objc_try_hook(out)) return 0;
-    mb_class_t *start = sup->cls ? sup->cls->superclass : NULL;
+    /* objc_msgSendSuper2 may receive either the current class (Apple's
+     * runtime subtracts one level) or already the superclass, depending on
+     * the compiler version. Detect which one was passed. */
+    mb_class_t *start = sup->cls;
+    if (start && sup->self) {
+        mb_class_t *cur = *(mb_class_t **)sup->self;
+        if (cur == start)
+            start = start->superclass;
+        else if (cur && cur->superclass == start)
+            start = start;
+        else
+            start = start->superclass;
+    }
     return mb_dispatch_at(start, (uint64_t)(uintptr_t)sup->self, sel, out);
 }
 
