@@ -32,14 +32,14 @@ trap 'rm -rf "$TMP"' EXIT
 
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
 
-"$CC" --target=arm64-apple-macos11 -O1 -ffreestanding -fno-builtin \
+"$CC" --target=arm64-apple-macos11 -O2 -ffreestanding -fno-builtin \
       -fno-stack-protector -c "$SRC/TestSupport.c" -o "$TMP/TestSupport.o"
 "$LD" -arch arm64 -platform_version macos 11.0 11.0 -dylib \
       -install_name @loader_path/../Frameworks/libTestSupport.dylib \
       -image_base 0x200000000 \
       -o "$APP/Contents/Frameworks/libTestSupport.dylib" "$TMP/TestSupport.o"
 
-"$CC" --target=arm64-apple-macos11 -O1 -ffreestanding -fno-builtin \
+"$CC" --target=arm64-apple-macos11 -O2 -ffreestanding -fno-builtin \
       -fno-stack-protector -c "$SRC/TestApp.c" -o "$TMP/TestApp.o"
 "$LD" -arch arm64 -platform_version macos 11.0 11.0 -e _main \
       -undefined dynamic_lookup \

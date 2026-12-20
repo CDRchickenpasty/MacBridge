@@ -58,7 +58,7 @@ jobs:
           clang --target=arm64-apple-macos11 -O1 -ffreestanding -fno-builtin \
                 -fno-stack-protector -c tests/programs/support.c \
                 -o build/agent-d/support.o
-          clang --target=arm64-apple-macos11 -O1 -ffreestanding -fno-builtin \
+          clang --target=arm64-apple-macos11 -O2 -ffreestanding -fno-builtin \
                 -fno-stack-protector -c tests/programs/cf_core.c \
                 -o build/agent-d/cf_core.o
           ld64.lld -arch arm64 -platform_version macos 11.0 11.0 -e _main \
