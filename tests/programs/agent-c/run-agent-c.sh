@@ -34,6 +34,7 @@ fail=0
 pass=0
 skip=0
 JIT_DBG_SHOWN=0
+BRK_DBG_SHOWN=0
 RESULTS="$TMP/results.txt"
 SUMMARY="$TMP/summary.txt"
 : > "$RESULTS"
@@ -43,11 +44,21 @@ SUMMARY="$TMP/summary.txt"
 # whole per-test result set stays visible in the tail of CI logs.
 debug_dump() {
   local name=$1 bin=$2
+  local dbg
+  dbg=$(MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$bin" 2>&1 |
+        grep -E 'objc: send|objc: super2|objc: methods|objc:  method|objcdbg|nslogdbg|faulting|unimplemented|mb-loader: arm64' |
+        head -18)
   {
     echo "--- ObjC debug ($name) ---"
-    MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$bin" 2>&1 |
-      grep -E 'objc: send|objc: super2|objc: methods|objc:  method|objcdbg|nslogdbg|faulting|unimplemented|mb-loader: arm64' |
-      head -18
+    printf '%s\n' "$dbg"
+    if [[ ${BRK_DBG_SHOWN:-0} == 0 && "$dbg" == *unimplemented* ]] &&
+       command -v llvm-objdump >/dev/null 2>&1; then
+      BRK_DBG_SHOWN=1
+      echo "--- objdump around brk ($name) ---"
+      llvm-objdump -d --no-show-raw-insn "$bin" 2>/dev/null |
+        grep -B 18 -A 6 'brk' | head -50
+      echo "--- end objdump ---"
+    fi
     if [[ ${JIT_DBG_SHOWN:-0} == 0 ]]; then
       JIT_DBG_SHOWN=1
       echo "--- JIT trace tail ($name) ---"
@@ -140,11 +151,13 @@ if [[ -x "$OUT/agent-c-foundation-nslog" ]]; then
 fi
 
 echo
-echo "===== agent-c results ====="
-cat "$RESULTS"
 echo "===== agent-c failure summary ====="
 cat "$SUMMARY"
 echo "===== end summary ====="
+echo
+echo "===== agent-c results ====="
+cat "$RESULTS"
+echo "===== end results ====="
 echo
 echo "agent-c: Passed: $pass  Failed: $fail  Skipped: $skip"
 [[ $fail -eq 0 ]]

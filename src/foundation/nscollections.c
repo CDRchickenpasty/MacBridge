@@ -153,6 +153,16 @@ static u64 na_class_arrayWithObjects(ARGS6) {
     void *o = array_alloc_class(cls, vals, n);
     return U(o ? objc_autorelease(o) : NULL);
 }
+/* +arrayWithObjects:count: — used by clang's @[ ... ] literal expansion. */
+static u64 na_class_arrayWithObjectsCount(ARGS6) {
+    (void)sel; (void)a4; (void)a5;
+    const void **items = (const void **)P(a2);
+    uint64_t count = (uint64_t)a3;
+    if (!items || count > 4096) return 0;
+    mb_class_t *cls = coll_class_from_self(self, mb_foundation_nsarray_class());
+    void *o = array_alloc_class(cls, items, count);
+    return U(o ? objc_autorelease(o) : NULL);
+}
 
 const mb_host_method_t *mb_nsarray_instance_methods(void) {
     static const mb_host_method_t m[] = {
@@ -171,6 +181,8 @@ const mb_host_method_t *mb_nsarray_class_methods(void) {
         {"array", "@16@0:8", (void *)na_class_array},
         {"arrayWithObject:", "@24@0:8@16", (void *)na_class_arrayWithObject},
         {"arrayWithObjects:", "@24@0:8@16", (void *)na_class_arrayWithObjects},
+        {"arrayWithObjects:count:", "@32@0:8^@16Q24",
+         (void *)na_class_arrayWithObjectsCount},
         {NULL, NULL, NULL}
     };
     return m;
@@ -325,6 +337,17 @@ static u64 nd_class_dictionaryWithObjectsAndKeys(ARGS6) {
     void *o = dict_alloc_class(cls, keys, vals, n);
     return U(o ? objc_autorelease(o) : NULL);
 }
+/* +dictionaryWithObjects:forKeys:count: — used by clang's @{ ... } literal. */
+static u64 nd_class_dictWithObjectsForKeysCount(ARGS6) {
+    (void)sel; (void)a5;
+    const void **objs = (const void **)P(a2);
+    const void **keys = (const void **)P(a3);
+    uint64_t count = (uint64_t)a4;
+    if (!objs || !keys || count > 4096) return 0;
+    mb_class_t *cls = coll_class_from_self(self, mb_foundation_nsdictionary_class());
+    void *o = dict_alloc_class(cls, keys, objs, count);
+    return U(o ? objc_autorelease(o) : NULL);
+}
 
 const mb_host_method_t *mb_nsdictionary_instance_methods(void) {
     static const mb_host_method_t m[] = {
@@ -342,6 +365,8 @@ const mb_host_method_t *mb_nsdictionary_class_methods(void) {
         {"dictionary", "@16@0:8", (void *)nd_class_dictionary},
         {"dictionaryWithObjectsAndKeys:", "@24@0:8@16",
          (void *)nd_class_dictionaryWithObjectsAndKeys},
+        {"dictionaryWithObjects:forKeys:count:", "@40@0:8^@16^@24Q32",
+         (void *)nd_class_dictWithObjectsForKeysCount},
         {NULL, NULL, NULL}
     };
     return m;
