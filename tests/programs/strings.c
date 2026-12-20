@@ -11,7 +11,7 @@ int main(void) {
 
     mb_size len = 0;
     while (buf[len]) len++;
-    if (len != 32) mb_fail("strings", (int)len);
+    if (len != 32) mb_fail("strings", 1);
     for (int i = 0; i < 32; i++)
         if (buf[i] != (char)(seed + (unsigned int)(i % 26))) mb_fail("strings", 2);
 

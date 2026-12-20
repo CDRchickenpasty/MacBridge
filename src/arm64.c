@@ -471,24 +471,24 @@ static int do_scalar_ldst(a64_cpu_t *c, uint32_t insn, uint64_t addr) {
         return 0;
     }
     size_t nb = (size_t)1 << size;
-    if (opc == 0) { /* STR */
-        uint64_t v = c->x[rt];
+    if (opc == 0) { /* STR (Rt == 31 means WZR/XZR) */
+        uint64_t v = xz(c, rt);
         if (size < 3) v &= (1ULL << (size * 8 + 8)) - 1;
         return store_bytes(c, addr, nb, v);
     }
     uint64_t v = 0;
     if (load_bytes(c, addr, nb, &v, 0) != 0) return -1;
     if (opc == 1) { /* LDR zero-extend */
-        wr_reg(c, rt, v, size == 3);
+        wx(c, rt, v, size == 3);
         return 0;
     }
     int64_t sv = sext(v, (int)nb * 8);
     if (opc == 2) { /* LDRSB/LDRSH/LDRSW: sign-extend (32-bit dest except LDRSW) */
-        wr_reg(c, rt, (uint64_t)sv, size == 2 || size == 3);
+        wx(c, rt, (uint64_t)sv, size == 2 || size == 3);
         return 0;
     }
     if (opc == 3) { /* 64-bit sign-extend */
-        wr_reg(c, rt, (uint64_t)sv, 1);
+        wx(c, rt, (uint64_t)sv, 1);
         return 0;
     }
     return -1;
@@ -526,8 +526,8 @@ static int do_pair_ldst(a64_cpu_t *c, uint32_t insn, uint64_t addr, int64_t off,
                 if (store_bytes(c, a + elem, elem, c->v[rt2][0]) != 0) return -1;
             }
         } else {
-            if (store_bytes(c, a, elem, mask_sf(c->x[rt], opc == 2)) != 0) return -1;
-            if (store_bytes(c, a + elem, elem, mask_sf(c->x[rt2], opc == 2)) != 0) return -1;
+            if (store_bytes(c, a, elem, mask_sf(xz(c, rt), opc == 2)) != 0) return -1;
+            if (store_bytes(c, a + elem, elem, mask_sf(xz(c, rt2), opc == 2)) != 0) return -1;
         }
     } else {
         if (is_fp) {
@@ -550,12 +550,12 @@ static int do_pair_ldst(a64_cpu_t *c, uint32_t insn, uint64_t addr, int64_t off,
             if (load_bytes(c, a, elem, &v0, 0) != 0 ||
                 load_bytes(c, a + elem, elem, &v1, 0) != 0) return -1;
             if (opc == 2) {
-                wr_reg(c, rt, v0, 1); wr_reg(c, rt2, v1, 1);
+                wx(c, rt, v0, 1); wx(c, rt2, v1, 1);
             } else if (opc == 1) { /* LDPSW */
-                wr_reg(c, rt, (uint64_t)sext(v0, 32), 1);
-                wr_reg(c, rt2, (uint64_t)sext(v1, 32), 1);
+                wx(c, rt, (uint64_t)sext(v0, 32), 1);
+                wx(c, rt2, (uint64_t)sext(v1, 32), 1);
             } else {
-                wr_reg(c, rt, v0, 0); wr_reg(c, rt2, v1, 0);
+                wx(c, rt, v0, 0); wx(c, rt2, v1, 0);
             }
         }
     }
@@ -657,17 +657,17 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
             int nz = (int)((insn >> 24) & 1);
             int rt = (int)(insn & 31);
             int64_t off = sext((insn >> 5) & 0x7FFFFu, 19) << 2;
-            uint64_t v = mask_sf(c.x[rt], sf);
+            uint64_t v = mask_sf(xz(&c, rt), sf);
             if ((v == 0) != nz) c.pc = pc + (uint64_t)off;
             continue;
         }
         /* TBZ / TBNZ */
         if ((insn & 0x7E000000u) == 0x36000000u) {
-            int bit = (int)(((insn >> 31) & 1) << 5) | (int)((insn >> 19) & 0x1F);
+            int bit = (int)((((insn >> 31) & 1) << 5) | ((insn >> 19) & 0x1F));
             int nz = (int)((insn >> 24) & 1);
             int rt = (int)(insn & 31);
             int64_t off = sext((insn >> 5) & 0x3FFFu, 14) << 2;
-            int set = (int)((c.x[rt] >> bit) & 1);
+            int set = (int)((xz(&c, rt) >> bit) & 1);
             if (set == nz) c.pc = pc + (uint64_t)off;
             continue;
         }
@@ -677,8 +677,9 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
             int rd = (int)(insn & 31);
             uint64_t imm = (((insn >> 5) & 0x7FFFFu) << 2) | ((insn >> 29) & 3);
             int64_t simm = sext(imm, 21);
-            c.x[rd] = is_adrp ? ((pc & ~0xfffULL) + ((uint64_t)simm << 12))
-                              : (pc + (uint64_t)simm);
+            uint64_t v = is_adrp ? ((pc & ~0xfffULL) + ((uint64_t)simm << 12))
+                                 : (pc + (uint64_t)simm);
+            wx(&c, rd, v, 1);
             continue;
         }
         /* ADD/SUB immediate (SP-capable when S=0) */
@@ -1020,8 +1021,8 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
                 size_t nb = (opc == 1) ? 8 : 4;
                 uint64_t v;
                 if (load_bytes(&c, addr, nb, &v, 0) != 0) return MB_ERR_FORMAT;
-                if (opc == 2) wr_reg(&c, rt, (uint64_t)sext(v, 32), 1);
-                else wr_reg(&c, rt, v, opc == 1);
+                if (opc == 2) wx(&c, rt, (uint64_t)sext(v, 32), 1);
+                else wx(&c, rt, v, opc == 1);
             }
             continue;
         }
