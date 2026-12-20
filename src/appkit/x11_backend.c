@@ -191,7 +191,7 @@ void mb_x11_map_window(struct mb_nswindow *w) {
     XMapWindow(g_dpy, xwin);
     XFlush(g_dpy);
     w->mapped = 1;
-    mb_appkit_trace("window %lu mapped title=%s", w->xwin,
+    mb_appkit_trace("window %lu mapped title=%s", w->trace_id,
                     w->title ? w->title : "");
 }
 
