@@ -93,16 +93,20 @@ jobs:
           set -o pipefail
           make
           bash tests/run.sh 2>&1 | tee clang-program-tests.log
+      - name: Measure interpreter vs JIT performance
+        run: bash scripts/bench-perf.sh 2>&1 | tee perf.log
       - name: Upload failure log
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: failure-clang-arm64
-          path: clang-program-tests.log
+          path: |
+            clang-program-tests.log
+            perf.log
           retention-days: 14
       - name: Debug trace strings on failure
         if: failure()
-        run: ./build/mb-loader -vv tests/fixtures/clang/strings 2>&1 | tail -25 || true
+        run: ./build/mb-loader -vv tests/fixtures/clang/strings-O2 2>&1 | tail -25 || true
 
   shellcheck:
     name: ShellCheck + Python syntax
@@ -112,8 +116,8 @@ jobs:
       - name: Install tools
         run: sudo apt-get update -qq && sudo apt-get install -y shellcheck python3
       - name: ShellCheck
-        run: shellcheck -x install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh scripts/build-clang-programs.sh
+        run: shellcheck -x install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh scripts/build-clang-programs.sh scripts/bench-perf.sh
       - name: Python syntax
         run: python3 -m py_compile scripts/gen-fixtures.py src/macho_parse.py
       - name: Shell syntax
-        run: for f in install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh scripts/build-clang-programs.sh; do bash -n "$f"; done
+        run: for f in install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh scripts/build-clang-programs.sh scripts/bench-perf.sh; do bash -n "$f"; done

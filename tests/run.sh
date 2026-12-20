@@ -61,6 +61,18 @@ run_output() {
   fi
 }
 
+run_diff() {
+  local name=$1 exp=$2; shift 2
+  local out0 rc0 out1 rc1
+  out0=$("$BIN" "$@" 2>&1); rc0=$?
+  out1=$(MB_JIT=1 "$BIN" "$@" 2>&1); rc1=$?
+  if [[ $rc0 == 0 && $rc1 == 0 && "$out0" == "$out1" && $out0 == *"$exp"* ]]; then
+    ok "$name"
+  else
+    bad "$name: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
+  fi
+}
+
 if ! is_x86_64; then
   skip "execution tests need x86_64 host (arch is $(uname -m)); only parser tests below"
 fi
@@ -117,12 +129,36 @@ if is_x86_64; then
   # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)
   if command -v clang >/dev/null 2>&1 && command -v ld64.lld >/dev/null 2>&1; then
     if bash "$HERE/scripts/build-clang-programs.sh" "$FIX/clang" >/dev/null; then
-      ok "build compiled ARM64 Mach-O programs (clang + ld64.lld)"
+      ok "build compiled ARM64 Mach-O programs (clang + ld64.lld, O0..O3)"
       for t in arith recursion loops strings calls fp; do
-        if [[ -x "$FIX/clang/$t" ]]; then
-          run_output "clang-compiled $t prints OK" "OK $t" "$FIX/clang/$t"
-        else
-          skip "clang-compiled $t not built"
+        for o in O0 O1 O2 O3; do
+          if [[ -x "$FIX/clang/$t-$o" ]]; then
+            run_output "clang-compiled $t-$o prints OK" "OK $t" "$FIX/clang/$t-$o"
+          else
+            skip "clang-compiled $t-$o not built"
+          fi
+        done
+      done
+      for b in matmul sort image fpbench; do
+        for o in O2 O3; do
+          if [[ -x "$FIX/clang/bench-$b-$o" ]]; then
+            run_output "benchmark $b-$o passes" "OK $b" "$FIX/clang/bench-$b-$o"
+          else
+            skip "benchmark $b-$o not built"
+          fi
+        done
+      done
+      # Differential testing: interpreter and JIT must produce identical output
+      for t in arith recursion loops strings calls fp; do
+        for o in O0 O1 O2 O3; do
+          if [[ -x "$FIX/clang/$t-$o" ]]; then
+            run_diff "JIT differential $t-$o == interpreter" "OK $t" "$FIX/clang/$t-$o"
+          fi
+        done
+      done
+      for b in matmul sort image fpbench; do
+        if [[ -x "$FIX/clang/bench-$b-O2" ]]; then
+          run_diff "JIT differential bench-$b-O2 == interpreter" "OK $b" "$FIX/clang/bench-$b-O2"
         fi
       done
     else
