@@ -1,8 +1,6 @@
 name: Agent B (dyld) verification
 
 on:
-  push:
-    branches: [feat/agent-b-dyld]
   pull_request:
     branches: [main]
   workflow_dispatch:
