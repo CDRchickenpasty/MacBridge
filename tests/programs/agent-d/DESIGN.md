@@ -1553,3 +1553,127 @@ and D registration applied (**103/0/0/34**), meeting `99+N_D` and `32+M_D`.
 used only for the branch-local validation above). It will not run duplicate
 validation on main; the branch diff remains additions-only to owned files +
 `tests/programs/agent-d/apply_registration.py`.
+
+
+## FOLLOW-UP ROUND 2 — merged main 58e7dba
+
+Reconciliation: `origin/main` was **58e7dba** (PR #11 agent A then PR #10
+agent B merged; PR #6 fix included). `feat/agent-d-cf-appkit` merged it as a
+normal merge commit (`79f07d0`), no conflicts. The branch diff vs 58e7dba is
+additions-only to owned files + `tests/programs/agent-d/apply_registration.py`
+(no shared-file edits; the temporary validation workflow used for this round
+was added only for the run and removed in the final branch commit).
+
+C1 script validation (workflow run on the 58e7dba-based tree, commit 64675d7;
+job 156420170672 / run 50691673556; only the intentional log-extraction
+sentinel step fails after every validation step passed):
+- D-only on 58e7dba: `--check` before apply = 30 `would patch`, 0 `already
+  applied`; apply #1 = 30 `patched`; `--check` after = 30 `already applied`,
+  0 `would patch`; apply #2 = 30 `already applied`, 0 `patched`; `--check`
+  after #2 = 30 `already applied`. Idempotent, 30 edits.
+- D-only manifest: base 7 entries unchanged (quoted below) + blank line +
+  `# Agent D: CoreFoundation/AppKit guest ARM64 programs.` + `cf_core O2`
+  (line 14: `14:cf_core O2`). TestApp is **not** a manifest entry; it is
+  built by `tests/programs/agent-d/build-test-app.sh` and tested by the
+  AppKit block in `tests/run.sh`.
+  ```
+  arith       O0 O1 O2 O3
+  recursion   O0 O1 O2 O3
+  loops       O0 O1 O2 O3
+  strings     O0 O1 O2 O3
+  calls       O0 O1 O2 O3
+  fp          O0 O1 O2 O3
+  neon_instr  O0 O1 O2 O3
+  # Agent D: CoreFoundation/AppKit guest ARM64 programs.
+  cf_core O2
+  ```
+- A+B+D on 58e7dba (coordinator order A then B then D; C is not merged on
+  main): A and B scripts applied clean. D `--check` before = 29 `would patch`
+  + 1 `already applied` (`scripts/build-clang-programs.sh`'s
+  `-undefined dynamic_lookup` was already applied by A); D apply #1 = 29
+  `patched` + 1 `already applied`; D `--check` after = 30 `already applied`,
+  0 `would patch`; D apply #2 = 30 `already applied`, 0 `patched`.
+  Resulting manifest entries (quoted):
+  ```
+  arith       O0 O1 O2 O3
+  recursion   O0 O1 O2 O3
+  loops       O0 O1 O2 O3
+  strings     O0 O1 O2 O3
+  calls       O0 O1 O2 O3
+  fp          O0 O1 O2 O3
+  neon_instr  O0 O1 O2 O3
+  agent-a-pthread-basic O2
+  agent-a-tls           O2
+  agent-a-mach-port     O2
+  agent-a-mach-errors   O2
+  cf_core O2
+  ```
+- Anchor disjointness on the merged tree: A/B/D blocks all present in
+  `tests/run.sh` (A=1, B hook, D=1); Makefile SRCS/HDRS contain all A/D
+  sources/headers; `src/shims.c` has D includes, `mb_cf_shim_lookup` /
+  `mb_appkit_shim_lookup`, `mb_cf_shim_call` / `mb_appkit_shim_call`, A's
+  `F("dyld_stub_binder", mb_darwin_dyld_stub_binder)`, and `src/main.c` has
+  `#include "mb_app_bundle.h"` plus the `.app` dispatch (`mb_app_bundle_is_app`
+  / `mb_app_bundle_launch`); no A/B entry was removed or rewritten.
+- C anchors (C is still PR #9; its script was fetched from
+  `origin/feat/agent-c-objc-foundation` for the check): C→D = C script
+  `--check`/apply/`--check` pass, D `--check` before = 29 `would patch` + 1
+  `already applied` (Makefile object mkdir already applied by C), D apply,
+  D `--check` after = 30 `already applied`, Makefile SRCS/HDRS end with ` \`
+  after D's sources/headers (D headers inserted before the trailing
+  backslash) and `make -n build/mb-loader` succeeds; D→C = D apply then C
+  script `--check`/apply/`--check` pass, `src/main.c` include order is
+  `mb_app_bundle.h`, `arm64.h`, `mb_objc.h`, and `make -n` succeeds. Both
+  orderings of D with C are anchor-compatible.
+
+C3 B-compat on the merged tree (real `src/mb_dyld.h` and `src/dyld*.c`
+present, no header copying):
+- Compile YES: `make CFLAGS="... -Wall -Wextra -Werror -Wno-unused-parameter"`
+  succeeded on the D-only and A+B+D copies; explicit
+  `gcc -Wall -Wextra -Werror -c src/app_bundle.c` and
+  `gcc -fsyntax-only src/macho.c src/dyld.c` succeeded
+  (`C3 compile-verify with real mb_dyld.h: OK`); TestApp built.
+- `__has_include("mb_dyld.h")` selects the B path: `nm build/app_bundle-c3.o`
+  shows `U mb_dyld_dlopen` and `load_dylib_fallback` symbol count 0 (the
+  fallback is compiled out); `mb_dyld_dlclose(` call count 0; `ctx.loaded`
+  only appears in the two explanatory comments (no B-path slot copy).
+- `mb_image_base` macro safe: under the B path `app_bundle.c` has no
+  `mb_image_base` call (the fallback is compiled out); B's `dyld.c` provides
+  `mb_dyld_image_base` and compiles with the macro; `macho.c` does not
+  include `mb_dyld.h` and compiles unchanged. Full build succeeds.
+- `dyld_stub_binder` coexistence with A: A's shims entry count 1; `nm
+  build/mb-loader` shows D's `t mb_dyld_stub_binder` (local static from
+  `cf_string.c`), A's `T mb_darwin_dyld_stub_binder`, and B's local
+  `t dyld_stub_binder_fallback`; no global `dyld_stub_binder` (no duplicate
+  definition). A's g_shims entry wins for the un-prefixed name; D's CF lookup
+  keeps the `_dyld_stub_binder` fallback; B's eager binding is unaffected.
+- Double-free: B's image graph is the primary path — no copied image into
+  `ctx.loaded`, B owns the mapping and frees once; fallback compiled out;
+  `mb_dyld_dlclose` is not called (no-op contract). TestApp's
+  `Contents/Frameworks/libTestSupport.dylib` loads through `realpath` +
+  `mb_dyld_dlopen`, main binds `mb_test_message` via B's graph, and TestApp
+  passes interpreter and JIT differential.
+
+Gate counts on merged 58e7dba:
+- D-only: **Passed: 103  Failed: 0  Skipped: 0**, comparisons **34**
+  (`cf_core O2` run_output+run_diff = 2 checks/1 comparison; AppKit TestApp
+  interp + JIT differential = 2 checks/1 comparison; base 99/32 unchanged;
+  no existing check removed). Evidence includes
+  `PASS: clang-compiled cf_core-O2 prints OK`,
+  `PASS: JIT differential cf_core-O2 == interpreter`,
+  `PASS: AppKit TestApp shows Hello and exits 0 (interp)`,
+  `PASS: JIT differential TestApp.app == interpreter`.
+- A+B+D: **Passed: 120  Failed: 0  Skipped: 0**, comparisons **38**
+  (99 + A's 16 checks/4 comparisons + B's run.sh hook 1 check + D's 4
+  checks/2 comparisons = 120/38; B's internal suite comparisons are in its
+  own log, not the `PASS: JIT differential` count).
+- 34 vs 35: `103/35` was internally inconsistent — 35 comparisons implies
+  3 new comparisons (`cf_core O2` + `cf_core O3` + TestApp), which would also
+  add 4 run_output/run_diff checks for cf_core O2+O3 plus 2 AppKit checks =
+  105 passed, not 103. The consistent manifest with `cf_core O2` only is
+  103/34. `109/37` is the consistent pair for `cf_core O0 O1 O2 O3`
+  (8 checks/4 comparisons + 2 checks/1 comparison). Current manifest is
+  `cf_core O2` → 103/34 is correct.
+- PR #8 checks: normal CI jobs pass on the reconciled head; the validation
+  workflow's only failing job is the intentional sentinel step (removed with
+  the workflow before the final head). Base 58e7dba CI: 15 passed.
