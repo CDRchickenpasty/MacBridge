@@ -202,4 +202,45 @@ counts and GOT-slot tracking.
 ### Owner decisions requested
 
 DB1: (c) eager. DB2: (a) name-only. DB3: (b) standalone files only.
-dlclose: no-op. See the final response for the confirmation request.
+dlclose: no-op. All four were confirmed by the owner (see top).
+
+## Implementation notes and known gaps (T4-T9)
+
+- `src/dyld.c` includes the five owned modules (unity build). `dyld_map_dylib()`
+  maps standalone dylibs itself and slides them when their preferred range is
+  free/zero (ld64.lld 21 ignores `-image_base`, so test dylibs come out at base
+  0 and exercise the slide path). Slid dylib segments are converted to runtime
+  vmaddrs and appended to the main image's segment table for the existing ARM64
+  engine; nlist/export addresses add the node slide/run-time base.
+- Export tries are parsed with NUL-terminated, arbitrarily long edge substrings
+  (the real Mach-O format), matching lld and dyld. Re-export terminals carry an
+  ordinal and optional original name.
+- Chained fixups accept `DYLD_CHAINED_PTR_64` (1) and `_64_OFFSET` (6),
+  imports formats `DYLD_CHAINED_IMPORT` (1), `_ADDEND` (2), `_ADDEND64` (3),
+  and special ordinals in both 8-bit (0xFD/FE/FF) and 16-bit (0xFFFD/FE/FF)
+  forms. `BIND_OPCODE_THREADED` and multi-start page chains are explicit
+  quoted errors.
+- LC_DYLD_INFO rebase types 2/3 (TEXT_ABSOLUTE32/TEXT_PCREL32) are explicit
+  errors; pointer (1) is applied. Bind types pointer, absolute32 and pcrel32
+  are applied. Lazy bind streams are applied eagerly (all entries).
+- `LC_LOAD_UPWARD_DYLIB` and `LC_LAZY_LOAD_DYLIB` are parsed and loaded
+  eagerly; no plug-in/upward special search semantics are claimed.
+  `LC_REEXPORT_DYLIB` symbol forwarding is covered by the agent-b-reexport
+  test. `LC_BUILD_VERSION`/`LC_VERSION_MIN_*` are parsed and recorded but not
+  compared (DB2 a).
+- Shared-cache-only dylibs are not parsed: a missing or non-Mach-O dependency
+  is an error quoting the path and load command. `libSystem.B.dylib` is the
+  shim table, not a file read; the test-only lld `dyld_stub_binder` input is a
+  literal-symbol dylib named `/usr/lib/libSystem.B.dylib`, treated as a shim
+  and resolved through a local eager-binding fallback (never called).
+- Chained self-check scans non-lazy/lazy/mod-init pointer sections for a set
+  bind bit (63) after fixups; chain walks terminate at next==0, and an
+  unfixed bind or a raw chained word with bit 63 set is reported. Bits 51..62
+  are not used as a post-fixup signal because slid dylibs may live above 2^47.
+- `mb_dyld_dlopen` requires an absolute path; dlclose is a no-op (images stay
+  mapped and handles remain valid). `mb_dyld_reset()` explicitly frees the
+  graph for host tests.
+- Verification: branch run is gated on the interpreter because base main has
+  the pre-existing PR #6 JIT W^X page fault; the verified-base job at e401b8a
+  gates the full 99/32 baseline and the interpreter/JIT differentials.
+
