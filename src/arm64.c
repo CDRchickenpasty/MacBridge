@@ -993,9 +993,15 @@ static void jit_write_g(jb_t *b, const jalloc_t *a, int greg, int sp_sem, int sr
 }
 
 #define MB_JIT_CACHE 512
+#define MB_JIT_NEG 2048
+#define MB_JIT_SLOTS 4096
+_Static_assert(MB_JIT_SLOTS > MB_JIT_CACHE + MB_JIT_NEG &&
+               (MB_JIT_SLOTS & (MB_JIT_SLOTS - 1)) == 0, "JIT cache probing requires empty slots");
+
+/* ninsns is zero in an empty slot and -1 for an interpreter-only PC. */
 typedef struct { uint64_t pc; void (*fn)(a64_cpu_t *); int ninsns; } jcache_t;
-static jcache_t g_jit_cache[MB_JIT_CACHE];
-static int g_jit_ncache;
+static jcache_t g_jit_cache[MB_JIT_SLOTS];
+static int g_jit_ncache, g_jit_neg_used;
 static uint8_t *g_jit_mem;
 static size_t g_jit_used, g_jit_cap, g_jit_page_size, g_jit_code_bytes;
 static int g_jit_tried;
@@ -1003,31 +1009,27 @@ static int g_jit_tried;
 static unsigned long g_jit_blocks_run;
 static unsigned long g_jit_fallbacks;
 
-/* Negative cache: guests interleave NEON/FP instructions that the JIT does not
- * translate with scalar code that it does. Without this, every interpreted
- * instruction re-decodes up to 64 instructions at its PC, and never finds a
- * block, so JIT mode is slower than the interpreter for image/sort/matmul. */
-#define MB_JIT_NEG 2048
-static uint64_t g_jit_neg_pc[MB_JIT_NEG];
-static int g_jit_neg_used;
-
-static int jit_is_negative(uint64_t pc) {
-    for (int i = 0; i < g_jit_neg_used; i++)
-        if (g_jit_neg_pc[i] == pc) return 1;
-    return 0;
+/* Both translated blocks and decode misses share the PC index. */
+static jcache_t *jit_cache_slot(uint64_t pc) {
+    size_t i = (pc >> 2) & (MB_JIT_SLOTS - 1);
+    while (g_jit_cache[i].ninsns && g_jit_cache[i].pc != pc)
+        i = (i + 1) & (MB_JIT_SLOTS - 1);
+    return &g_jit_cache[i];
 }
-static void jit_mark_negative(uint64_t pc) {
-    if (g_jit_neg_used < MB_JIT_NEG) g_jit_neg_pc[g_jit_neg_used++] = pc;
+
+static void jit_mark_negative(jcache_t *slot, uint64_t pc) {
+    if (g_jit_neg_used < MB_JIT_NEG) {
+        *slot = (jcache_t){.pc = pc, .ninsns = -1};
+        g_jit_neg_used++;
+    }
 }
 
 static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out))(a64_cpu_t *) {
-    for (int i = 0; i < g_jit_ncache; i++) {
-        if (g_jit_cache[i].pc == start) {
-            if (ninsns_out) *ninsns_out = g_jit_cache[i].ninsns;
-            return g_jit_cache[i].fn;
-        }
+    jcache_t *slot = jit_cache_slot(start);
+    if (slot->ninsns) {
+        if (slot->fn && ninsns_out) *ninsns_out = slot->ninsns;
+        return slot->fn;
     }
-    if (jit_is_negative(start)) return NULL;
     if (!g_jit_tried) {
         g_jit_tried = 1;
         long page_size = sysconf(_SC_PAGESIZE);
@@ -1039,7 +1041,7 @@ static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out)
         if (m != MAP_FAILED) g_jit_mem = (uint8_t *)m;
     }
     if (!g_jit_mem || g_jit_ncache >= MB_JIT_CACHE || g_jit_cap - g_jit_used < g_jit_page_size) {
-        jit_mark_negative(start);
+        jit_mark_negative(slot, start);
         return NULL;
     }
 
@@ -1058,7 +1060,7 @@ static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out)
         cur += 4;
         if (d.is_branch) { branch_end = 1; break; }
     }
-    if (n == 0) { jit_mark_negative(start); return NULL; }
+    if (n == 0) { jit_mark_negative(slot, start); return NULL; }
     if (!branch_end) end_pc = cur;
 
     int counts[31] = {0};
@@ -1226,9 +1228,7 @@ static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out)
         return NULL;
     }
     void (*fn)(a64_cpu_t *) = (void (*)(a64_cpu_t *))(uintptr_t)b.p;
-    g_jit_cache[g_jit_ncache].pc = start;
-    g_jit_cache[g_jit_ncache].fn = fn;
-    g_jit_cache[g_jit_ncache].ninsns = n;
+    *slot = (jcache_t){.pc = start, .fn = fn, .ninsns = n};
     g_jit_ncache++;
     g_jit_used += span;
     g_jit_code_bytes += b.len;

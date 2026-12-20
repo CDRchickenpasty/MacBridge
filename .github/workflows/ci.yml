@@ -106,24 +106,29 @@ jobs:
           set -o pipefail
           make
           bash tests/run.sh 2>&1 | tee clang-program-tests.log
-          grep -q 'Passed: 99  Failed: 0  Skipped: 0' clang-program-tests.log
+          awk '/^Passed:/ { complete = ($2 >= 100 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log
           test "$(grep -c 'PASS.*JIT differential' clang-program-tests.log)" -eq 32
       - name: Measure interpreter vs JIT performance
         shell: bash
         run: |
-          # Build the pinned PR #6 loader and use the same guest binaries for both.
+          # Build both reference loaders and use the same guest binaries for all three.
           baseline=4c17a7b2dcb885e56d4aedcc78876fb9247190c8
-          git fetch --no-tags --depth=1 origin "$baseline"
+          linear_cache=e401b8a8da65092b504f2cde633e7fa41bd49fa6
+          git fetch --no-tags --depth=1 origin "$baseline" "$linear_cache"
           git worktree add --detach "$RUNNER_TEMP/macbridge-pr6" "$baseline"
+          git worktree add --detach "$RUNNER_TEMP/macbridge-linear" "$linear_cache"
           gcc --version | sed -n '1p'
           clang --version | sed -n '1p'
           ld64.lld --version
           make CC=gcc -C "$RUNNER_TEMP/macbridge-pr6"
+          make CC=gcc -C "$RUNNER_TEMP/macbridge-linear"
           make CC=gcc -B
           {
             echo "PR #6: $baseline"
             PAIRS=7 MB_LOADER="$RUNNER_TEMP/macbridge-pr6/build/mb-loader" bash scripts/bench-perf.sh
-            echo "PR #7: $(git rev-parse HEAD)"
+            echo "PR #7 linear cache: $linear_cache"
+            PAIRS=7 MB_LOADER="$RUNNER_TEMP/macbridge-linear/build/mb-loader" bash scripts/bench-perf.sh
+            echo "PR #7 indexed cache: $(git rev-parse HEAD)"
             PAIRS=7 bash scripts/bench-perf.sh
           } 2>&1 | tee perf.log
       - name: Count and decode frequent interpreter fallbacks

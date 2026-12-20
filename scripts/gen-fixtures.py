@@ -163,6 +163,17 @@ def gen_engine_regressions(outdir):
     # Cross page boundaries and exhaust the 1 MiB arena on 4 KiB-page hosts.
     emit("jit_pages", [0x14000001] * 301 + [0x52800540, 0xD65F03C0])
 
+    # The EOR and the distant ADD start 16 KiB apart and share an index.
+    code = bytearray(5 * PAGE)
+    struct.pack_into("<8I", code, 0,
+                     0x52800000, 0x52800141, 0x14001002, 0xD4200000,
+                     0x4A020042, 0x51000421, 0x35FFFF81, 0xD65F03C0)
+    struct.pack_into("<2I", code, 4 * PAGE + 16, 0x11000400, 0x17FFEFFF)
+    filesize = PAGE + len(code)
+    collision_lcs = [lc_segment("__TEXT", VM_TEXT, filesize, 0, filesize, 7, 5),
+                     lc_main(PAGE)]
+    write(os.path.join(outdir, "jit_collision"), body_for_simple(collision_lcs, code, filesize))
+
 
 def gen_syscall_unixthread(outdir, name, code_num):
     """LC_UNIXTHREAD ARM64 executable: mov x0, code; mov x16, 0x2000001; svc #0."""

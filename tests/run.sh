@@ -121,6 +121,12 @@ if is_x86_64; then
     bad "JIT fallback loop (rc=$rc): $out"
   fi
   MB_JIT=1 run_expect "JIT crosses page boundaries" 42 "$FIX/jit_pages"
+  out=$(env -u MB_NO_JIT MB_JIT=1 MB_JIT_STATS=1 "$BIN" "$FIX/jit_collision" 2>&1); rc=$?
+  if [[ $rc == 10 && $out == *"blocks_cached=5 block_invocations=31 interpreter_fallbacks=10 "* ]]; then
+    ok "JIT handles colliding translated and fallback PCs"
+  else
+    bad "JIT cache collision (rc=$rc): $out"
+  fi
 
   # ---- bind opcodes + libSystem shims
   run_output "hello_bind prints Hello, world!" "Hello, world!" "$FIX/hello_bind"
