@@ -95,6 +95,18 @@ static int load_dylib_fallback(mb_link_ctx_t *ctx, const char *path) {
         set_err("cannot open dylib %s: %s", path, derr[0] ? derr : "open error");
         return rc;
     }
+    /* A dylib linked at address 0 cannot be mapped with MAP_FIXED_NOREPLACE
+     * (mmap_min_addr). Slide all its segments to a high, free image base
+     * before mapping; export-trie lookups use mb_image_base() so they follow
+     * the slide. */
+    uint64_t base = mb_image_base(&slot->img);
+    if (base < 0x10000ULL) {
+        uint64_t slide = 0x200000000ULL - base;
+        for (size_t si = 0; si < slot->img.nsegs; si++) {
+            if (strcmp(slot->img.segs[si].segname, "__PAGEZERO") != 0)
+                slot->img.segs[si].vmaddr += slide;
+        }
+    }
     rc = mb_macho_map(&slot->img, derr, sizeof(derr));
     if (rc != MB_OK) {
         if (slot->img.entry_kind == MB_ENTRY_NONE && rc == MB_ERR_ENTRY) {
