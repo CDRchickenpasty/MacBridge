@@ -84,6 +84,7 @@ check_test() {
   if [[ "$out0" != "$out1" ]]; then
     echo "FAIL: $name interpreter/JIT output differs" >&2
     diff <(printf '%s\n' "$out0") <(printf '%s\n' "$out1") >&2 || true
+    debug_dump "$name" "$bin" >&2
     fail=$((fail + 1))
     return
   fi

@@ -336,11 +336,11 @@ void *mb_objc_alloc_raw(mb_class_t *cls, size_t extra) {
     if (!ro) return NULL;
     size_t size = ro->instanceSize;
     if (size < sizeof(void *)) size = sizeof(void *);
-    unsigned char *raw = (unsigned char *)calloc(1, MB_OBJ_HDR + size + extra);
+    unsigned char *raw = (unsigned char *)mb_objc_guest_alloc(MB_OBJ_HDR + size + extra);
     if (!raw) return NULL;
     void *obj = raw + MB_OBJ_HDR;
     *(mb_class_t **)obj = cls;
-    if (!mb_ref_insert(obj, 1)) { free(raw); return NULL; }
+    if (!mb_ref_insert(obj, 1)) return NULL;
     g_live++; g_allocs++;
     return obj;
 }
@@ -376,9 +376,13 @@ void *mb_objc_retain_internal(void *obj) {
 
 static void mb_objc_free_raw(void *obj) {
     if (!obj) return;
+    unsigned char *raw = (unsigned char *)obj - MB_OBJ_HDR;
     mb_ref_remove(obj);
     g_live--; g_frees++;
-    free((unsigned char *)obj - MB_OBJ_HDR);
+    uint64_t lo = 0, hi = 0;
+    mb_stack_bounds(&lo, &hi);
+    if (!(lo && (uintptr_t)raw >= lo && (uintptr_t)raw < hi))
+        free(raw);
 }
 
 void mb_objc_destroy_object(void *obj) {

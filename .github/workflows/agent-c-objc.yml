@@ -32,18 +32,3 @@ jobs:
         run: |
           set -o pipefail
           bash tests/run.sh 2>&1 | tee loader-tests.log
-      - name: ObjC debug trace (on failure)
-        if: failure()
-        run: |
-          MB_OBJC_DEBUG=1 MB_JIT=0 ./build/mb-loader tests/fixtures/agent-c/agent-c-objc-basic 2>&1 | head -100 || true
-          echo "--- collections trace ---"
-          MB_OBJC_DEBUG=1 MB_JIT=0 ./build/mb-loader tests/fixtures/agent-c/agent-c-foundation-collections 2>&1 | head -100 || true
-      - name: Upload logs
-        if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: failure-agent-c
-          path: |
-            objc-tests.log
-            loader-tests.log
-          retention-days: 14
