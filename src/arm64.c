@@ -1002,6 +1002,23 @@ static int g_jit_tried;
 static unsigned long g_jit_blocks_run;
 static unsigned long g_jit_fallbacks;
 
+/* Negative cache: guests interleave NEON/FP instructions that the JIT does not
+ * translate with scalar code that it does. Without this, every interpreted
+ * instruction re-decodes up to 64 instructions at its PC, and never finds a
+ * block, so JIT mode is slower than the interpreter for image/sort/matmul. */
+#define MB_JIT_NEG 2048
+static uint64_t g_jit_neg_pc[MB_JIT_NEG];
+static int g_jit_neg_used;
+
+static int jit_is_negative(uint64_t pc) {
+    for (int i = 0; i < g_jit_neg_used; i++)
+        if (g_jit_neg_pc[i] == pc) return 1;
+    return 0;
+}
+static void jit_mark_negative(uint64_t pc) {
+    if (g_jit_neg_used < MB_JIT_NEG) g_jit_neg_pc[g_jit_neg_used++] = pc;
+}
+
 static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out))(a64_cpu_t *) {
     for (int i = 0; i < g_jit_ncache; i++) {
         if (g_jit_cache[i].pc == start) {
@@ -1009,6 +1026,7 @@ static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out)
             return g_jit_cache[i].fn;
         }
     }
+    if (jit_is_negative(start)) return NULL;
     if (!g_jit_tried) {
         g_jit_tried = 1;
         g_jit_cap = 1u << 20;
@@ -1016,7 +1034,10 @@ static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out)
                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (m != MAP_FAILED) g_jit_mem = (uint8_t *)m;
     }
-    if (!g_jit_mem || g_jit_ncache >= MB_JIT_CACHE || g_jit_cap - g_jit_used < 8192) return NULL;
+    if (!g_jit_mem || g_jit_ncache >= MB_JIT_CACHE || g_jit_cap - g_jit_used < 8192) {
+        jit_mark_negative(start);
+        return NULL;
+    }
     /* W^X page management: the code buffer is mapped RW once. Each emitted
      * block is sealed to RX, so a page can hold several RX blocks. Writing the
      * next block therefore has to re-open the page(s) it touches; otherwise the
@@ -1042,7 +1063,7 @@ static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out)
         cur += 4;
         if (d.is_branch) { branch_end = 1; break; }
     }
-    if (n == 0) return NULL;
+    if (n == 0) { jit_mark_negative(start); return NULL; }
     if (!branch_end) end_pc = cur;
 
     int counts[31] = {0};

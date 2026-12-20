@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.7 (in development)
+
+- JIT: add a negative block cache. Guests interleave NEON/FP instructions the JIT
+  does not translate with scalar code it does; before this, every such PC was
+  re-decoded (up to 64 instructions) on every execution and never produced a
+  block, which made JIT mode slower than the interpreter on image processing
+  (10.55 ms vs 18.44 ms), sorting and matrix multiplication. PCs that fail to
+  decode, and PCs at which the cache is exhausted, are now remembered and
+  short-circuited.
+- `scripts/bench-perf.sh`: replaces the single sample with a harness that runs
+  every `bench-*-O2` binary, one warm-up per mode, then `PAIRS` (default 5)
+  alternating interleaved pairs, reporting medians, the speedup and the percentage
+  change; invalid samples (differing stdout or exit status between modes) are
+  reported as INVALID rather than timed. JIT statistics are collected after the
+  timed runs so they cannot perturb them.
+
 ## 0.3.6 (in development)
 
 - JIT: fix the W^X page fault regression introduced in 0.3.5. Blocks share pages,
