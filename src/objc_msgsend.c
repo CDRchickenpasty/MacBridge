@@ -42,6 +42,10 @@ static uint64_t mb_dispatch_at(mb_class_t *start, uint64_t self,
                                uint64_t sel, mb_lookup_out_t *out) {
     const char *name = (const char *)(uintptr_t)sel;
     mb_method_entry_t *m = mb_objc_lookup_method_entry(start, name);
+    if (getenv("MB_OBJC_DEBUG"))
+        fprintf(stderr, "objc: send %s -> %s kind=%d\n",
+                name ? name : "?", m ? m->name : "(nil)",
+                m ? m->imp_kind : -1);
     if (out) {
         out->fp_ptr = (uint64_t)(uintptr_t)mb_objc_fp_snapshot();
         out->self = self;

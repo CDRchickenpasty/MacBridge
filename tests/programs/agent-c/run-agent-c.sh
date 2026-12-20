@@ -39,8 +39,11 @@ debug_dump() {
   if [[ $DBG_SHOWN == 0 ]]; then
     DBG_SHOWN=1
     echo "--- ObjC class/method debug ($1) ---"
-    MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$2" 2>&1 | head -80
+    MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$2" 2>&1 | head -150
     echo "--- end debug ---"
+    echo "--- JIT trace tail ($1) ---"
+    MB_JIT=1 MB_TRACE=1 "$LOADER" "$2" 2>&1 | tail -15 || true
+    echo "--- end JIT trace ---"
   fi
 }
 
@@ -75,15 +78,16 @@ check_test() {
   out1=$(env -u MB_NO_JIT MB_JIT=1 "$LOADER" "$bin" 2>&1); rc1=$?
   if [[ $rc0 != 0 || $rc1 != 0 ]]; then
     echo "FAIL: $name rc interp=$rc0 jit=$rc1" >&2
-    echo "--- interpreter ---"; printf '%s\n' "$out0" | tail -30 >&2
-    echo "--- jit ---"; printf '%s\n' "$out1" | tail -30 >&2
+    printf 'interp: %s\n' "$(printf '%s\n' "$out0" | tail -3)" >&2
+    printf 'jit: %s\n' "$(printf '%s\n' "$out1" | tail -3)" >&2
     debug_dump "$name" "$bin" >&2
     fail=$((fail + 1))
     return
   fi
   if [[ "$out0" != "$out1" ]]; then
     echo "FAIL: $name interpreter/JIT output differs" >&2
-    diff <(printf '%s\n' "$out0") <(printf '%s\n' "$out1") >&2 || true
+    printf 'interp: %s\n' "$(printf '%s\n' "$out0" | tail -4)" >&2
+    printf 'jit: %s\n' "$(printf '%s\n' "$out1" | tail -4)" >&2
     debug_dump "$name" "$bin" >&2
     fail=$((fail + 1))
     return
