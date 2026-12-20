@@ -1224,3 +1224,206 @@ Owner signoff requested: DD1 (a), DD2 (b), DD3 scope + label NSTextField +
 interaction path (Cmd-Q + timer + close button), DD4 (binary plist only,
 frameworks-before-link, return-code convention), and the `CFBinaryPListCreate`
 return-type correction. T4-T13 remain unstarted until that signoff.
+
+
+
+---
+
+# ADDENDUM — T4-T13 IMPLEMENTED (post-signoff)
+
+Owner signoff received on DD1 (a), DD2 (b), DD3 (NSTextField; Cmd-Q + CI timer +
+close button) and DD4 (binary plist, frameworks before main link, guest exit
+>= 0). `CFBinaryPListCreate` returns `CFTypeRef` (parsed root), confirmed.
+Implementation files (all in the role's OWN list):
+
+- `src/cf/cf_string.c`, `cf_array.c`, `cf_dictionary.c`, `cf_runloop.c`,
+  `cf_bundle.c`, `cf_bplist.c`
+- `src/appkit/ns_application.c`, `ns_window.c`, `ns_view.c`, `ns_responder.c`,
+  `ns_event.c`, `ns_object_stub.c`, `ns_appkit_internal.h`, `x11_backend.c`,
+  `x11_backend.h`
+- `src/app_bundle.c`
+- `tests/programs/cf_core.c`
+- `tests/programs/agent-d/{TestApp.c, TestSupport.c, build-test-app.sh,
+  TestApp.app/Contents/Resources/README.txt, smoke_main.c, cf_host_test.c}`
+- `.github/workflows/agent-d-cf-appkit.yml` (new, branch-local validation
+  workflow; not a shared-file edit)
+
+No shared file was edited. PR #8: https://github.com/CDRchickenpasty/MacBridge/pull/8
+Branch `feat/agent-d-cf-appkit`.
+
+## Measured validation (final code commit 2954ea2; 16/16 PR checks passed)
+
+The branch-local validation workflow builds the D overlay on the **PR #7
+verified baseline** `e401b8a` (`origin/agents/pr7-verified-base`, the 99/32
+baseline) in a temporary worktree and runs:
+
+- Host CF tests (`cf_host_test`, real host C): **OK cf-host-test** — CFString,
+  CFArray, CFDictionary, CFNumber/Boolean/Data/URL/Date, bplist00 (valid fixture,
+  truncated/invalid rejected with error), CFRunLoop stop/run, CFBundle over the
+  generated binary `TestApp.app/Contents/Info.plist` (CFBundleExecutable ==
+  TestApp, identifier == dev.macbridge.testapp).
+- `cf_core` ARM64 guest (compiled Clang -O2, linked with `-undefined
+  dynamic_lookup`; all CF imports through the shim table): interpreter
+  **rc=0, "OK cf_core"**; JIT (`MB_JIT=1`) **rc=0, "OK cf_core"**; outputs
+  identical (`diff` empty).
+- `TestApp.app` under Xvfb `:99` (1024x768x24; `MB_APPKIT_REQUIRE_X11=1`,
+  `MB_APPKIT_AUTOTERMINATE_MS=500`, `MB_APPKIT_TRACE=1`; `timeout 5`):
+  interpreter **rc=0**, JIT **rc=0**, identical trace:
+  ```
+  mb-appkit: X11 display :99 connected (1024x768)
+  mb-appkit: text 3 "Hello"
+  mb-appkit: window 1 mapped title=TestApp
+  mb-appkit: terminate source=timer
+  mb-appkit: X11 display closed
+  ```
+  (trace uses deterministic sequential ids, not pointers or X window ids, so the
+  interp/JIT streams compare equal).
+- X11 window check: while TestApp runs (2000 ms timer), `xwininfo -root -tree`
+  finds `"TestApp"` (found=1). The same run exits 0 within `timeout 5`.
+- Existing `tests/run.sh` on the PR branch: `Passed: 99 Failed: 0 Skipped: 0`
+  (clang-arm64 job, baseline 99/32 preserved; no shared test files changed).
+- All 16 PR checks at commit `2954ea2` passed (12 matrix distro/compiler jobs,
+  ASan+UBSan, clang-arm64, ShellCheck+Python, cppcheck+warnings-as-errors,
+  Build release artifacts, validate).
+
+Notes from validation:
+- `ld64.lld` currently ignores/warns on `-image_base` ("not yet implemented").
+  The test dylib is therefore linked at address 0. The fallback loader slides
+  all non-`__PAGEZERO` segments by `0x200000000 - base` before
+  `mb_macho_map`; export-trie lookups follow `mb_image_base`, and the test
+  passes. The `-image_base` flag was removed from build-test-app.sh.
+- The guest must not dereference host pointers returned by shim calls (arm64
+  `mem_ok` covers only the guest image and guest stack): `cf_core` checks
+  `CFStringGetCStringPtr`/`CFDataGetBytePtr` for non-NULL and uses the
+  guest-stack `CFStringGetCString` buffer; host CF objects are otherwise
+  passed back to host APIs.
+- BLR into a loaded dylib's guest code is not in the main image's `seg_exec`
+  map on the current engine. TestApp therefore references
+  `mb_test_message` in a never-called `mb_probe_support_message()` probe: it
+  forces `LC_LOAD_DYLIB` and main-link symbol resolution from the loaded
+  `Contents/Frameworks/libTestSupport.dylib`; the visible label text is the
+  guest literal "Hello". Post-merge, agent B's dylib execution model (or an
+  engine loaded-image `seg_exec`) can let TestApp call the dylib function.
+- `TestSupport.dylib` is a true `MH_DYLIB`; the fallback accepts
+  `mb_macho_map`'s expected `MB_ERR_ENTRY` for images without LC_MAIN/
+  LC_UNIXTHREAD (after it has mapped the segments), registers the image in
+  `ctx.loaded`, and links its own fixups before the main link.
+- `TestApp` uses the C-shim path: no Objective-C runtime. Delegate callbacks
+  are guest ARM64 functions; `mb_appkit_set_link_ctx(&ctx)` (called by
+  app_bundle_launch) enables the re-entry helper, which runs the callback with
+  `mb_a64_run` on a copied image (entry=callback, x0=delegate, x1=argument,
+  LR=MB_SHIM_RETURN_PC) and reads the low byte of x0. Because the inner run
+  moves `mb_stack_lo/hi`, `NSApplication_run` requests guest exit 0 before
+  returning (the outer guest does not resume); this is documented in
+  `ns_application.c`. `NSApplication_run` returns after terminate; the app
+  bundle returns exit code 0.
+
+## Agent B contract alignment (src/mb_dyld.h published)
+
+`src/app_bundle.c` now detects `mb_dyld.h` with `__has_include`:
+
+- When present (`MB_HAVE_DYLD_API`): resolve `@executable_path`/
+  `@loader_path`/`@rpath`/Contents/Frameworks as before, call `realpath()` to
+  obtain an **absolute path**, call `mb_dyld_dlopen(abspath)` (contract:
+  absolute path -> `mb_image_t *` or NULL), and duplicate the returned image
+  into `ctx.loaded` so the existing main-image bind pass
+  (`mb_link_image`/`mb_link_lookup_loaded`) can resolve imports from it.
+  `mb_dyld_dlclose` is a documented no-op and is not called (the image stays
+  valid to process exit; the copied slot is closed by `mb_link_ctx_free` at
+  exit). `mb_dyld_dlsym`/`mb_dyld_main_image`/image-count APIs are not needed
+  by the loader path (B owns them).
+- When the header is absent: the marked fallback is used
+  (`load_dylib_fallback`, MB-STUB: agent-b mb_dyld_dlopen), now with the same
+  absolute-path input and zero-base slide. On merge, the `__has_include` path
+  selects `mb_dyld_dlopen` automatically; the fallback compiles out.
+- `mb_dyld_objc_sections` is agent C's consumer; D does not call it. Absolute
+  paths and `@loader_path` resolution are in `resolve_dylib` + `realpath`.
+
+## Final STUB REGISTRY (actual code sites)
+
+| file:line | upstream | interface | fallback | replacement |
+|---|---|---|---|---|
+| `src/cf/cf_string.c:833` | agent B (dyld) | `dyld_stub_binder` (un-prefixed import emitted by ld64.lld for `-undefined dynamic_lookup`) | `mb_dyld_stub_binder` satisfies the import; lazy binds are pre-bound by `mb_link_image`; fails loudly if called | B's dyld/runtime provides the binder; or keep as the load-time-bound fallback |
+| `src/app_bundle.c:368` | agent B (dyld) | `mb_dyld_dlopen` | `load_dylib_fallback` (`mb_macho_open` + map ignoring dylib no-entry + register in `ctx.loaded` + own fixups + zero-base slide) | automatic when `mb_dyld.h` is merged (`MB_HAVE_DYLD_API` branch) |
+| `src/appkit/ns_application.c:118` | agent C (ObjC/Foundation) | `objc_msgSend` (delegate dispatch) | C-shim guest re-entry via `call_guest` (`mb_a64_run` at the guest callback) | `mb_appkit_objc_bridge_t` installed; `call_delegate_*` uses bridge `msgSend1`/`respondsToSelector` |
+| `src/appkit/ns_application.c:439` | agent C (ObjC/Foundation) | `mb_foundation_*` (principal class/delegate instantiation for `NSApplicationMain`) | non-`NSApplication` principal class logs and returns 1 (loud) | bridge/class registry instantiation added; `NSApplicationMain` runs the ObjC principal class |
+| `src/appkit/ns_object_stub.c:64` | agent C (ObjC/Foundation) | `mb_foundation_*` (`NSString` UTF-8/creation) | CFStringRef -> UTF-8 copy / CFStringCreateWithBytes when no bridge | bridge `utf8String`/`createNSStringUTF8` when installed |
+| `src/appkit/ns_object_stub.c:120` | agent C (ObjC/Foundation) | `mb_foundation_*` (minimal NSObject root) | `mb_nsobject_alloc` fallback object (not used by AppKit objects) | agent C's real NSObject; fallback compiled only when `MB_OBJC_AVAILABLE` is absent |
+
+Agent A: no stub; the single-threaded run loop plus self-pipe is the chosen
+path; `mb_pthread_*` is only used if a poller thread is added later.
+
+## Registration requests (final, self-contained; none applied)
+
+The blocks in section 16 remain the registration requests with these updates:
+
+1. `tests/programs.manifest`: add `cf_core O2 O3` (validated at O2; O0/O1 may
+   be added on the PR #7 base where the 99/32 baseline includes O0-O3
+   differentials; if adding all four, the clang job's existing loops add 4
+   output checks + 4 differential comparisons; with O2/O3 only, 2 + 2).
+   `scripts/build-clang-programs.sh` needs no change (it reads the manifest and
+   compiles `tests/programs/cf_core.c` with the existing flags).
+2. `tests/run.sh`: the AppKit block from section 16.3 is unchanged (it starts
+   Xvfb if needed, requires `xdpyinfo`, uses `timeout 5`, checks rc 0, trace
+   "mb-appkit:" + "Hello", and JIT differential). Add the host source list
+   from section 16.2 (the implementation files are now present) and `-lX11`.
+3. `Makefile`: add the source/header lists from section 16.4 and `-lX11`; the
+   implementation files are those listed at the top of this addendum; if
+   `src/mb_dyld.h` is present, B's dyld source is linked by B/coordinator, not
+   by D. No `-Wno-...` is required for D sources.
+4. `src/shims.c`: wire `mb_cf_shim_lookup`/`mb_cf_shim_call` and
+   `mb_appkit_shim_lookup`/`mb_appkit_shim_call` into `mb_shim_lookup`/
+   `mb_shim_call` (section 16.5), and expose `_NSApp`, `_kCFBooleanTrue/False`,
+   `_kCFTypeArrayCallBacks`, `_kCFTypeDictionaryKeyCallBacks`,
+   `_kCFTypeDictionaryValueCallBacks`, `_kCFRunLoopDefaultMode`,
+   `_kCFRunLoopCommonModes` as data symbols. The validation workflow proves
+   this with `-Wl,--wrap=mb_shim_call`; production `mb-loader` needs the
+   shims.c wiring for the same TestApp/cf_core run.
+5. `src/main.c`: the `.app` dispatch from section 16.6 (`mb_app_bundle_is_app`
+   -> `mb_app_bundle_launch`, negative rc via `exit_for_rc`) is required for
+   `"$BIN" TestApp.app`; app_bundle sets `mb_appkit_set_link_ctx` and the main
+   bundle itself.
+6. `.github/workflows/ci.yml`: the registrations in section 16.7 are still
+   needed for the actual CI job: `libx11-dev` in matrix installs, `libx11-dev`
+   in sanitizers, `libx11-dev xvfb x11-utils` in clang-arm64, TestApp build
+   step, Xvfb step / env, failure log path, ShellCheck list. The branch-local
+   workflow `agent-d-cf-appkit.yml` is **not** a replacement; it is validation
+   evidence on the PR #7 base. Expected CI counts after registration:
+   baseline 99/32 + cf_core (4 output + 4 diffs for O0-O3) + TestApp (2 + 1) =
+   **109 checks / 37 comparisons** (with O2/O3 only: 103/35); no existing check
+   is removed.
+7. Docs: add the sections from 16.8 plus the addendum facts (CF/BPLIST/AppKit
+   implemented; validation passed at 2954ea2; B's mb_dyld.h alignment;
+   TestApp probe limitation; zero-base dylib slide; trace ids). Update
+   ROADMAP milestone 6 to in development with D's TestApp/Xvfb validation and
+   COMPATIBILITY/CHANGELOG accordingly.
+
+## Post-merge sequence (updated)
+
+1. Merge Agent B's `mb_dyld.h`; `__has_include` selects `mb_dyld_dlopen`
+   automatically. Verify `mb_dyld_dlopen(realpath)` returns the image; our
+   copy into `ctx.loaded` keeps the existing main bind pass working. Do not
+   call `mb_dyld_dlclose` (no-op) and do not free B's image twice: the copied
+   slot is closed by `mb_link_ctx_free`; B's image holds the same mapped
+   segments, so ensure B's dyld does not later access them after app exit.
+   If B's dyld supplies a bind lookup that already consults its image graph,
+   the copied slot can be removed (keep one registry); otherwise keep the copy.
+2. Merge Agent C's ObjC/Foundation; define `MB_OBJC_AVAILABLE`, install the
+   `mb_appkit_objc_bridge_t` before running an ObjC guest using B's/C's
+   `objc_msgSend`, `sel_registerName`, ARC and NSString helpers; replace the
+   C-shim delegate fallback site (ns_application.c:118) and string fallback
+   sites (ns_object_stub.c:64) with bridge paths; add class instantiation for
+   `NSApplicationMain` (ns_application.c:439) from `mb_appkit_get_classes()`;
+   expose `_NSApp`/CF data symbols. Keep the C-shim TestApp as fallback.
+3. Agent A threading: only if a poller thread is added; `CFRunLoopWakeUp`/
+   `Stop` already use the self-pipe + atomic stop flag; no stub.
+4. Replace B's `dyld_stub_binder` fallback only if B's runtime provides a
+   working binder; our loader pre-binds lazy binds and the import resolution
+   is already validated.
+5. Post-merge TestApp: consider calling `mb_test_message()` from guest code
+   once B's dyld/engine maps loaded-dylib code in `seg_exec` (currently the
+   probe only proves LC_LOAD_DYLIB + export resolution); keep the literal
+   "Hello" label until then.
+6. Apply registration requests; rerun the full CI; record the measured
+   check/comparison counts and remove the temporary validation workflow or
+   keep it as an opt-in job.
