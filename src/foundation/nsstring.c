@@ -30,6 +30,9 @@ typedef struct {
 const char *mb_nsstring_cstr(void *str, size_t *len_out) {
     if (!str) { if (len_out) *len_out = 0; return "(null)"; }
     mb_string_t *s = (mb_string_t *)str;
+    if (getenv("MB_OBJC_DEBUG"))
+        fprintf(stderr, "nsstrdbg obj=%p utf8=%p len=%u\n", str,
+                (void *)s->utf8, s->length);
     if (len_out) *len_out = s->length;
     return s->utf8 ? s->utf8 : "";
 }

@@ -243,6 +243,11 @@ void mb_objc_collect_loads(void) {
                     g_load_q[g_nloads].m = e;
                     g_load_q[g_nloads].is_dealloc = 0;
                     g_load_q[g_nloads].dealloc_obj = NULL;
+                    if (getenv("MB_OBJC_DEBUG"))
+                        fprintf(stderr, "objc: load enqueue %s sel from %s%s\n",
+                                e->name ? e->name : "?",
+                                ci->name ? ci->name : "?",
+                                e->category ? " (category)" : "");
                     g_nloads++;
                 }
             }

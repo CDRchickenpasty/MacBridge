@@ -35,6 +35,11 @@ int mb_objc_attach_categories(void) {
         mb_category_t *cat = *(mb_category_t **)(uintptr_t)(addr + off);
         if (!cat || !cat->cls) continue;
         seq++;
+        if (getenv("MB_OBJC_DEBUG"))
+            fprintf(stderr, "objc: category %s -> %s im=%p cm=%p\n",
+                    cat->name ? cat->name : "?",
+                    cat->cls ? class_getName(cat->cls) : "?",
+                    cat->instance_methods, cat->class_methods);
         mb_class_info_t *ci = mb_objc_register_info(cat->cls);
         if (ci && cat->instance_methods)
             mb_objc_parse_method_list(ci, cat->instance_methods, 1, 1, seq);

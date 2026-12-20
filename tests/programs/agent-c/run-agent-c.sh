@@ -37,8 +37,10 @@ JIT_DBG_SHOWN=0
 BRK_DBG_SHOWN=0
 RESULTS="$TMP/results.txt"
 SUMMARY="$TMP/summary.txt"
+JITSUM="$TMP/jitsum.txt"
 : > "$RESULTS"
 : > "$SUMMARY"
+: > "$JITSUM"
 
 # Failure diagnostics are accumulated and printed at the very end so the
 # whole per-test result set stays visible in the tail of CI logs.
@@ -46,8 +48,8 @@ debug_dump() {
   local name=$1 bin=$2
   local dbg
   dbg=$(MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$bin" 2>&1 |
-        grep -E 'objc: send|objc: super2|objc: methods|objc:  method|objcdbg|nslogdbg|faulting|unimplemented|mb-loader: arm64' |
-        head -18)
+        grep -E 'objc: send|objc: super2|objc: methods|objc:  method|objc: load|objc: category|objcdbg|nslogdbg|nsstrdbg|faulting|unimplemented|mb-loader: arm64' |
+        head -12)
   {
     echo "--- ObjC debug ($name) ---"
     printf '%s\n' "$dbg"
@@ -56,16 +58,18 @@ debug_dump() {
       BRK_DBG_SHOWN=1
       echo "--- objdump around brk ($name) ---"
       llvm-objdump -d --no-show-raw-insn "$bin" 2>/dev/null |
-        grep -B 18 -A 6 'brk' | head -50
+        grep -B 14 -A 4 'brk' | head -30
       echo "--- end objdump ---"
     fi
-    if [[ ${JIT_DBG_SHOWN:-0} == 0 ]]; then
-      JIT_DBG_SHOWN=1
-      echo "--- JIT trace tail ($name) ---"
-      MB_JIT=1 MB_TRACE=1 "$LOADER" "$bin" 2>&1 | tail -10 || true
-      echo "--- end JIT trace ---"
-    fi
   } >> "$SUMMARY"
+  if [[ ${JIT_DBG_SHOWN:-0} == 0 ]]; then
+    JIT_DBG_SHOWN=1
+    {
+      echo "--- JIT trace tail ($name) ---"
+      MB_JIT=1 MB_TRACE=1 "$LOADER" "$bin" 2>&1 | tail -6 || true
+      echo "--- end JIT trace ---"
+    } >> "$JITSUM"
+  fi
 }
 
 if ! "$CLANG" "${TARGET[@]}" -O1 -ffreestanding -fno-builtin -fno-stack-protector \
@@ -158,6 +162,10 @@ echo
 echo "===== agent-c results ====="
 cat "$RESULTS"
 echo "===== end results ====="
+echo
+echo "===== agent-c JIT trace (first failure) ====="
+cat "$JITSUM"
+echo "===== end JIT trace ====="
 echo
 echo "agent-c: Passed: $pass  Failed: $fail  Skipped: $skip"
 [[ $fail -eq 0 ]]
