@@ -46,22 +46,26 @@ JITSUM="$TMP/jitsum.txt"
 # whole per-test result set stays visible in the tail of CI logs.
 debug_dump() {
   local name=$1 bin=$2 show_interp=${3:-1} want_jit=${4:-0}
-  local dbg=""
+  local dbg="" out_tail=""
   if [[ $show_interp == 1 ]]; then
     dbg=$(MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$bin" 2>&1 |
           grep -E 'objc: send|objc: super2|objc: methods|objc:  method|objc: load|objc: category|objcdbg|nslogdbg|nsstrdbg|faulting|unimplemented|mb-loader: arm64' |
-          head -10)
+          head -7)
+    out_tail=$(MB_JIT=0 "$LOADER" "$bin" 2>&1 | tail -2)
   fi
   if [[ -n "$dbg" ]]; then
     {
       echo "--- ObjC debug ($name) ---"
       printf '%s\n' "$dbg"
+      if [[ -n "$out_tail" ]]; then
+        echo "  output tail: $(printf '%s' "$out_tail" | tr '\n' ' ')"
+      fi
       if [[ ${BRK_DBG_SHOWN:-0} == 0 && "$dbg" == *unimplemented* ]] &&
          command -v llvm-objdump >/dev/null 2>&1; then
         BRK_DBG_SHOWN=1
         echo "--- objdump around brk ($name) ---"
         llvm-objdump -d --no-show-raw-insn "$bin" 2>/dev/null |
-          grep -B 8 -A 2 'brk' | head -16
+          grep -B 4 -A 1 'brk' | head -8
         echo "--- end objdump ---"
       fi
     } >> "$SUMMARY"
