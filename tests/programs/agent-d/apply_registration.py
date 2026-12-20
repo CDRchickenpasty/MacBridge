@@ -1,0 +1,535 @@
+#!/usr/bin/env python3
+"""Apply agent D's registration requests to a coordinator-owned MacBridge tree.
+
+Usage:
+    python3 tests/programs/agent-d/apply_registration.py [--check] [repo-root]
+
+This is the executable packaging of the agent D registration requests in
+tests/programs/agent-d/DESIGN.md section 16 and its addendum.  The agent D
+branch itself leaves the shared files untouched; the coordinator runs this
+script after A, B and C on the integration tree (A, B, C then D: the other
+agents' scripts also assume that order in their own exact-line anchors).
+Every edit is anchored on existing text and fails loudly if the tree has moved
+on.  The script is idempotent: an edit whose replacement is already present is
+skipped; manifest entries are appended only when missing.  --check performs a
+dry run without writing and fails only when an edit is neither applied nor
+applicable.
+
+Anchors checked against the A, B and C registration scripts:
+- tests/run.sh host source list: anchored on the suffix
+  `"$HERE/src/main.c" -lm \` inside build(); agent A's anchor is the whole line
+  `"$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" "$HERE/src/main.c" -lm \`
+  (it keeps the same suffix), agent C only extends the macho/dyld/shims line
+  above it, and agent B does not touch build().  A must run before D.
+- tests/run.sh AppKit block: inserted before the final summary
+  `echo` / `echo "Passed: $PASS  Failed: $FAIL  Skipped: $SKIP"`; it is
+  disjoint from agent A's block before the
+  `# ---- syscall translation: hello writes 14 bytes; check exact stdout only`
+  comment, from agent C's block before
+  `# ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)`, and from
+  agent B's suite hook after the hello_bind stdout block.
+- Makefile SRCS/HDRS: line-based insertion before `src/main.c` / append; it
+  works after agent A's SRCS/HDRS replacement and after agent C's
+  continuation lines (C appends ` \` to the HDRS line; D inserts before the
+  trailing backslash so the continuation stays valid).
+- src/shims.c: includes are added before `#include "shims.h"`; lookup calls
+  are inserted before the `___stdoutp` data fallback (after the g_shims loop,
+  so agent A's `dyld_stub_binder` entry still wins); call-table checks are
+  inserted at the top of mb_shim_call (disjoint from agent C's addition at the
+  end of that function).  Agent A's g_shims F() entries are not touched.
+- src/main.c: the include is inserted before `#include "arm64.h"` (so agent
+  C's anchor starting at `#include "arm64.h"` stays intact either way); the
+  `.app` dispatch is inserted before `mb_macho_open` (disjoint from agent C's
+  lookup/bootstrap edits).
+- The syscall table is not changed: no g_sysmap keys are added by agent D, so
+  there is no overlap with agent A's 286, 301-309, 334, 360, 361, 372, 610,
+  611.
+- Docs: ARCHITECTURE/COMPATIBILITY/CHANGELOG insert before anchors that
+  agent B's own blocks precede (`## Design rules`, the AArch64 heading, the
+  0.3.6 JIT line), so B must run before D; agent A/B/C ROADMAP rows are
+  disjoint.
+"""
+import os
+import sys
+
+CHECK = False
+
+
+def read_text(path):
+    with open(path, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+def write_text(path, text):
+    if not CHECK:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+
+def replace_once(path, old, new, label):
+    text = read_text(path)
+    if new in text:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    count = text.count(old)
+    if count != 1:
+        raise SystemExit(
+            f"{path}: anchor for {label} found {count} times "
+            "(neither old nor new state matches)"
+        )
+    write_text(path, text.replace(old, new, 1))
+    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+
+
+def edit_line(path, predicate, transform, label, already):
+    lines = read_text(path).splitlines(keepends=True)
+    hits = [i for i, line in enumerate(lines) if predicate(line)]
+    if len(hits) != 1:
+        raise SystemExit(
+            f"{path}: line anchor for {label} found {len(hits)} times "
+            "(neither old nor new state matches)"
+        )
+    i = hits[0]
+    old = lines[i]
+    if already in old:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    new = transform(old)
+    if new == old:
+        raise SystemExit(f"{path}: line transform for {label} made no change")
+    lines[i] = new
+    write_text(path, "".join(lines))
+    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+
+
+def ensure_manifest(path, header, entries):
+    text = read_text(path)
+    present = set()
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            present.add(stripped.split()[0])
+    missing = [e for e in entries if e.split()[0] not in present]
+    if not missing:
+        print(f"ok {path}: agent D manifest entries (already applied)")
+        return
+    if CHECK:
+        print(f"would patch {path}: agent D manifest entries {missing}")
+        return
+    with open(path, "a", encoding="utf-8") as f:
+        if header not in text:
+            f.write("\n" + header + "\n")
+        for entry in missing:
+            f.write(entry + "\n")
+    print(f"patched {path}: agent D manifest entries {missing}")
+
+
+def main():
+    global CHECK
+    root = None
+    for arg in sys.argv[1:]:
+        if arg == "--check":
+            CHECK = True
+        elif arg.startswith("-"):
+            raise SystemExit(f"unknown option: {arg}")
+        elif root is None:
+            root = arg
+        else:
+            raise SystemExit(f"unexpected argument: {arg}")
+    root = os.path.abspath(root if root is not None else ".")
+    p = lambda *parts: os.path.join(root, *parts)
+
+    # 1. Makefile: SRCS/HDRS, -lX11 and the subdirectory object rule.
+    d_srcs = (
+        "src/cf/cf_string.c src/cf/cf_array.c src/cf/cf_dictionary.c "
+        "src/cf/cf_runloop.c src/cf/cf_bundle.c src/cf/cf_bplist.c "
+        "src/appkit/ns_application.c src/appkit/ns_window.c "
+        "src/appkit/ns_view.c src/appkit/ns_responder.c "
+        "src/appkit/ns_event.c src/appkit/ns_object_stub.c "
+        "src/appkit/x11_backend.c src/app_bundle.c"
+    )
+    d_hdrs = (
+        "src/mb_cf.h src/mb_appkit.h src/mb_app_bundle.h "
+        "src/appkit/ns_appkit_internal.h src/appkit/x11_backend.h"
+    )
+    def add_srcs(line):
+        return line.replace("src/main.c", d_srcs + " src/main.c", 1)
+    edit_line(
+        p("Makefile"),
+        lambda l: l.startswith("SRCS :="),
+        add_srcs,
+        "Makefile SRCS",
+        "src/cf/cf_string.c",
+    )
+    def add_hdrs(line):
+        body = line.rstrip("\n")
+        if body.endswith("\\"):
+            # Agent C's HDRS edit makes this a Make continuation line; keep
+            # the backslash last so the continuation stays valid.
+            body = body[:-1].rstrip()
+            return body + " " + d_hdrs + " \\\n"
+        return body + " " + d_hdrs + "\n"
+    edit_line(
+        p("Makefile"),
+        lambda l: l.startswith("HDRS :="),
+        add_hdrs,
+        "Makefile HDRS",
+        "src/mb_cf.h",
+    )
+    def add_ldlibs(line):
+        return line.rstrip("\n") + " -lX11\n"
+    edit_line(
+        p("Makefile"),
+        lambda l: l.startswith("LDLIBS"),
+        add_ldlibs,
+        "Makefile LDLIBS -lX11",
+        "-lX11",
+    )
+    replace_once(
+        p("Makefile"),
+        "\t@mkdir -p build/obj\n",
+        "\t@mkdir -p $(dir $@)\n",
+        "Makefile subdirectory object mkdir",
+    )
+
+    # 2. tests/run.sh: host sources + -lX11, and the AppKit/Xvfb block.
+    run_srcs = (
+        '"$HERE/src/cf/cf_string.c" "$HERE/src/cf/cf_array.c" '
+        '"$HERE/src/cf/cf_dictionary.c" "$HERE/src/cf/cf_runloop.c" '
+        '"$HERE/src/cf/cf_bundle.c" "$HERE/src/cf/cf_bplist.c" '
+        '"$HERE/src/appkit/ns_application.c" "$HERE/src/appkit/ns_window.c" '
+        '"$HERE/src/appkit/ns_view.c" "$HERE/src/appkit/ns_responder.c" '
+        '"$HERE/src/appkit/ns_event.c" "$HERE/src/appkit/ns_object_stub.c" '
+        '"$HERE/src/appkit/x11_backend.c" "$HERE/src/app_bundle.c"'
+    )
+    replace_once(
+        p("tests", "run.sh"),
+        '"$HERE/src/main.c" -lm \\\n',
+        run_srcs + ' "$HERE/src/main.c" -lm -lX11 \\\n',
+        "tests/run.sh build sources + -lX11",
+    )
+
+    appkit_block = """  # ---- AppKit GUI app bundle (X11 + Xvfb; MB_APPKIT_TESTS=1 in CI)
+  if [[ ${MB_APPKIT_TESTS:-0} == 1 ]]; then
+    if ! is_x86_64; then
+      bad "AppKit TestApp requires an x86_64 host"
+    else
+      APP="$HERE/tests/programs/agent-d/TestApp.app"
+      APP_BIN="$APP/Contents/MacOS/TestApp"
+      if [[ ! -x "$APP_BIN" ]]; then
+        bad "AppKit TestApp.app missing: $APP_BIN"
+      elif ! command -v xdpyinfo >/dev/null 2>&1; then
+        bad "AppKit TestApp: xdpyinfo not installed (cannot verify X11 display)"
+      else
+        started_xvfb=0
+        XVFB_PID=
+        if [[ -z ${DISPLAY:-} ]] || ! xdpyinfo >/dev/null 2>&1; then
+          if command -v Xvfb >/dev/null 2>&1; then
+            Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >"$BUILD/xvfb.log" 2>&1 &
+            XVFB_PID=$!
+            started_xvfb=1
+            export DISPLAY=:99
+            for _ in $(seq 1 50); do
+              xdpyinfo >/dev/null 2>&1 && break
+              sleep 0.1
+            done
+          fi
+        fi
+        if [[ -z ${DISPLAY:-} ]] || ! xdpyinfo >/dev/null 2>&1; then
+          bad "AppKit TestApp: X11 display unavailable (Xvfb guard)"
+        else
+          out0=$(timeout 5 env MB_APPKIT_REQUIRE_X11=1 \\
+                   MB_APPKIT_AUTOTERMINATE_MS=500 MB_APPKIT_TRACE=1 \\
+                   "$BIN" "$APP" 2>&1); rc0=$?
+          out1=$(timeout 5 env MB_APPKIT_REQUIRE_X11=1 \\
+                   MB_APPKIT_AUTOTERMINATE_MS=500 MB_APPKIT_TRACE=1 MB_JIT=1 \\
+                   "$BIN" "$APP" 2>&1); rc1=$?
+          if [[ $rc0 == 0 && $out0 == *"mb-appkit:"* && $out0 == *"Hello"* ]]; then
+            ok "AppKit TestApp shows Hello and exits 0 (interp)"
+          else
+            bad "AppKit TestApp interp (rc=$rc0): $out0"
+          fi
+          if [[ $rc1 == 0 && $out0 == "$out1" ]]; then
+            ok "JIT differential TestApp.app == interpreter"
+          else
+            bad "JIT differential TestApp.app: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
+          fi
+        fi
+        if [[ $started_xvfb == 1 ]]; then
+          kill "$XVFB_PID" 2>/dev/null || true
+          wait "$XVFB_PID" 2>/dev/null || true
+        fi
+      fi
+    fi
+  fi
+
+"""
+    run_summary_anchor = (
+        'echo\n'
+        'echo "Passed: $PASS  Failed: $FAIL  Skipped: $SKIP"\n'
+    )
+    replace_once(
+        p("tests", "run.sh"),
+        run_summary_anchor,
+        appkit_block + run_summary_anchor,
+        "tests/run.sh AppKit/Xvfb block",
+    )
+
+    # 3. tests/programs.manifest: one deterministic O2 entry.
+    ensure_manifest(
+        p("tests", "programs.manifest"),
+        "# Agent D: CoreFoundation/AppKit guest ARM64 programs.",
+        ["cf_core O2"],
+    )
+
+    # Agent A's registration adds -undefined dynamic_lookup to the compiled
+    # program linker flags.  Keep an idempotent backup so a standalone D
+    # registration tree can link cf_core's host shim imports too; when A is
+    # already applied the replacement text is present and this is a no-op.
+    replace_once(
+        p("scripts", "build-clang-programs.sh"),
+        "LD64_FLAGS=(-arch arm64 -platform_version macos 11.0 11.0 -e _main)\n",
+        "LD64_FLAGS=(-arch arm64 -platform_version macos 11.0 11.0 -e _main "
+        "-undefined dynamic_lookup)\n",
+        "build-clang-programs.sh dynamic_lookup",
+    )
+
+    # 4. src/shims.c: includes, lookup wiring and dispatch wiring.
+    replace_once(
+        p("src", "shims.c"),
+        '#include "shims.h"\n',
+        '#include "mb_cf.h"\n'
+        '#include "mb_appkit.h"\n'
+        '#include "shims.h"\n',
+        "shims.c includes",
+    )
+    lookup_wiring = (
+        '    void *d = mb_cf_shim_lookup(name);\n'
+        '    if (!d) d = mb_appkit_shim_lookup(name);\n'
+        '    if (d) return d;\n'
+    )
+    replace_once(
+        p("src", "shims.c"),
+        '    if (strcmp(name, "___stdoutp") == 0) return &mb_stdoutp;\n',
+        lookup_wiring
+        + '    if (strcmp(name, "___stdoutp") == 0) return &mb_stdoutp;\n',
+        "shims.c CF/AppKit lookup wiring",
+    )
+    replace_once(
+        p("src", "shims.c"),
+        "int mb_shim_call(void *fn, const uint64_t args[6], uint64_t *ret) {\n",
+        "int mb_shim_call(void *fn, const uint64_t args[6], uint64_t *ret) {\n"
+        "    if (mb_cf_shim_call(fn, args, ret)) return 1;\n"
+        "    if (mb_appkit_shim_call(fn, args, ret)) return 1;\n",
+        "shims.c CF/AppKit dispatch wiring",
+    )
+
+    # 5. src/main.c: include and .app dispatch before mb_macho_open.  The
+    # include goes before #include "arm64.h" so agent C's anchor starting at
+    # that include (adding mb_objc.h and lookup_shim) still matches if C is
+    # applied after D.
+    replace_once(
+        p("src", "main.c"),
+        '#include "arm64.h"\n',
+        '#include "mb_app_bundle.h"\n'
+        '#include "arm64.h"\n',
+        "main.c include mb_app_bundle.h",
+    )
+    dispatch = (
+        "    if (mb_app_bundle_is_app(path)) {\n"
+        "        int arc = mb_app_bundle_launch(path);\n"
+        "        if (arc < 0) {\n"
+        "            fprintf(stderr, \"mb-loader: %s: %s\\n\", path, mb_app_bundle_last_error());\n"
+        "            return exit_for_rc(arc);\n"
+        "        }\n"
+        "        return arc;\n"
+        "    }\n"
+    )
+    replace_once(
+        p("src", "main.c"),
+        "    int rc = mb_macho_open(path, &image, err, sizeof(err));\n",
+        dispatch
+        + "    int rc = mb_macho_open(path, &image, err, sizeof(err));\n",
+        "main.c .app dispatch",
+    )
+
+    # 6. .github/workflows/ci.yml: packages, TestApp/Xvfb steps, failure log
+    # and ShellCheck lists.
+    ci = p(".github", "workflows", "ci.yml")
+    replace_once(
+        ci,
+        "              apt-get install -y --no-install-recommends make python3 gcc clang libc6-dev ca-certificates >/dev/null\n",
+        "              apt-get install -y --no-install-recommends make python3 gcc clang libc6-dev libx11-dev ca-certificates >/dev/null\n",
+        "ci.yml matrix apt libx11-dev",
+    )
+    replace_once(
+        ci,
+        "              pacman -Sy --noconfirm --needed make python gcc clang >/dev/null\n",
+        "              pacman -Sy --noconfirm --needed make python gcc clang libx11 >/dev/null\n",
+        "ci.yml matrix pacman libx11",
+    )
+    replace_once(
+        ci,
+        "            apt-get install -y --no-install-recommends make python3 gcc libc6-dev ca-certificates >/dev/null\n",
+        "            apt-get install -y --no-install-recommends make python3 gcc libc6-dev libx11-dev ca-certificates >/dev/null\n",
+        "ci.yml sanitizers libx11-dev",
+    )
+    replace_once(
+        ci,
+        "          sudo apt-get install -y clang lld llvm\n",
+        "          sudo apt-get install -y clang lld llvm libx11-dev xvfb x11-utils\n",
+        "ci.yml clang-arm64 X11/Xvfb packages",
+    )
+    ci_steps = """      - name: Build AppKit TestApp.app bundle
+        run: bash tests/programs/agent-d/build-test-app.sh
+      - name: Start Xvfb display :99
+        run: |
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >xvfb.log 2>&1 &
+          echo $! > xvfb.pid
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          echo "MB_APPKIT_TESTS=1" >> "$GITHUB_ENV"
+          for i in $(seq 1 50); do
+            xdpyinfo -display :99 >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          xdpyinfo -display :99 >/dev/null || { echo "error: Xvfb :99 unavailable"; cat xvfb.log; exit 1; }
+"""
+    replace_once(
+        ci,
+        "      - name: Build loader and run compiled ARM64 tests\n",
+        ci_steps + "      - name: Build loader and run compiled ARM64 tests\n",
+        "ci.yml TestApp/Xvfb steps",
+    )
+    replace_once(
+        ci,
+        "            disasm.log\n",
+        "            disasm.log\n"
+        "            xvfb.log\n",
+        "ci.yml failure log xvfb.log",
+    )
+    def add_shellcheck(line):
+        return line.rstrip("\n") + " tests/programs/agent-d/build-test-app.sh\n"
+    edit_line(
+        ci,
+        lambda l: l.startswith("        run: shellcheck -x "),
+        add_shellcheck,
+        "ci.yml ShellCheck list",
+        "tests/programs/agent-d/build-test-app.sh",
+    )
+    def add_shell_syntax(line):
+        return line.replace(
+            "; do",
+            " tests/programs/agent-d/build-test-app.sh; do",
+            1,
+        )
+    edit_line(
+        ci,
+        lambda l: l.startswith("        run: for f in "),
+        add_shell_syntax,
+        "ci.yml Shell syntax list",
+        "tests/programs/agent-d/build-test-app.sh",
+    )
+
+    # 7. Package-build workflows need libX11 because the Makefile links -lX11.
+    for wf in ("build.yml", "release.yml"):
+        q = p(".github", "workflows", wf)
+        replace_once(
+            q,
+            "apt-get install -y --no-install-recommends make python3 gcc libc6-dev ca-certificates dpkg-dev >/dev/null\n",
+            "apt-get install -y --no-install-recommends make python3 gcc libc6-dev libx11-dev ca-certificates dpkg-dev >/dev/null\n",
+            f"{wf} Ubuntu container libx11-dev",
+        )
+        replace_once(
+            q,
+            "pacman -Sy --noconfirm --needed base-devel gcc make python git >/dev/null\n",
+            "pacman -Sy --noconfirm --needed base-devel gcc make python git libx11 >/dev/null\n",
+            f"{wf} Arch container libx11",
+        )
+    replace_once(
+        p(".github", "workflows", "code-quality.yml"),
+        "sudo apt-get update -qq && sudo apt-get install -y cppcheck gcc clang libc6-dev python3 make\n",
+        "sudo apt-get update -qq && sudo apt-get install -y cppcheck gcc clang libc6-dev libx11-dev python3 make\n",
+        "code-quality libx11-dev",
+    )
+
+    # 8. Docs blocks.
+    replace_once(
+        p("ARCHITECTURE.md"),
+        "## Design rules\n",
+        "## CoreFoundation, AppKit and .app bundles (agent D)\n"
+        "\n"
+        "`src/cf/*` implements the CFString/CFArray/CFDictionary/CFNumber/\n"
+        "CFBoolean/CFData/CFURL/CFDate subset, refcount/type APIs, a single-threaded\n"
+        "CFRunLoop (sources, timers, self-pipe, fd polling), CFBundle over a binary\n"
+        "Info.plist and a bplist00 parser (`CFBinaryPListCreate` returns the parsed\n"
+        "root as CFTypeRef). `src/appkit/*` implements NSApplication/NSWindow/\n"
+        "NSView/NSTextField/NSResponder/NSEvent with a C-shim delegate and an ObjC\n"
+        "bridge hook; the X11 backend draws with a built-in 5x7 bitmap font and the\n"
+        "run loop polls the X11 connection fd. `src/app_bundle.c` reads\n"
+        "Contents/Info.plist, resolves CFBundleExecutable, loads Contents/Frameworks\n"
+        "dylibs before the main link (mb_dyld_dlopen when mb_dyld.h is present, with\n"
+        "a marked fallback), runs through mb_a64_run and returns the guest exit\n"
+        "status. Cmd-Q, the close button and the CI timer share the terminate path;\n"
+        "unimplemented in-scope AppKit APIs are documented exceptions, not no-ops.\n"
+        "See tests/programs/agent-d/DESIGN.md for the ABI, stub registry and\n"
+        "registration blocks.\n"
+        "\n"
+        "## Design rules\n",
+        "ARCHITECTURE.md agent D section",
+    )
+    replace_once(
+        p("ROADMAP.md"),
+        "| 6 | First GUI app in a native Linux window | planned | AppKit/CoreGraphics/CoreAnimation + Wayland/X11 |\n",
+        "| 6 | First GUI app in a native Linux window | in development | AppKit subset + X11/Xvfb + .app loader (agent D); CoreGraphics/CoreAnimation deferred |\n",
+        "ROADMAP.md milestone 6 note",
+    )
+    replace_once(
+        p("COMPATIBILITY.md"),
+        "## AArch64 instruction engine (`src/arm64.c`)\n",
+        "## CoreFoundation subset (agent D)\n"
+        "\n"
+        "| Feature | Status | Notes |\n"
+        "|---|---|---|\n"
+        "| CFString / CFArray / CFDictionary / CFNumber / CFBoolean | implemented | CFBasic opaque handles; CFType callbacks retain/release/compare |\n"
+        "| CFData / CFURL / CFDate | implemented | binary plist support objects; URL from filesystem path |\n"
+        "| CFRunLoop | implemented | single-threaded main loop; sources, timers, self-pipe, X11/fd polling |\n"
+        "| CFBundle + bplist00 | implemented | binary Info.plist only; CFBundleExecutable/identifier; XML plist returns NULL with error |\n"
+        "| CFBinaryPListCreate | implemented | returns CFTypeRef decoded root; truncated/XML/null rejected with error |\n"
+        "| CFString/CFArray/CFRunLoop host shims | implemented | mb_cf_shim_lookup/mb_cf_shim_call wired by registration script |\n"
+        "| Allocator/locales/formatters/mutable CF types/streams/XML plist | missing | deferred; not claimed |\n"
+        "\n"
+        "## AppKit subset and .app bundles (agent D)\n"
+        "\n"
+        "| Feature | Status | Notes |\n"
+        "|---|---|---|\n"
+        "| NSApplication / NSResponder / NSWindow / NSView / NSTextField | implemented | C-shim path; X11 under Xvfb; Cmd-Q, close button and timer terminate |\n"
+        "| NSEvent / responder chain | implemented | key/flag/mouse events from X11; no text input/IME |\n"
+        "| C-shim delegate + ObjC bridge hook | implemented | delegate guest re-entry via mb_a64_run; ObjC bridge post-merge |\n"
+        "| .app loader (binary Info.plist, Contents/Frameworks) | implemented | Contents/MacOS/<exec>; mb_dyld_dlopen when mb_dyld.h present; marked fallback; exit status propagated |\n"
+        "| Window rendering | implemented | X11 pixels + built-in 5x7 ASCII bitmap font; no CoreGraphics/Quartz/CA/Metal |\n"
+        "| NSMenu/NSButton/NSTextView/nib/Auto Layout/native menu bar | missing | deferred; not claimed |\n"
+        "\n"
+        "## AArch64 instruction engine (`src/arm64.c`)\n",
+        "COMPATIBILITY.md agent D tables",
+    )
+    replace_once(
+        p("CHANGELOG.md"),
+        "## 0.3.6 (in development)\n\n",
+        "## 0.3.6 (in development)\n\n"
+        "- CoreFoundation subset, AppKit subset + X11/Xvfb backend, and `.app` bundle\n"
+        "  loader (agent D): CFString/CFArray/CFDictionary/CFRunLoop/CFBundle/bplist00,\n"
+        "  NSApplication/NSWindow/NSView/NSTextField/NSResponder/NSEvent, TestApp\n"
+        "  probe + `tests/programs/agent-d/build-test-app.sh`; validated under Xvfb\n"
+        "  on the PR #7 verified base; registration is an idempotent script in\n"
+        "  `tests/programs/agent-d/apply_registration.py`.\n",
+        "CHANGELOG.md agent D entry",
+    )
+
+    # No darwin_syscall.c edit: no g_sysmap keys added by agent D (disjoint
+    # from agent A's 286, 301-309, 334, 360, 361, 372, 610, 611).
+    print("registration check passed (dry run)" if CHECK
+          else "registration applied successfully")
+
+
+if __name__ == "__main__":
+    main()
