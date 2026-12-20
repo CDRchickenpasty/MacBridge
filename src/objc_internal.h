@@ -122,6 +122,9 @@ typedef struct mb_fp_snapshot {
 } mb_fp_snapshot_t;
 
 extern mb_fp_snapshot_t *mb_objc_fp_snapshot(void);
+/* Caller SP of the message send being dispatched (Apple ARM64 variadic ABI
+ * stack arguments); set by the dispatch stub through the scratch struct. */
+uint64_t mb_objc_vararg_stack(void);
 
 /* Core runtime (objc_runtime.c) */
 void mb_objc_runtime_init(void);

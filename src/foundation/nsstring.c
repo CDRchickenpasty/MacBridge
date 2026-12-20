@@ -342,13 +342,23 @@ static u64 ns_class_withFormat(ARGS6) {
     } else {
         fmt = (const char *)P(a2);
     }
-    uint64_t iregs[3] = {a3, a4, a5};
+    /* Apple's ARM64 variadic ABI passes variadic arguments on the guest
+     * stack (8-byte slots) at the caller's SP; the dispatch stub publishes
+     * that SP through its scratch struct.  Fall back to x3..x5 only when no
+     * stack pointer was captured (non-stub dispatch). */
+    uint64_t iregs[4] = { a3, a4, a5, 0 };
+    uint64_t vsp = mb_objc_vararg_stack();
+    if (vsp) {
+        const uint64_t *args = (const uint64_t *)(uintptr_t)vsp;
+        for (int i = 0; i < 4; i++) iregs[i] = args[i];
+    }
     if (getenv("MB_OBJC_DEBUG"))
-        fprintf(stderr, "nsfmtdbg fmt=%s a3=%llx a4=%llx a5=%llx\n",
-                fmt ? fmt : "(null)", (unsigned long long)a3,
-                (unsigned long long)a4, (unsigned long long)a5);
+        fprintf(stderr, "nsfmtdbg fmt=%s vsp=%llx a0=%llx a1=%llx a2=%llx\n",
+                fmt ? fmt : "(null)", (unsigned long long)vsp,
+                (unsigned long long)iregs[0], (unsigned long long)iregs[1],
+                (unsigned long long)iregs[2]);
     return U(mb_nsstring_format_from_regs(fmt ? fmt : "",
-                                          iregs, 3, mb_objc_fp_snapshot()));
+                                          iregs, 4, mb_objc_fp_snapshot()));
 }
 
 const mb_host_method_t *mb_nsstring_instance_methods(void) {

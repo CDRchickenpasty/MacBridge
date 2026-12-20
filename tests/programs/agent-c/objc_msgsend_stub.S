@@ -30,6 +30,12 @@
     stp d4, d5, [sp, #112]
     stp d6, d7, [sp, #128]
 1:
+    /* Publish the caller's SP (before this frame) in the scratch struct's
+     * reserved slot (+40, sp+184): Apple's ARM64 variadic ABI passes
+     * variadic arguments on the guest stack at the caller's SP, so the
+     * lookup helper hands it to variadic host IMPs (stringWithFormat:). */
+    add x9, sp, #192
+    str x9, [sp, #184]
     ldr x0, [sp, #0]
     ldr x1, [sp, #8]
     add x2, sp, #144

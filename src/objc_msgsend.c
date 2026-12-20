@@ -17,6 +17,18 @@
 
 static mb_fp_snapshot_t g_fp_snapshot_host;
 
+/* Caller SP of the message send currently being dispatched, captured from
+ * the stub's scratch struct (out->reserved) before it is cleared.  Apple's
+ * ARM64 variadic ABI passes variadic arguments on the guest stack at the
+ * caller's SP; variadic host IMPs (stringWithFormat:) read the slots there.
+ * Thread-local so each guest thread's host call sees its own value. */
+#if defined(__GNUC__) || defined(__clang__)
+static __thread uint64_t g_objc_vararg_sp;
+#else
+static uint64_t g_objc_vararg_sp;
+#endif
+uint64_t mb_objc_vararg_stack(void) { return g_objc_vararg_sp; }
+
 typedef struct {
     void *self;
     mb_class_t *cls;
@@ -64,6 +76,8 @@ static uint64_t mb_dispatch_at(mb_class_t *start, uint64_t self,
 
 uint64_t mb_objc_lookup_imp(uint64_t receiver, uint64_t sel, uint64_t out_addr) {
     mb_lookup_out_t *out = (mb_lookup_out_t *)(uintptr_t)out_addr;
+    uint64_t caller_sp = out ? out->reserved : 0;
+    if (caller_sp) g_objc_vararg_sp = caller_sp;
     if (out) memset(out, 0, sizeof(*out));
     mb_objc_runtime_init();
     if (!receiver || !sel) {
@@ -89,6 +103,8 @@ uint64_t mb_objc_lookup_imp(uint64_t receiver, uint64_t sel, uint64_t out_addr) 
 uint64_t mb_objc_lookup_super2_imp(uint64_t super_addr, uint64_t sel,
                                    uint64_t out_addr) {
     mb_lookup_out_t *out = (mb_lookup_out_t *)(uintptr_t)out_addr;
+    uint64_t caller_sp = out ? out->reserved : 0;
+    if (caller_sp) g_objc_vararg_sp = caller_sp;
     if (out) memset(out, 0, sizeof(*out));
     mb_objc_runtime_init();
     mb_objc_super_t *sup = (mb_objc_super_t *)(uintptr_t)super_addr;
@@ -121,6 +137,8 @@ uint64_t mb_objc_lookup_super2_imp(uint64_t super_addr, uint64_t sel,
 uint64_t mb_objc_lookup_super_imp(uint64_t super_addr, uint64_t sel,
                                   uint64_t out_addr) {
     mb_lookup_out_t *out = (mb_lookup_out_t *)(uintptr_t)out_addr;
+    uint64_t caller_sp = out ? out->reserved : 0;
+    if (caller_sp) g_objc_vararg_sp = caller_sp;
     if (out) memset(out, 0, sizeof(*out));
     mb_objc_runtime_init();
     mb_objc_super_t *sup = (mb_objc_super_t *)(uintptr_t)super_addr;
