@@ -49,7 +49,8 @@ int main(int argc, char **argv) {
     int argi = 1;
     while (argi < argc) {
         if (strcmp(argv[argi], "--dry-run") == 0) { dry_run = 1; argi++; }
-        else if (strcmp(argv[argi], "--verbose") == 0 || strcmp(argv[argi], "-v") == 0) { verbose = 1; argi++; }
+        else if (strcmp(argv[argi], "--verbose") == 0 || strcmp(argv[argi], "-v") == 0) { verbose++; argi++; }
+        else if (strcmp(argv[argi], "-vv") == 0) { verbose += 2; argi++; }
         else if (strcmp(argv[argi], "--") == 0) { argi++; break; }
         else if (argv[argi][0] == '-' && argv[argi][1] != '\0') usage();
         else break;
