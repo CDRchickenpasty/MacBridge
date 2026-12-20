@@ -38,7 +38,7 @@ DBG_SHOWN=0
 debug_dump() {
   echo "--- ObjC debug ($1) ---"
   MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$2" 2>&1 |
-    grep -E 'objcdbg|nslogdbg|objc: send|FAIL|OK|faulting|unimplemented' |
+    grep -E 'objcdbg|nslogdbg|objc: send|objc: super2|FAIL|OK|faulting|unimplemented' |
     head -20
   if [[ ${JIT_DBG_SHOWN:-0} == 0 ]]; then
     JIT_DBG_SHOWN=1

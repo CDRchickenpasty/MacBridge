@@ -85,6 +85,8 @@ static mb_hook_t g_load_q[512];
 static int g_nloads, g_load_pos;
 static mb_hook_t g_dealloc_q[512];
 static int g_ndealloc, g_dealloc_pos;
+static mb_hook_t g_init_q[512];
+static int g_ninit, g_init_pos;
 static int g_hook_active;
 static void *g_dealloc_active_obj;
 
@@ -170,6 +172,15 @@ void mb_objc_set_dealloc_hook(void *obj, mb_class_t *cls, const mb_method_entry_
     g_ndealloc++;
 }
 
+void mb_objc_set_init_hook(void *obj, mb_class_t *cls, const mb_method_entry_t *m) {
+    if (!obj || !m || g_ninit >= 512) return;
+    g_init_q[g_ninit].dealloc_obj = obj;
+    g_init_q[g_ninit].cls = cls;
+    g_init_q[g_ninit].m = (mb_method_entry_t *)m;
+    g_init_q[g_ninit].is_dealloc = 0;
+    g_ninit++;
+}
+
 static mb_method_entry_t *mb_find_own_initialize(mb_class_t *cls) {
     if (!cls || !cls->isa) return NULL;
     mb_class_info_t *mi = mb_objc_register_info(cls->isa);
@@ -202,6 +213,17 @@ int mb_objc_try_hook(mb_lookup_out_t *out) {
         out->fp_ptr = (uint64_t)(uintptr_t)mb_objc_fp_snapshot();
         out->self = (uint64_t)(uintptr_t)h->cls;
         out->sel = (uint64_t)(uintptr_t)mb_objc_intern_sel("load");
+        return 1;
+    }
+    if (g_init_pos < g_ninit) {
+        mb_hook_t *h = &g_init_q[g_init_pos++];
+        if (!h->dealloc_obj || !h->m) return 0;
+        g_hook_active = 1;
+        out->imp = (uint64_t)(uintptr_t)h->m->imp;
+        out->kind = MB_IMP_HOOK;
+        out->fp_ptr = (uint64_t)(uintptr_t)mb_objc_fp_snapshot();
+        out->self = (uint64_t)(uintptr_t)h->dealloc_obj;
+        out->sel = (uint64_t)(uintptr_t)mb_objc_intern_sel("init");
         return 1;
     }
     return 0;

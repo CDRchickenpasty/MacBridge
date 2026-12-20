@@ -130,6 +130,7 @@ void mb_objc_object_cleanup(void *obj);
 void mb_objc_destroy_object(void *obj);
 void mb_objc_dealloc_enqueue(void *obj);
 void mb_objc_set_dealloc_hook(void *obj, mb_class_t *cls, const mb_method_entry_t *m);
+void mb_objc_set_init_hook(void *obj, mb_class_t *cls, const mb_method_entry_t *m);
 int mb_objc_selreg_rewrite_selrefs(void *img);
 const char *mb_objc_intern_sel(const char *s);
 int mb_objc_is_host_class(mb_class_t *cls);

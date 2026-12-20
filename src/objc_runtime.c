@@ -354,7 +354,13 @@ void *objc_alloc_init(void *cls) {
     void *obj = objc_alloc(cls);
     if (!obj || !cls) return obj;
     mb_method_entry_t *m = mb_objc_lookup_method_entry((mb_class_t *)cls, "init");
-    if (m && m->imp_kind != MB_IMP_GUEST) {
+    if (m && m->imp_kind == MB_IMP_GUEST) {
+        /* A guest init cannot be called from host C; run it as a stub hook
+         * before the first message sent to the new object. */
+        mb_objc_set_init_hook(obj, (mb_class_t *)cls, m);
+        return obj;
+    }
+    if (m) {
         typedef uint64_t (*fn6_t)(uint64_t, uint64_t, uint64_t, uint64_t,
                                   uint64_t, uint64_t);
         fn6_t fn;
