@@ -33,19 +33,25 @@ LDFLAGS=(-arch arm64 -platform_version macos 11.0 11.0 -e _main
 fail=0
 pass=0
 skip=0
-DBG_SHOWN=0
+DBG_SHOWN_SUMMARY="$TMP/summary.txt"
+: > "$DBG_SHOWN_SUMMARY"
 
+# Failure diagnostics are accumulated and printed at the very end so the
+# whole per-test result set stays visible in the tail of CI logs.
 debug_dump() {
-  echo "--- ObjC debug ($1) ---"
-  MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$2" 2>&1 |
-    grep -E 'objcdbg|nslogdbg|objc: send|objc: super2|FAIL|OK|faulting|unimplemented' |
-    head -20
-  if [[ ${JIT_DBG_SHOWN:-0} == 0 ]]; then
-    JIT_DBG_SHOWN=1
-    echo "--- JIT trace tail ($1) ---"
-    MB_JIT=1 MB_TRACE=1 "$LOADER" "$2" 2>&1 | tail -8 || true
-    echo "--- end JIT trace ---"
-  fi
+  local name=$1 bin=$2
+  {
+    echo "--- ObjC debug ($name) ---"
+    MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$bin" 2>&1 |
+      grep -E 'objc: (send|methods|class)|objc:  method|objcdbg|nslogdbg|faulting|unimplemented' |
+      head -14
+    if [[ ${JIT_DBG_SHOWN:-0} == 0 ]]; then
+      JIT_DBG_SHOWN=1
+      echo "--- JIT trace tail ($name) ---"
+      MB_JIT=1 MB_TRACE=1 "$LOADER" "$bin" 2>&1 | tail -10 || true
+      echo "--- end JIT trace ---"
+    fi
+  } >> "$DBG_SHOWN_SUMMARY"
 }
 
 if ! "$CLANG" "${TARGET[@]}" -O1 -ffreestanding -fno-builtin -fno-stack-protector \
@@ -123,6 +129,10 @@ if [[ -x "$OUT/agent-c-foundation-nslog" ]]; then
   fi
 fi
 
+echo
+echo "===== agent-c failure summary ====="
+cat "$DBG_SHOWN_SUMMARY"
+echo "===== end summary ====="
 echo
 echo "agent-c: Passed: $pass  Failed: $fail  Skipped: $skip"
 [[ $fail -eq 0 ]]

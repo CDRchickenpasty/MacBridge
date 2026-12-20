@@ -20,6 +20,10 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y make python3 gcc clang lld llvm libc6-dev >/dev/null
+      - name: Apply agent C registration (idempotent, verifies anchors)
+        run: |
+          python3 tests/programs/agent-c/apply_registration.py --check
+          python3 tests/programs/agent-c/apply_registration.py
       - name: Build loader
         run: make clean >/dev/null 2>&1 || true; make
       - name: Run ObjC/Foundation tests

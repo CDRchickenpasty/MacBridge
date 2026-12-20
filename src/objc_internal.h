@@ -146,6 +146,13 @@ int mb_objc_parse_method_list(mb_class_info_t *info, const void *ml,
                               int guest, int category, int seq);
 int mb_objc_find_macho_section(void *img, const char *seg, const char *sect,
                                uint64_t *addr, uint64_t *size);
+/* Adapter over agent B's mb_dyld_objc_sections contract (main image):
+ * list counts are pointer-entry counts; cstring count is bytes. */
+int mb_objc_objc_sections(void *img,
+                          uint64_t *classlist, uint64_t *classlist_count,
+                          uint64_t *selrefs, uint64_t *selrefs_count,
+                          uint64_t *protolist, uint64_t *protolist_count,
+                          uint64_t *cstring, uint64_t *cstring_count);
 int mb_objc_attach_categories(void);
 void mb_objc_collect_loads(void);
 int mb_objc_install_initialize_hook(void);

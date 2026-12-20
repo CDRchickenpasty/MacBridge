@@ -34,8 +34,43 @@ static int mb_name16_eq(const char *a, const char *b) {
     return strncmp(a, b, 16) == 0;
 }
 
+/* ------------------------------------------------------------------------
+ * Section readout adapter for agent B's dyld contract (src/mb_dyld.h):
+ *   mb_dyld_get_section(handle_or_img, seg, sect, &data, &size)
+ *     returns 1 when present, 0 when absent, negative MB_ERR_* for a bad handle
+ *   mb_dyld_objc_sections(handle_or_img, &classlist, &classlist_count,
+ *                         &selrefs, &selrefs_count,
+ *                         &protolist, &protolist_count,
+ *                         &cstring, &cstring_count)
+ *     returns MB_OK (0) on success; missing sections give NULL/0.
+ * handle_or_img == NULL means the main image.  List counts are pointer-entry
+ * counts; the cstring count is a byte count (__TEXT,__objc_methname).  Every
+ * returned pointer is the slid/mapped section address.  When mb_dyld.h is
+ * present (post-merge main) the contract is used; otherwise the local
+ * Mach-O scan below is the branch-local fallback.
+ * ---------------------------------------------------------------------- */
+#if defined(__has_include)
+#  if __has_include("mb_dyld.h")
+#    include "mb_dyld.h"
+#    ifndef MB_DYLD_OBJC_SECTIONS_AVAILABLE
+#      define MB_DYLD_OBJC_SECTIONS_AVAILABLE 1
+#    endif
+#  endif
+#endif
+/* MB-STUB: agent-b mb_dyld_objc_sections */
+
 int mb_objc_find_macho_section(void *img_v, const char *seg, const char *sect,
                                uint64_t *addr, uint64_t *size) {
+#if defined(MB_DYLD_OBJC_SECTIONS_AVAILABLE)
+    void *data = NULL;
+    size_t bytes = 0;
+    if (!img_v || !seg || !sect) return -1;
+    if (mb_dyld_get_section(img_v, seg, sect, &data, &bytes) != 1) return -1;
+    if (!data || bytes == 0) return -1;
+    if (addr) *addr = (uint64_t)(uintptr_t)data;
+    if (size) *size = (uint64_t)bytes;
+    return 0;
+#else
     mb_image_t *img = (mb_image_t *)img_v;
     if (!img || !img->buf || img->size < sizeof(mb_mh64_t) + img->slice_off)
         return -1;
@@ -70,6 +105,62 @@ int mb_objc_find_macho_section(void *img_v, const char *seg, const char *sect,
         off += cmdsize;
     }
     return -1;
+#endif
+}
+
+int mb_objc_objc_sections(void *img,
+                          uint64_t *classlist, uint64_t *classlist_count,
+                          uint64_t *selrefs, uint64_t *selrefs_count,
+                          uint64_t *protolist, uint64_t *protolist_count,
+                          uint64_t *cstring, uint64_t *cstring_count) {
+    if (classlist) *classlist = 0;
+    if (classlist_count) *classlist_count = 0;
+    if (selrefs) *selrefs = 0;
+    if (selrefs_count) *selrefs_count = 0;
+    if (protolist) *protolist = 0;
+    if (protolist_count) *protolist_count = 0;
+    if (cstring) *cstring = 0;
+    if (cstring_count) *cstring_count = 0;
+#if defined(MB_DYLD_OBJC_SECTIONS_AVAILABLE)
+    void *cl = NULL, *sr = NULL, *pl = NULL, *cs = NULL;
+    size_t clc = 0, src = 0, plc = 0, csc = 0;
+    if (!img) return -1;
+    if (mb_dyld_objc_sections(img, &cl, &clc, &sr, &src,
+                              &pl, &plc, &cs, &csc) != 0)
+        return -1;
+    if (classlist) *classlist = (uint64_t)(uintptr_t)cl;
+    if (classlist_count) *classlist_count = (uint64_t)clc;
+    if (selrefs) *selrefs = (uint64_t)(uintptr_t)sr;
+    if (selrefs_count) *selrefs_count = (uint64_t)src;
+    if (protolist) *protolist = (uint64_t)(uintptr_t)pl;
+    if (protolist_count) *protolist_count = (uint64_t)plc;
+    if (cstring) *cstring = (uint64_t)(uintptr_t)cs;
+    if (cstring_count) *cstring_count = (uint64_t)csc;
+    return 0;
+#else
+    uint64_t a = 0, sz = 0;
+    if (mb_objc_find_macho_section(img, "__DATA", "__objc_classlist",
+                                   &a, &sz) == 0) {
+        if (classlist) *classlist = a;
+        if (classlist_count) *classlist_count = sz / 8;
+    }
+    if (mb_objc_find_macho_section(img, "__DATA", "__objc_selrefs",
+                                   &a, &sz) == 0) {
+        if (selrefs) *selrefs = a;
+        if (selrefs_count) *selrefs_count = sz / 8;
+    }
+    if (mb_objc_find_macho_section(img, "__DATA", "__objc_protolist",
+                                   &a, &sz) == 0) {
+        if (protolist) *protolist = a;
+        if (protolist_count) *protolist_count = sz / 8;
+    }
+    if (mb_objc_find_macho_section(img, "__TEXT", "__objc_methname",
+                                   &a, &sz) == 0) {
+        if (cstring) *cstring = a;
+        if (cstring_count) *cstring_count = sz;
+    }
+    return 0;
+#endif
 }
 
 /* ---------------------------------------------------------- hook protocol */
@@ -101,14 +192,14 @@ void mb_objc_collect_loads(void) {
     size_t n = 0;
     mb_class_info_t **classes = NULL;
     /* Walk __objc_classlist for class objects, then order them. */
-    uint64_t cl_addr = 0, cl_size = 0;
+    uint64_t cl_addr = 0, count = 0;
     extern void *mb_objc_bootstrap_image(void);
     void *img = mb_objc_bootstrap_image();
-    if (mb_objc_find_macho_section(img, "__DATA", "__objc_classlist",
-                                   &cl_addr, &cl_size) != 0)
+    if (mb_objc_objc_sections(img, &cl_addr, &count, NULL, NULL,
+                              NULL, NULL, NULL, NULL) != 0 ||
+        !cl_addr || !count)
         return;
-    uint64_t count = cl_size / 8;
-    classes = (mb_class_info_t **)calloc(count ? count : 1, sizeof(*classes));
+    classes = (mb_class_info_t **)calloc(count, sizeof(*classes));
     if (!classes) return;
     for (uint64_t i = 0; i < count; i++) {
         mb_class_t *cls = *(mb_class_t **)(uintptr_t)(cl_addr + i * 8);
@@ -279,12 +370,13 @@ void *mb_objc_bootstrap_image(void) { return g_bootstrap_image; }
 void mb_objc_install_class_registration(void *img) {
     if (!img) return;
     g_bootstrap_image = img;
-    uint64_t addr = 0, size = 0;
-    if (mb_objc_find_macho_section(img, "__DATA", "__objc_classlist",
-                                   &addr, &size) != 0)
+    uint64_t addr = 0, count = 0;
+    if (mb_objc_objc_sections(img, &addr, &count, NULL, NULL,
+                              NULL, NULL, NULL, NULL) != 0 ||
+        !addr || !count)
         return;
-    for (uint64_t off = 0; off + 8 <= size; off += 8) {
-        mb_class_t *cls = *(mb_class_t **)(uintptr_t)(addr + off);
+    for (uint64_t i = 0; i < count; i++) {
+        mb_class_t *cls = *(mb_class_t **)(uintptr_t)(addr + i * 8);
         if (cls) mb_objc_register_info(cls);
     }
 }

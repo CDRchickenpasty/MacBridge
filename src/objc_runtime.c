@@ -491,12 +491,13 @@ int mb_objc_eq(void *a, void *b) {
 
 /* Rewrite __objc_selrefs entries from cstring pointers to canonical SELs. */
 int mb_objc_selreg_rewrite_selrefs(void *img) {
-    uint64_t addr = 0, size = 0;
-    if (mb_objc_find_macho_section(img, "__DATA", "__objc_selrefs",
-                                   &addr, &size) != 0)
+    uint64_t addr = 0, count = 0;
+    if (mb_objc_objc_sections(img, NULL, NULL, &addr, &count,
+                              NULL, NULL, NULL, NULL) != 0 ||
+        !addr || !count)
         return 0;
-    for (uint64_t off = 0; off + 8 <= size; off += 8) {
-        char **slot = (char **)(uintptr_t)(addr + off);
+    for (uint64_t i = 0; i < count; i++) {
+        char **slot = (char **)(uintptr_t)(addr + i * 8);
         char *name = *slot;
         if (!name) continue;
         *slot = (char *)mb_objc_intern_sel(name);
