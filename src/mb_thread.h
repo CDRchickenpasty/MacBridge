@@ -156,6 +156,11 @@ uint64_t mb_darwin_pthread_setspecific(uint64_t key, uint64_t value);
  * Registered in src/shims.c as a fallback from mb_shim_lookup(). */
 void *mb_thread_shim_lookup(const char *name);
 
+/* Linker helper referenced by ld64.lld's dynamic_lookup stub helper.  The
+ * loader binds lazy streams eagerly, so the stub helper is not expected to
+ * call this; the symbol must still resolve at link time. */
+uint64_t mb_darwin_dyld_stub_binder(uint64_t a0, uint64_t a1);
+
 /* Called by do_svc() for the Darwin thread syscalls (registration request).
  * Helpers return 0 or -1 with errno set (the same convention as the existing
  * do_svc cases); mb_thread_bsdthread_terminate never returns. */

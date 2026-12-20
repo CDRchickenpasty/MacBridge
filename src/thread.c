@@ -1010,6 +1010,15 @@ uint64_t mb_darwin_pthread_setspecific(uint64_t key, uint64_t value) {
     return (uint64_t)mb_tls_setspecific((uint32_t)key, (void *)(uintptr_t)value);
 }
 
+uint64_t mb_darwin_dyld_stub_binder(uint64_t a0, uint64_t a1) {
+    (void)a0;
+    (void)a1;
+    /* Eager lazy binding: dyld.c resolves the lazy bind stream at load, so
+     * ld64.lld's stub helper is not entered.  Present so the helper's GOT
+     * reference links.  Documented gap: runtime lazy binding is not done. */
+    return 0;
+}
+
 /* --------------------------------------------------- errno and thread ids */
 
 int *mb_thread_errno_location(void) { return &errno; }

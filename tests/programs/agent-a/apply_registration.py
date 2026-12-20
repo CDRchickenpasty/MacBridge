@@ -107,6 +107,13 @@ def main():
         '    record_fail "$base (no source $src)"\n',
         "build-clang-programs.sh agent-a source lookup",
     )
+    replace_once(
+        p("scripts", "build-clang-programs.sh"),
+        "LD64_FLAGS=(-arch arm64 -platform_version macos 11.0 11.0 -e _main)\n",
+        "LD64_FLAGS=(-arch arm64 -platform_version macos 11.0 11.0 -e _main "
+        "-undefined dynamic_lookup)\n",
+        "build-clang-programs.sh dynamic_lookup",
+    )
 
     # 5. src/darwin_syscall.c: table entries (x86-64 ptrace path).
     sysmap = (
@@ -115,7 +122,7 @@ def main():
         '     * them in do_svc(); the legacy x86-64 ptrace translator cannot\n'
         '     * translate them, so -1 makes it return ENOSYS (loud failure).\n'
         '     * gettid/thread_selfid map to Linux gettid (the x86 path does\n'
-        '     * not write the Darwin *uidp/*gidp out-pointers). */\n'
+        '     * not write the Darwin uidp/gidp out-pointers). */\n'
         '    { 286, 186, MB_SYSARG_NONE, "gettid" },\n'
         '    { 301, -1,  MB_SYSARG_NONE, "psynch_mutexwait" },\n'
         '    { 302, -1,  MB_SYSARG_NONE, "psynch_mutexdrop" },\n'
@@ -235,6 +242,7 @@ def main():
     F("_mach_msg", mb_darwin_mach_msg),
     F("_mach_port_allocate", mb_darwin_mach_port_allocate),
     F("_mach_port_deallocate", mb_darwin_mach_port_deallocate),
+    F("dyld_stub_binder", mb_darwin_dyld_stub_binder),
 };
 """
     replace_once(
