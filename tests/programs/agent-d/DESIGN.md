@@ -1324,14 +1324,14 @@ Notes from validation:
 
 - When present (`MB_HAVE_DYLD_API`): resolve `@executable_path`/
   `@loader_path`/`@rpath`/Contents/Frameworks as before, call `realpath()` to
-  obtain an **absolute path**, call `mb_dyld_dlopen(abspath)` (contract:
-  absolute path -> `mb_image_t *` or NULL), and duplicate the returned image
-  into `ctx.loaded` so the existing main-image bind pass
-  (`mb_link_image`/`mb_link_lookup_loaded`) can resolve imports from it.
-  `mb_dyld_dlclose` is a documented no-op and is not called (the image stays
-  valid to process exit; the copied slot is closed by `mb_link_ctx_free` at
-  exit). `mb_dyld_dlsym`/`mb_dyld_main_image`/image-count APIs are not needed
-  by the loader path (B owns them).
+  obtain an **absolute path**, call `mb_dyld_dlopen(abspath)` (contract: an
+  absolute path returns an opaque handle / `mb_image_t *`, NULL on error). B
+  owns the image mapping; the main bind pass resolves imports from it through
+  `app_bundle_lookup` -> `mb_dyld_lookup_flat(name)` (checked after the shim
+  tables), so the image is **not** copied into `ctx.loaded` and there is no
+  double free. `mb_dyld_dlclose` is a documented no-op and is not called
+  (the image stays valid to process exit); `mb_dyld_dlsym`/`mb_dyld_main_image`/
+  image-count APIs are not needed by the loader path (B owns them).
 - When the header is absent: the marked fallback is used
   (`load_dylib_fallback`, MB-STUB: agent-b mb_dyld_dlopen), now with the same
   absolute-path input and zero-base slide. On merge, the `__has_include` path
@@ -1344,7 +1344,7 @@ Notes from validation:
 | file:line | upstream | interface | fallback | replacement |
 |---|---|---|---|---|
 | `src/cf/cf_string.c:833` | agent B (dyld) | `dyld_stub_binder` (un-prefixed import emitted by ld64.lld for `-undefined dynamic_lookup`) | `mb_dyld_stub_binder` satisfies the import; lazy binds are pre-bound by `mb_link_image`; fails loudly if called | B's dyld/runtime provides the binder; or keep as the load-time-bound fallback |
-| `src/app_bundle.c:368` | agent B (dyld) | `mb_dyld_dlopen` | `load_dylib_fallback` (`mb_macho_open` + map ignoring dylib no-entry + register in `ctx.loaded` + own fixups + zero-base slide) | automatic when `mb_dyld.h` is merged (`MB_HAVE_DYLD_API` branch) |
+| `src/app_bundle.c:362` | agent B (dyld) | `mb_dyld_dlopen` | `load_dylib_fallback` (`mb_macho_open` + map ignoring dylib no-entry + register in `ctx.loaded` + own fixups + zero-base slide) | automatic when `mb_dyld.h` is merged (`MB_HAVE_DYLD_API` branch); no `ctx.loaded` copy in that branch (B owns the image) |
 | `src/appkit/ns_application.c:118` | agent C (ObjC/Foundation) | `objc_msgSend` (delegate dispatch) | C-shim guest re-entry via `call_guest` (`mb_a64_run` at the guest callback) | `mb_appkit_objc_bridge_t` installed; `call_delegate_*` uses bridge `msgSend1`/`respondsToSelector` |
 | `src/appkit/ns_application.c:439` | agent C (ObjC/Foundation) | `mb_foundation_*` (principal class/delegate instantiation for `NSApplicationMain`) | non-`NSApplication` principal class logs and returns 1 (loud) | bridge/class registry instantiation added; `NSApplicationMain` runs the ObjC principal class |
 | `src/appkit/ns_object_stub.c:64` | agent C (ObjC/Foundation) | `mb_foundation_*` (`NSString` UTF-8/creation) | CFStringRef -> UTF-8 copy / CFStringCreateWithBytes when no bridge | bridge `utf8String`/`createNSStringUTF8` when installed |
@@ -1357,12 +1357,16 @@ path; `mb_pthread_*` is only used if a poller thread is added later.
 
 The blocks in section 16 remain the registration requests with these updates:
 
-1. `tests/programs.manifest`: add `cf_core O2 O3` (validated at O2; O0/O1 may
-   be added on the PR #7 base where the 99/32 baseline includes O0-O3
-   differentials; if adding all four, the clang job's existing loops add 4
-   output checks + 4 differential comparisons; with O2/O3 only, 2 + 2).
-   `scripts/build-clang-programs.sh` needs no change (it reads the manifest and
-   compiles `tests/programs/cf_core.c` with the existing flags).
+1. `tests/programs.manifest`: add `cf_core O2` (deterministic single
+   optimization; O2 is the validated JIT/interpreter path; O3 is not justified
+   for this test). Exact manifest line: `cf_core O2`. `N_D = 4` checks and
+   `M_D = 2` comparisons: cf_core O2 adds 1 `run_output` check + 1 `run_diff`
+   check/comparison, and the AppKit block adds 1 interpreter check + 1 JIT
+   differential check/comparison. Expected registered result: 99 + 4 = 103
+   PASS checks, 32 + 2 = 34 comparisons, 0 failed, 0 skipped.
+   `scripts/build-clang-programs.sh` needs `-undefined dynamic_lookup` (agent
+   A's registration adds it; our script keeps an idempotent backup) so
+   `cf_core` can link its host shim imports.
 2. `tests/run.sh`: the AppKit block from section 16.3 is unchanged (it starts
    Xvfb if needed, requires `xdpyinfo`, uses `timeout 5`, checks rc 0, trace
    "mb-appkit:" + "Hello", and JIT differential). Add the host source list
@@ -1401,13 +1405,12 @@ The blocks in section 16 remain the registration requests with these updates:
 ## Post-merge sequence (updated)
 
 1. Merge Agent B's `mb_dyld.h`; `__has_include` selects `mb_dyld_dlopen`
-   automatically. Verify `mb_dyld_dlopen(realpath)` returns the image; our
-   copy into `ctx.loaded` keeps the existing main bind pass working. Do not
-   call `mb_dyld_dlclose` (no-op) and do not free B's image twice: the copied
-   slot is closed by `mb_link_ctx_free`; B's image holds the same mapped
-   segments, so ensure B's dyld does not later access them after app exit.
-   If B's dyld supplies a bind lookup that already consults its image graph,
-   the copied slot can be removed (keep one registry); otherwise keep the copy.
+   automatically. Verify `mb_dyld_dlopen(realpath)` returns a handle; the main
+   bind pass resolves its symbols through `app_bundle_lookup` ->
+   `mb_dyld_lookup_flat()`, so B owns the image mapping exclusively and no
+   `ctx.loaded` copy/double free is created. Do not call `mb_dyld_dlclose`
+   (documented no-op). The compile-verify with B's published header passed
+   (see the follow-up closure below).
 2. Merge Agent C's ObjC/Foundation; define `MB_OBJC_AVAILABLE`, install the
    `mb_appkit_objc_bridge_t` before running an ObjC guest using B's/C's
    `objc_msgSend`, `sel_registerName`, ARC and NSString helpers; replace the
@@ -1427,3 +1430,105 @@ The blocks in section 16 remain the registration requests with these updates:
 6. Apply registration requests; rerun the full CI; record the measured
    check/comparison counts and remove the temporary validation workflow or
    keep it as an opt-in job.
+
+
+
+## FOLLOW-UP CLOSURE — registration packaging, base reconciliation, B compat
+
+### C1 registration packaging (tests/programs/agent-d/apply_registration.py)
+
+Shipped executable-style script (shebang; `python3 <script> [--check] [root]`),
+same idempotent replace/append style as agents A and B. It edits only shared
+files, never the D branch's shared state:
+`tests/programs.manifest` (`cf_core O2`), `tests/run.sh` (host source list +
+`-lX11`, AppKit/Xvfb block before the final summary), `Makefile` (SRCS/HDRS,
+`-lX11`, subdirectory object mkdir), `scripts/build-clang-programs.sh`
+(idempotent `-undefined dynamic_lookup` backup for A), `src/shims.c`
+(includes + lookup/dispatch wiring; CF/AppKit lookups cover `_NSApp`,
+`_kCFBooleanTrue/False`, `_kCFType*` callbacks, `_kCFRunLoopDefaultMode`/
+`CommonModes`), `src/main.c` (include + `.app` dispatch), `.github/workflows/
+ci.yml` (matrix/sanitizer/clang-arm64 package installs, TestApp build step,
+Xvfb startup with `DISPLAY=:99` and `MB_APPKIT_TESTS=1` in `$GITHUB_ENV`,
+failure log `xvfb.log`, ShellCheck and Shell-syntax lists),
+`.github/workflows/build.yml`/`release.yml`/`code-quality.yml` (`libx11`/
+`libx11-dev` for the `-lX11` link), and all four docs blocks
+(ARCHITECTURE/ROADMAP/COMPATIBILITY/CHANGELOG).
+
+Anchor disjointness (quoted):
+- Agent A's `tests/run.sh` add-block is inserted before
+  `  # ---- syscall translation: hello writes 14 bytes; check exact stdout only`;
+  our host source edit anchors only on the suffix `"$HERE/src/main.c" -lm \`
+  inside `build()` (A's replacement preserves that suffix), and our AppKit block
+  anchors before `echo` / `echo "Passed: $PASS  Failed: $FAIL  Skipped: $SKIP"`
+  at the file tail. Agent B's suite hook anchors after the hello_bind stdout
+  block (`run_anchor_tail`); our AppKit block is after it and never matches or
+  rewrites B's anchor.
+- Agent A's `src/shims.c` F() entries are untouched: our includes are inserted
+  before `#include "shims.h"`; lookup wiring is inserted before
+  `if (strcmp(name, "___stdoutp") == 0) return &mb_stdoutp;` (after the g_shims
+  loop, so A's `dyld_stub_binder` entry still wins); dispatch checks are
+  inserted immediately after the `mb_shim_call` opening brace (A's g_shims loop
+  remains intact; pointer equality keeps it authoritative for A's functions).
+- Makefile SRCS/HDRS edits are line-based (insert D sources before
+  `src/main.c`, append D headers); they work after A's exact-line
+  replacement and after C's additions. Manifest append is by name; `cf_core`
+  is absent from A/B/C entries.
+
+syscall table: no D changes; no `g_sysmap` keys added. Agent A's keys
+(286, 301–309, 334, 360, 361, 372, 610, 611) are untouched; no overlap.
+
+Validation (workflow run, commit b4ba417, corrected e28f1c6 tree copy):
+- `--check` before apply: dry-run would-patch all edits; apply #1 patched;
+  `--check` after apply: all `(already applied)`; apply #2: all "ok ... already
+  applied"; final `registration applied successfully` (idempotent).
+- Manifest: `14:cf_core O2`.
+- Build with `-Werror` (gcc) succeeded for all existing + D sources; TestApp
+  built.
+- Registered `tests/run.sh` (clang/ld64.lld + Xvfb + AppKit): **Passed: 103
+  Failed: 0 Skipped: 0**, comparisons **34** (32 baseline + cf_core-O2 diff +
+  TestApp JIT diff). Exact gate: `N_D=4`, `M_D=2` → 99+4=103, 32+2=34.
+  `cf_core-O2` printed `OK cf_core`; AppKit TestApp passed interp and JIT
+  differential.
+- `Clang + LLVM ARM64 Mach-O programs` job on the corrected base passed
+  (99/0/0/32 baseline before registration).
+
+### C2 base reconciliation
+
+`git fetch` showed `origin/main` at **e28f1c6** (PR #6 merged). The branch
+merged e28f1c6 as a merge commit (`0ebb69b`); no conflicts. The A/B merges
+(PR #11/#10) had not landed in `origin/main` at the last check; when the new
+main SHA is announced the branch will merge it once more (tracked re-base).
+The gate above was measured on the corrected e28f1c6 tree with the D overlay
+and D registration applied (**103/0/0/34**), meeting `99+N_D` and `32+M_D`.
+
+### C3 B compatibility (mb_dyld.h published contract)
+
+- Compile-verify with the real `origin/feat/agent-b-dyld:src/mb_dyld.h` copied
+  into a temp tree: `gcc -Wall -Wextra -Werror -c src/app_bundle.c` succeeded
+  (`C3 compile-verify with mb_dyld.h: OK`). `__has_include("mb_dyld.h")`
+  selects `MB_HAVE_DYLD_API`; the code calls `mb_dyld_dlopen(realpath(abspath))`
+  and resolves main imports through `mb_dyld_lookup_flat`.
+- `mb_image_base` macro: safe in the D tree — when B's header is present the
+  fallback function is compiled out (`#if !MB_HAVE_DYLD_API`) and `app_bundle.c`
+  has no remaining `mb_image_base` use; `gcc -fsyntax-only src/macho.c
+  src/dyld.c` with B's header in the tree also succeeds (those files do not
+  include `mb_dyld.h`; the macro does not rename their definitions).
+- `dyld_stub_binder`: Agent A's `shims.c` registers
+  `F("dyld_stub_binder", mb_darwin_dyld_stub_binder)` (first in lookup order);
+  D's `cf_string.c:833` is a `static void mb_dyld_stub_binder`, shown by
+  `nm build/mb-loader` as `t mb_dyld_stub_binder` (no global duplicate
+  definition). Both are inert under B's eager binding: B pre-binds lazy binds,
+  and when A's g_shims entry exists it wins in `mb_shim_lookup` before the CF
+  lookup is reached. D's `mb_cf_shim_lookup` also has `_dyld_stub_binder` /
+  `dyld_stub_binder` fallbacks for trees without A.
+- Double-free: chosen path is **B's image graph as primary** — no image is
+  copied into `ctx.loaded`; B owns the mapping and frees once; our
+  `mb_link_ctx_free` has no B dylib slots to close. `mb_dyld_dlclose` is not
+  called (documented no-op).
+
+### C4 branch-local workflow
+
+`.github/workflows/agent-d-cf-appkit.yml` is being removed from PR #8 (it was
+used only for the branch-local validation above). It will not run duplicate
+validation on main; the branch diff remains additions-only to owned files +
+`tests/programs/agent-d/apply_registration.py`.
