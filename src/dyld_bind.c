@@ -490,6 +490,7 @@ typedef struct {
 
 static int dyld_chained_ordinal(uint32_t lib_ordinal) {
     if (lib_ordinal == 0) return MB_BIND_SPECIAL_DYLIB_SELF;
+    if (lib_ordinal == 0xFD) return MB_BIND_SPECIAL_DYLIB_WEAK_LOOKUP;
     if (lib_ordinal == 0xFE) return MB_BIND_SPECIAL_DYLIB_FLAT_LOOKUP;
     if (lib_ordinal == 0xFF) return MB_BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE;
     return (int)lib_ordinal;
