@@ -1454,28 +1454,49 @@ failure log `xvfb.log`, ShellCheck and Shell-syntax lists),
 `libx11-dev` for the `-lX11` link), and all four docs blocks
 (ARCHITECTURE/ROADMAP/COMPATIBILITY/CHANGELOG).
 
-Anchor disjointness (quoted):
+Anchor disjointness (quoted; verified against the A, B and C
+`apply_registration.py` scripts on this tree):
 - Agent A's `tests/run.sh` add-block is inserted before
   `  # ---- syscall translation: hello writes 14 bytes; check exact stdout only`;
   our host source edit anchors only on the suffix `"$HERE/src/main.c" -lm \`
-  inside `build()` (A's replacement preserves that suffix), and our AppKit block
-  anchors before `echo` / `echo "Passed: $PASS  Failed: $FAIL  Skipped: $SKIP"`
-  at the file tail. Agent B's suite hook anchors after the hello_bind stdout
-  block (`run_anchor_tail`); our AppKit block is after it and never matches or
-  rewrites B's anchor.
+  inside `build()` (A's replacement preserves that suffix and must run before
+  D, since A anchors the whole `darwin_syscall.c ... main.c` line); agent C
+  only extends the macho/dyld/shims line above it; our AppKit block anchors
+  before `echo` / `echo "Passed: $PASS  Failed: $FAIL  Skipped: $SKIP"` at
+  the file tail. Agent B's suite hook anchors after the hello_bind stdout
+  block (`run_anchor_tail`); agent C's suite hook inserts before
+  `# ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)`; our AppKit
+  block is after both and never matches or rewrites their anchors.
 - Agent A's `src/shims.c` F() entries are untouched: our includes are inserted
   before `#include "shims.h"`; lookup wiring is inserted before
   `if (strcmp(name, "___stdoutp") == 0) return &mb_stdoutp;` (after the g_shims
   loop, so A's `dyld_stub_binder` entry still wins); dispatch checks are
   inserted immediately after the `mb_shim_call` opening brace (A's g_shims loop
-  remains intact; pointer equality keeps it authoritative for A's functions).
+  remains intact; pointer equality keeps it authoritative for A's functions;
+  agent C's `mb_objc_shim_call` edit anchors the end of that function, so
+  either order composes).
 - Makefile SRCS/HDRS edits are line-based (insert D sources before
-  `src/main.c`, append D headers); they work after A's exact-line
-  replacement and after C's additions. Manifest append is by name; `cf_core`
-  is absent from A/B/C entries.
+  `src/main.c`, append D headers). They work after A's exact-line replacement
+  and after C's continuation lines: C's `append_line_block` leaves a trailing
+  ` \` on the HDRS line, so `add_hdrs` inserts the D headers before that
+  backslash instead of after it (the continuation stays valid). Manifest
+  append is by name; `cf_core` is absent from A/B/C entries.
+- `src/main.c`: the `#include "mb_app_bundle.h"` line is inserted before
+  `#include "arm64.h"` (not after), so agent C's anchor starting at
+  `#include "arm64.h"` stays intact even if C is applied after D; the `.app`
+  dispatch before `mb_macho_open` is disjoint from C's lookup/bootstrap edits.
 
 syscall table: no D changes; no `g_sysmap` keys added. Agent A's keys
 (286, 301–309, 334, 360, 361, 372, 610, 611) are untouched; no overlap.
+
+Coordinator order: A, B, C then D. The other agents' scripts also require it
+(B's docs anchors include the 0.3.6 JIT line / `## Design rules` heading that
+C/D insert before; A's Makefile and `tests/run.sh` anchors are whole lines
+that D extends). D's own edits compose in both directions with C for Makefile
+SRCS/HDRS, `tests/run.sh` sources and shims.c, and with A/C for docs; the
+two fixes above (`add_hdrs` trailing backslash, `main.c` include before
+`arm64.h`) were made from this check. Not yet run in-tree on a merged
+A+B+C+D tree (PR #11/#10 were still open at the last check).
 
 Validation (workflow run, commit b4ba417, corrected e28f1c6 tree copy):
 - `--check` before apply: dry-run would-patch all edits; apply #1 patched;

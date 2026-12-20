@@ -7,35 +7,47 @@ Usage:
 This is the executable packaging of the agent D registration requests in
 tests/programs/agent-d/DESIGN.md section 16 and its addendum.  The agent D
 branch itself leaves the shared files untouched; the coordinator runs this
-script after A, B and C on the integration tree.
+script after A, B and C on the integration tree (A, B, C then D: the other
+agents' scripts also assume that order in their own exact-line anchors).
 Every edit is anchored on existing text and fails loudly if the tree has moved
 on.  The script is idempotent: an edit whose replacement is already present is
 skipped; manifest entries are appended only when missing.  --check performs a
 dry run without writing and fails only when an edit is neither applied nor
 applicable.
 
-Anchors and disjointness:
+Anchors checked against the A, B and C registration scripts:
 - tests/run.sh host source list: anchored on the suffix
   `"$HERE/src/main.c" -lm \` inside build(); agent A's anchor is the whole line
   `"$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" "$HERE/src/main.c" -lm \`
-  (it keeps the same suffix), and agent B does not touch build().
+  (it keeps the same suffix), agent C only extends the macho/dyld/shims line
+  above it, and agent B does not touch build().  A must run before D.
 - tests/run.sh AppKit block: inserted before the final summary
   `echo` / `echo "Passed: $PASS  Failed: $FAIL  Skipped: $SKIP"`; it is
   disjoint from agent A's block before the
   `# ---- syscall translation: hello writes 14 bytes; check exact stdout only`
-  comment and from agent B's suite hook after the hello_bind stdout block.
+  comment, from agent C's block before
+  `# ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)`, and from
+  agent B's suite hook after the hello_bind stdout block.
 - Makefile SRCS/HDRS: line-based insertion before `src/main.c` / append; it
-  works after agent A's SRCS/HDRS replacement and after any agent C additions.
+  works after agent A's SRCS/HDRS replacement and after agent C's
+  continuation lines (C appends ` \` to the HDRS line; D inserts before the
+  trailing backslash so the continuation stays valid).
 - src/shims.c: includes are added before `#include "shims.h"`; lookup calls
   are inserted before the `___stdoutp` data fallback (after the g_shims loop,
   so agent A's `dyld_stub_binder` entry still wins); call-table checks are
-  inserted at the top of mb_shim_call.  Agent A's g_shims F() entries are not
-  touched.
-- src/main.c: `.app` dispatch is inserted before `mb_macho_open`; agent A/B
-  do not edit main.c.
+  inserted at the top of mb_shim_call (disjoint from agent C's addition at the
+  end of that function).  Agent A's g_shims F() entries are not touched.
+- src/main.c: the include is inserted before `#include "arm64.h"` (so agent
+  C's anchor starting at `#include "arm64.h"` stays intact either way); the
+  `.app` dispatch is inserted before `mb_macho_open` (disjoint from agent C's
+  lookup/bootstrap edits).
 - The syscall table is not changed: no g_sysmap keys are added by agent D, so
   there is no overlap with agent A's 286, 301-309, 334, 360, 361, 372, 610,
   611.
+- Docs: ARCHITECTURE/COMPATIBILITY/CHANGELOG insert before anchors that
+  agent B's own blocks precede (`## Design rules`, the AArch64 heading, the
+  0.3.6 JIT line), so B must run before D; agent A/B/C ROADMAP rows are
+  disjoint.
 """
 import os
 import sys
@@ -150,7 +162,13 @@ def main():
         "src/cf/cf_string.c",
     )
     def add_hdrs(line):
-        return line.rstrip("\n") + " " + d_hdrs + "\n"
+        body = line.rstrip("\n")
+        if body.endswith("\\"):
+            # Agent C's HDRS edit makes this a Make continuation line; keep
+            # the backslash last so the continuation stays valid.
+            body = body[:-1].rstrip()
+            return body + " " + d_hdrs + " \\\n"
+        return body + " " + d_hdrs + "\n"
     edit_line(
         p("Makefile"),
         lambda l: l.startswith("HDRS :="),
@@ -306,12 +324,15 @@ def main():
         "shims.c CF/AppKit dispatch wiring",
     )
 
-    # 5. src/main.c: include and .app dispatch before mb_macho_open.
+    # 5. src/main.c: include and .app dispatch before mb_macho_open.  The
+    # include goes before #include "arm64.h" so agent C's anchor starting at
+    # that include (adding mb_objc.h and lookup_shim) still matches if C is
+    # applied after D.
     replace_once(
         p("src", "main.c"),
         '#include "arm64.h"\n',
-        '#include "arm64.h"\n'
-        '#include "mb_app_bundle.h"\n',
+        '#include "mb_app_bundle.h"\n'
+        '#include "arm64.h"\n',
         "main.c include mb_app_bundle.h",
     )
     dispatch = (
