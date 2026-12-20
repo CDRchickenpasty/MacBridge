@@ -53,7 +53,9 @@ typedef struct {
 #    endif
 #  endif
 #endif
-/* MB-STUB: agent-b mb_dyld_objc_sections */
+/* Agent B's mb_dyld_objc_sections contract is the primary readout; the local
+ * Mach-O scan below remains as the documented fallback for a tree without
+ * mb_dyld.h. */
 
 #if !defined(MB_DYLD_OBJC_SECTIONS_AVAILABLE)
 static int mb_name16_eq(const char *a, const char *b) {
@@ -408,4 +410,13 @@ int mb_objc_bootstrap(void *img) {
     mb_objc_collect_loads();
     if (getenv("MB_OBJC_DEBUG")) mb_objc_debug_dump();
     return MB_OK;
+}
+
+int mb_objc_image_has_classes(void *img) {
+    uint64_t addr = 0, count = 0;
+    if (!img) return 0;
+    if (mb_objc_objc_sections(img, &addr, &count, NULL, NULL,
+                              NULL, NULL, NULL, NULL) != 0)
+        return 0;
+    return addr && count ? 1 : 0;
 }

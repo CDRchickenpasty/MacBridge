@@ -830,10 +830,10 @@ typedef struct {
     int is_data;
 } cf_shim_entry_t;
 
-/* MB-STUB: agent-b dyld_stub_binder */
 /* ld64.lld -undefined dynamic_lookup emits dyld_stub_binder for lazy stubs.
  * mb_link_image pre-binds the lazy bind stream, so the stub helper should not
- * be called; this fallback satisfies the import and fails loudly if it is. */
+ * be called; this documented fallback satisfies the import and fails loudly
+ * if it is. */
 static void mb_dyld_stub_binder(void) {
     mb_cf_set_error("dyld_stub_binder called unexpectedly");
     fprintf(stderr, "mb-loader: dyld_stub_binder called unexpectedly\n");

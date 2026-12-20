@@ -24,8 +24,13 @@
 #include <sys/random.h>
 #include <limits.h>
 
+#include "mb_cf.h"
+#include "mb_appkit.h"
 #include "shims.h"
 #include "darwin_syscall.h"
+#include "mb_thread.h"
+#include "mb_tls.h"
+#include "mb_mach_ipc.h"
 
 int mb_guest_exit_requested;
 int mb_guest_exit_code;
@@ -383,11 +388,49 @@ static const shim_entry_t g_shims[] = {
 
     /* stack protector */
     F("___stack_chk_fail", shim_stack_chk_fail),
+
+    /* Agent A: Darwin threading, TLV and local Mach IPC ABI bridges. */
+    F("_pthread_create", mb_darwin_pthread_create),
+    F("_pthread_join", mb_darwin_pthread_join),
+    F("_pthread_exit", mb_darwin_pthread_exit),
+    F("_pthread_detach", mb_darwin_pthread_detach),
+    F("_pthread_self", mb_darwin_pthread_self),
+    F("_pthread_equal", mb_darwin_pthread_equal),
+    F("_pthread_mutex_init", mb_darwin_pthread_mutex_init),
+    F("_pthread_mutex_destroy", mb_darwin_pthread_mutex_destroy),
+    F("_pthread_mutex_lock", mb_darwin_pthread_mutex_lock),
+    F("_pthread_mutex_trylock", mb_darwin_pthread_mutex_trylock),
+    F("_pthread_mutex_unlock", mb_darwin_pthread_mutex_unlock),
+    F("_pthread_cond_init", mb_darwin_pthread_cond_init),
+    F("_pthread_cond_destroy", mb_darwin_pthread_cond_destroy),
+    F("_pthread_cond_wait", mb_darwin_pthread_cond_wait),
+    F("_pthread_cond_timedwait", mb_darwin_pthread_cond_timedwait),
+    F("_pthread_cond_signal", mb_darwin_pthread_cond_signal),
+    F("_pthread_cond_broadcast", mb_darwin_pthread_cond_broadcast),
+    F("_pthread_rwlock_init", mb_darwin_pthread_rwlock_init),
+    F("_pthread_rwlock_destroy", mb_darwin_pthread_rwlock_destroy),
+    F("_pthread_rwlock_rdlock", mb_darwin_pthread_rwlock_rdlock),
+    F("_pthread_rwlock_tryrdlock", mb_darwin_pthread_rwlock_tryrdlock),
+    F("_pthread_rwlock_wrlock", mb_darwin_pthread_rwlock_wrlock),
+    F("_pthread_rwlock_trywrlock", mb_darwin_pthread_rwlock_trywrlock),
+    F("_pthread_rwlock_unlock", mb_darwin_pthread_rwlock_unlock),
+    F("_pthread_once", mb_darwin_pthread_once),
+    F("_pthread_key_create", mb_darwin_pthread_key_create),
+    F("_pthread_key_delete", mb_darwin_pthread_key_delete),
+    F("_pthread_getspecific", mb_darwin_pthread_getspecific),
+    F("_pthread_setspecific", mb_darwin_pthread_setspecific),
+    F("__tlv_bootstrap", mb_darwin_tlv_bootstrap),
+    F("_mach_msg", mb_darwin_mach_msg),
+    F("_mach_port_allocate", mb_darwin_mach_port_allocate),
+    F("_mach_port_deallocate", mb_darwin_mach_port_deallocate),
+    F("dyld_stub_binder", mb_darwin_dyld_stub_binder),
 };
 
 typedef struct { const char *name; void *addr; } data_sym_t;
 
 int mb_shim_call(void *fn, const uint64_t args[6], uint64_t *ret) {
+    if (mb_cf_shim_call(fn, args, ret)) return 1;
+    if (mb_appkit_shim_call(fn, args, ret)) return 1;
     for (size_t i = 0; i < sizeof(g_shims) / sizeof(g_shims[0]); i++) {
         if (g_shims[i].fn == fn) {
             typedef uint64_t (*generic_fn)(uint64_t, uint64_t, uint64_t,
@@ -398,12 +441,18 @@ int mb_shim_call(void *fn, const uint64_t args[6], uint64_t *ret) {
             return 1;
         }
     }
+    extern int mb_objc_shim_call(void *fn, const uint64_t args[6],
+                                 uint64_t *ret);
+    if (mb_objc_shim_call(fn, args, ret)) return 1;
     return 0;
 }
 
 void *mb_shim_lookup(const char *name) {
     for (size_t i = 0; i < sizeof(g_shims) / sizeof(g_shims[0]); i++)
         if (strcmp(g_shims[i].name, name) == 0) return g_shims[i].fn;
+    void *d = mb_cf_shim_lookup(name);
+    if (!d) d = mb_appkit_shim_lookup(name);
+    if (d) return d;
     if (strcmp(name, "___stdoutp") == 0) return &mb_stdoutp;
     if (strcmp(name, "___stderrp") == 0) return &mb_stderrp;
     if (strcmp(name, "___stdinp") == 0) return &mb_stdinp;

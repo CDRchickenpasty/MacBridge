@@ -25,7 +25,15 @@
 #include "macho.h"
 #include "dyld.h"
 #include "shims.h"
+#include "mb_app_bundle.h"
+#include "mb_appkit.h"
 #include "arm64.h"
+#include "mb_objc.h"
+
+static void *lookup_shim(const char *name) {
+    void *p = mb_shim_lookup(name);
+    return p ? p : mb_objc_lookup_symbol(name);
+}
 
 static void usage(void) {
     fprintf(stderr,
@@ -64,9 +72,17 @@ int main(int argc, char **argv) {
     mb_image_t image;
     mb_link_ctx_t ctx;
     memset(&ctx, 0, sizeof(ctx));
-    ctx.lookup_shim = mb_shim_lookup;
+    ctx.lookup_shim = lookup_shim;
     ctx.verbose = verbose;
 
+    if (mb_app_bundle_is_app(path)) {
+        int arc = mb_app_bundle_launch(path);
+        if (arc < 0) {
+            fprintf(stderr, "mb-loader: %s: %s\n", path, mb_app_bundle_last_error());
+            return exit_for_rc(arc);
+        }
+        return arc;
+    }
     int rc = mb_macho_open(path, &image, err, sizeof(err));
     if (rc != MB_OK) {
         fprintf(stderr, "mb-loader: %s: %s\n", path, err);
@@ -137,6 +153,17 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    rc = mb_objc_bootstrap(&image);
+    if (rc != MB_OK) {
+        fprintf(stderr, "mb-loader: objc bootstrap failed: %s\n", err);
+        mb_macho_close(&image);
+        mb_link_ctx_free(&ctx);
+        return exit_for_rc(rc);
+    }
+    if (mb_objc_image_has_classes(&image))
+        mb_appkit_objc_bridge_install();
+    mb_appkit_set_link_ctx(&ctx);
+
     mb_shims_init();
     mb_shims_set_args(guest_argc, guest_argv);
 
@@ -145,6 +172,7 @@ int main(int argc, char **argv) {
 
     int exit_code = 126;
     rc = mb_a64_run(&ctx, guest_argc, guest_argv, environ, verbose, &exit_code, err, sizeof(err));
+    mb_appkit_set_link_ctx(NULL);
     if (rc != MB_OK) {
         fprintf(stderr, "mb-loader: arm64 engine: %s\n", err);
         mb_macho_close(&image);

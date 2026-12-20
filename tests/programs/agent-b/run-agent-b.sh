@@ -182,7 +182,7 @@ run_diff() {
   fi
   COMPARISONS=$((COMPARISONS+1))
   if [[ $rc0 == 0 && $rc1 == 0 && "$out0" == "$out1" && $out0 == *"$exp"* ]]; then
-    ok "$name (interp==JIT)"
+    ok "JIT differential $name == interpreter"
   else
     bad "$name: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
   fi
@@ -201,7 +201,7 @@ COMPARISONS=$((COMPARISONS+1))
 if [[ $rc0 == 126 && $rc1 == 126 && "$out0" == "$out1" &&
       $out0 == *"LC_LOAD_DYLIB"* &&
       $out0 == *'"/nonexistent/libHard.dylib"'* ]]; then
-  ok "agent-b-missing-hard interp==JIT rc=126 with quoted path + command"
+  ok "JIT differential agent-b-missing-hard == interpreter (rc=126 with quoted path + command)"
 else
   bad "agent-b-missing-hard: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
 fi

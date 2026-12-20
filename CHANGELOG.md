@@ -2,6 +2,35 @@
 
 ## 0.3.6 (in development)
 
+- CoreFoundation subset, AppKit subset + X11/Xvfb backend, and `.app` bundle
+  loader (agent D): CFString/CFArray/CFDictionary/CFRunLoop/CFBundle/bplist00,
+  NSApplication/NSWindow/NSView/NSTextField/NSResponder/NSEvent, TestApp
+  probe + `tests/programs/agent-d/build-test-app.sh`; validated under Xvfb
+  on the PR #7 verified base; registration is an idempotent script in
+  `tests/programs/agent-d/apply_registration.py`.
+- objc: from-scratch Objective-C runtime for ARM64 guests (Apple/clang ABI 2
+  metadata): `__objc_classlist` class/metaclass registration, big and small
+  relative method lists, `__objc_catlist` categories, ivar lists, lazy
+  `+load`/`+initialize`/`dealloc`/guest-`init` hook protocol and a guest
+  `objc_msgSend`/`objc_msgSendSuper2` stub with full x0-x8/d0-d7 preservation.
+- objc: ARC entry points, single-threaded weak table, autorelease pools and
+  guest-arena allocation for objects and guest-visible buffers (interpreter
+  `mem_ok` accepts only image and stack addresses).
+- foundation: minimal NSObject, NSString/NSConstantString + `stringWithFormat:`
+  formatter, NSArray/NSMutableArray, NSDictionary/NSMutableDictionary,
+  NSNumber + constant number classes, NSData, NSException/NSError,
+  NSThread/NSRunLoop singletons and deterministic NSLog.
+- tests: `tests/programs/agent-c/run-agent-c.sh` compiles nine clang
+  `-fobjc-arc` ARM64 guest tests and runs each in interpreter and JIT modes
+  (agent C; registration script `tests/programs/agent-c/apply_registration.py`).
+- known gaps (explicit, not silent): `@throw` unwinding (personality stubs),
+  stack-passed NSLog variadics, protocols, associated objects, blocks,
+  `@property` synthesis, mutable strings, thread-safe weak references.
+- dyld: image graph loader with eager binding, two-level namespace and
+  weak/re-export symbol resolution, @rpath/@loader_path/@executable_path,
+  LC_DYLD_INFO + chained-fixups applications, ObjC section exposure
+  (classlist/selrefs/protolist/methname), and host dlopen/dlsym/dlclose
+  (agent B; tests/programs/agent-b/run-agent-b.sh).
 - JIT: fix the W^X page fault regression introduced in 0.3.5. Blocks share pages,
   so sealing a page to RX also covers memory the next block needs; each block's
   page range is now re-opened to RW before emission and sealed to RX afterwards.

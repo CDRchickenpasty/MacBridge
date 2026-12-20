@@ -82,6 +82,9 @@ void *objc_autoreleasePoolPush(void);
 
 /* Runtime bootstrap (called by main.c after linking, before guest entry). */
 int mb_objc_bootstrap(void *image);
+/* 1 when the image has a non-empty __objc_classlist (post-merge AppKit
+ * wiring installs the ObjC bridge only for ObjC applications). */
+int mb_objc_image_has_classes(void *image);
 
 /* Host lookup helper called by the guest ARM64 dispatch stub. */
 uint64_t mb_objc_lookup_imp(uint64_t receiver, uint64_t sel, uint64_t out);

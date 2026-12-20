@@ -158,7 +158,7 @@ DD3 signoff items (owner confirmation requested):
   names against `<app>/Contents/Frameworks/<basename>`. `libSystem.B.dylib`
   is left to libSystem shims. Preferred post-merge path is agent B's
   `mb_dyld_dlopen`; fallback is the existing `mb_link_add_dylib_file`
-  (marked `/* MB-STUB: agent-b mb_dyld_dlopen */` in `src/app_bundle.c`).
+  (marked `/* stub marker: agent-b mb_dyld_dlopen */` in `src/app_bundle.c`).
   **Order matters**: dylibs are registered *before* `mb_link_image` links the
   main image, because `mb_link_lookup_loaded` only searches already-loaded
   dylibs and `mb_link_image` returns `MB_ERR_SYMBOL` for unresolved binds.
@@ -610,7 +610,7 @@ objects):**
   exercises the same public C exports.
 - Agent A's `mb_pthread_*` is not required by the single-threaded loop; if a
   poller thread is added, only `CFRunLoopWakeUp`/`Stop` cross threads (self-pipe
-  + atomic flags). No stub is marked MB-STUB for A; the choice is recorded
+  + atomic flags). No stub is marked stub marker for A; the choice is recorded
   here as the prompt requests.
 
 ## 8. CF IMPLEMENTATION (T4-T5) — coverage table
@@ -637,7 +637,7 @@ Notes: `CFBinaryPListCreate` root type is `CFTypeRef` (see ABI note); bplist
 ints are normalized to `CFNumber`; UID is a `CFNumber` of its unsigned value;
 null/malformed returns NULL with `mb_cf_last_error()` set. CFRunLoop uses
 wall-clock `CFAbsoluteTime` (2001 epoch) converted to a monotonic deadline;
-one main run loop; no threads; `/* MB-STUB: agent-a mb_pthread_* */` not
+one main run loop; no threads; `/* stub marker: agent-a mb_pthread_* */` not
 needed (single-threaded choice noted). `CFString` stores UTF-8 plus UTF-16
 length and supports embedded NUL; `GetCString` requires length+1 bytes.
 
@@ -850,17 +850,17 @@ push + Actions run.
   the role's PR #7 base; branch-local static main baseline is 91/32.
 - Agent A single-thread fallback chosen; no `mb_pthread_*` dependency. If
   agent A's threading is required later for wakeup, the self-pipe + atomic
-  flags are the only shared state; no stub is marked MB-STUB for A.
+  flags are the only shared state; no stub is marked stub marker for A.
 - Agent B's `mb_dyld_dlopen`/`mb_dyld.h` may not be merged; the fallback
-  uses existing `mb_link_add_dylib_file` and is marked MB-STUB in
+  uses existing `mb_link_add_dylib_file` and is marked stub marker in
   `src/app_bundle.c` after T10. Agent C's `mb_foundation.h` may not be
-  merged; fallback is `ns_object_stub.c` + CF types, marked MB-STUB in
+  merged; fallback is `ns_object_stub.c` + CF types, marked stub marker in
   `ns_application.c` after T6.
 
 ## 15. STUB REGISTRY
 
 Current stub sites in code: **none** — T4-T10 are not implemented yet, so no
-`/* MB-STUB: */` marker has been emitted in code. The contract headers
+`/* stub marker: */` marker has been emitted in code. The contract headers
 mention the planned markers only in prose. Planned/expected sites (to be
 filled when the corresponding task lands; file:line will be recorded then):
 
@@ -873,7 +873,7 @@ filled when the corresponding task lands; file:line will be recorded then):
 | `src/appkit/ns_application.c` (T6) | agent A (threading) | `mb_pthread_*` for wakeup (optional) | single-threaded loop + self-pipe (no stub needed) | only if a poller thread is added; not expected for milestone |
 | `src/appkit/ns_application.c` (T6) | agent C (classes) | AppKit class registration/`_OBJC_CLASS_$_NS*` symbols | `mb_appkit_get_classes()` table + coordinator data symbols | agent C runtime registers classes from the table at merge item 2 |
 
-`/* MB-STUB: agent-{a|b|c} <interface> */` syntax is reserved for import
+`/* stub marker: agent-{a|b|c} <interface> */` syntax is reserved for import
 stubs only; no export is stubbed. The C-shim delegate/CF path is a documented
 fallback implementation, not a stub of an export. The stub registry will be
 updated with exact `file:line` when T4-T10 are implemented (after signoff).
@@ -1142,7 +1142,7 @@ What the coordinator does to promote this from "works on C-shim stub" to
 1. **B's dyld (`mb_dyld.h`)**: merge/fetch agent B's branch; check
    `mb_dyld_dlopen`/`mb_dyld_dlsym`/`@loader_path`/`@executable_path`
    signature. In `src/app_bundle.c`, replace the fallback site
-   `/* MB-STUB: agent-b mb_dyld_dlopen */` with a call to
+   `/* stub marker: agent-b mb_dyld_dlopen */` with a call to
    `mb_dyld_dlopen(path)` (after the main image is parsed and before
    `mb_link_image`), and use `mb_dyld_dlsym` only if a missing main symbol
    should be searched in loaded dylibs. Expected change: embedded frameworks
@@ -1167,7 +1167,7 @@ What the coordinator does to promote this from "works on C-shim stub" to
      or a C helper). Install it via `mb_appkit_set_objc_bridge(&bridge)`
      before any ObjC guest runs.
    - in `src/appkit/ns_application.c`, replace the C-shim delegate path
-     `/* MB-STUB: agent-c objc_msgSend */` with `bridge->msgSend1(delegate,
+     `/* stub marker: agent-c objc_msgSend */` with `bridge->msgSend1(delegate,
      "applicationDidFinishLaunching:", notification)` etc.; `respondsToSelector`
      gates optional callbacks; the C-shim vtable remains for the C TestApp.
    - in `ns_window.c`/`ns_view.c`/text field, use the bridge's `utf8String`
@@ -1182,7 +1182,7 @@ What the coordinator does to promote this from "works on C-shim stub" to
      C's runtime now.
    - if C's `NSString` requires a different C-string constructor than
      `CFStringCreateWithCString` (e.g. `mb_nsstring_create_utf8`), replace
-     the `/* MB-STUB: agent-c mb_foundation_* */` site in ns_application.c
+     the `/* stub marker: agent-c mb_foundation_* */` site in ns_application.c
      only; the C-shim paths remain compiled behind `#if !defined(MB_OBJC_AVAILABLE)`.
      Expected: no stub markers remain; ObjC app under interp/JIT works; if a
      C symbol is absent, the build fails loudly (no silent fallback in an
@@ -1192,7 +1192,7 @@ What the coordinator does to promote this from "works on C-shim stub" to
    single-threaded today; `CFRunLoopWakeUp`/`Stop` already write the self-pipe
    and set atomic flags, so no `mb_pthread_*` call is needed. If A's thread
    creation is used for the event pump, replace the single-threaded choice's
-   optional note; no `/* MB-STUB: agent-a */` site exists (nothing to
+   optional note; no `/* stub marker: agent-a */` site exists (nothing to
    replace). Expected behavior: no change in single-threaded tests; wakeup
    from a non-main thread now works because the self-pipe is polled.
 4. **ObjC TestApp (post-merge variant)**: keep the C-shim TestApp as fallback;
@@ -1333,7 +1333,7 @@ Notes from validation:
   (the image stays valid to process exit); `mb_dyld_dlsym`/`mb_dyld_main_image`/
   image-count APIs are not needed by the loader path (B owns them).
 - When the header is absent: the marked fallback is used
-  (`load_dylib_fallback`, MB-STUB: agent-b mb_dyld_dlopen), now with the same
+  (`load_dylib_fallback`, stub marker: agent-b mb_dyld_dlopen), now with the same
   absolute-path input and zero-base slide. On merge, the `__has_include` path
   selects `mb_dyld_dlopen` automatically; the fallback compiles out.
 - `mb_dyld_objc_sections` is agent C's consumer; D does not call it. Absolute

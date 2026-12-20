@@ -110,6 +110,8 @@ void mb_x11_pump(void);
 
 /* ns_application.c */
 struct mb_nsapplication *mb_appkit_app_internal(void);
+int mb_appkit_call_guest_fn(uint64_t fn, uint64_t x0, uint64_t x1,
+                            uint64_t x2, uint64_t x3, uint64_t *ret);
 void mb_appkit_app_add_window(struct mb_nswindow *w);
 int mb_appkit_app_window_count(void);
 struct mb_nswindow *mb_appkit_app_window_at(size_t i);

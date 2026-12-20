@@ -97,7 +97,7 @@ real contract (sets `MB_DYLD_OBJC_SECTIONS_AVAILABLE`):
 - `mb_dyld_get_section(handle_or_img, seg, sect, &data, &size)` — 1 = present,
   0 = absent; used for `__objc_catlist` (tried in `__DATA` and `__DATA_CONST`).
 - The local Mach-O scan in `objc_class_register.c` is compiled only when the
-  header is absent (`/* MB-STUB: agent-b mb_dyld_objc_sections */`).
+  header is absent (`/* stub marker: agent-b mb_dyld_objc_sections */`).
 `src/objc_runtime_dylib_bootstrap.c` / `mb_objc_lookup_symbol` expose the
 reserved `_OBJC_CLASS_$_*`, `_OBJC_METACLASS_$_*`, `_OBJC_EHTYPE_$_*` names and
 the ObjC/ARC/introspection/Foundation shim symbols to `ctx.lookup_shim`.
@@ -252,7 +252,7 @@ refcount table and weak table are serialised by the runtime lock, and
 ## 11. Threading and dependency wiring
 
 - `objc_internal.h`: `__has_include("mb_thread.h")` → includes the header and
-  defines `MB_OBJC_HAVE_THREADS`; `/* MB-STUB: agent-a mb_pthread_* */` marks
+  defines `MB_OBJC_HAVE_THREADS`; `/* stub marker: agent-a mb_pthread_* */` marks
   the fallback when the header is absent.
 - `objc_runtime.c`: `g_objc_mutex` (`mb_pthread_mutex_t`) initialised through
   `mb_pthread_once`; `mb_objc_lock()`/`mb_objc_unlock()` wrap the refcount
@@ -308,10 +308,10 @@ refcount table and weak table are serialised by the runtime lock, and
 
 ## 14. Stub registry
 
-- `/* MB-STUB: agent-b mb_dyld_objc_sections */` in
+- `/* stub marker: agent-b mb_dyld_objc_sections */` in
   `src/objc_class_register.c` — inactive when `mb_dyld.h` is present (it is on
   main 58e7dba); local Mach-O scan only when the header is absent.
-- `/* MB-STUB: agent-a mb_pthread_* */` in `src/objc_internal.h` — inactive
+- `/* stub marker: agent-a mb_pthread_* */` in `src/objc_internal.h` — inactive
   when `mb_thread.h` is present (it is on main 58e7dba); no-op lock when the
   header is absent.
 

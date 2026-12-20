@@ -43,6 +43,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* AppKit <-> Objective-C runtime wiring. Post-merge main ships agent C's
+ * mb_objc.h; a tree without it keeps the C-shim-only path. */
+#if defined(__has_include)
+#  if __has_include("mb_objc.h")
+#    define MB_OBJC_AVAILABLE 1
+#  endif
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -210,6 +218,9 @@ typedef struct mb_appkit_objc_bridge {
  * while installed (static storage). */
 void mb_appkit_set_objc_bridge(const mb_appkit_objc_bridge_t *bridge);
 const mb_appkit_objc_bridge_t *mb_appkit_get_objc_bridge(void);
+/* Coordinator wiring: installs AppKit's bridge to agent C's runtime
+ * (objc_msgSend lookup, ARC retain/release and NSString conversion). */
+void mb_appkit_objc_bridge_install(void);
 
 /* MacBridge extension (agent D wiring): app_bundle_launch records the
  * current mb_link_ctx_t here so the C-shim delegate re-entry helper can run

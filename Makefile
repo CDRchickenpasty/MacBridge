@@ -6,17 +6,20 @@
 CC      ?= gcc
 CFLAGS  ?= -std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter
 LDFLAGS ?=
-LDLIBS  ?= -lm
+LDLIBS  ?= -lm -lX11
 PREFIX  ?= $(HOME)/.local
 
-SRCS := src/macho.c src/dyld.c src/shims.c src/darwin_syscall.c src/arm64.c src/main.c
-HDRS := src/macho.h src/dyld.h src/shims.h src/darwin_syscall.h src/arm64.h
+SRCS := src/macho.c src/dyld.c src/shims.c src/darwin_syscall.c src/arm64.c src/thread.c src/tls.c src/mach_ipc.c src/cf/cf_string.c src/cf/cf_array.c src/cf/cf_dictionary.c src/cf/cf_runloop.c src/cf/cf_bundle.c src/cf/cf_bplist.c src/appkit/ns_application.c src/appkit/ns_window.c src/appkit/ns_view.c src/appkit/ns_responder.c src/appkit/ns_event.c src/appkit/ns_object_stub.c src/appkit/x11_backend.c src/appkit/ns_objc_bridge.c src/app_bundle.c src/main.c \
+        $(wildcard src/objc_*.c) $(wildcard src/foundation/*.c)
+HDRS := src/macho.h src/dyld.h src/shims.h src/darwin_syscall.h src/arm64.h src/mb_thread.h src/mb_tls.h src/mb_mach_ipc.h src/mb_cf.h src/mb_appkit.h src/mb_app_bundle.h src/appkit/ns_appkit_internal.h src/appkit/x11_backend.h \
+        $(wildcard src/mb_*.h) $(wildcard src/objc_*.h) \
+        $(wildcard src/foundation/*.h)
 OBJS := $(SRCS:src/%.c=build/obj/%.o)
 
 all: build/mb-loader
 
 build/obj/%.o: src/%.c $(HDRS)
-	@mkdir -p build/obj
+	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 build/mb-loader: $(OBJS)

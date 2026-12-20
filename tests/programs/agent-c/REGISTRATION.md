@@ -57,7 +57,7 @@ counts a JIT differential success as one PASS).
   `__TEXT,__objc_methname`) and `mb_dyld_get_section` (1 = present, 0 = absent).
   `objc_class_register.c` switches to them via `__has_include("mb_dyld.h")` (sets
   `MB_DYLD_OBJC_SECTIONS_AVAILABLE`); the local Mach-O scan and the
-  `/* MB-STUB: agent-b mb_dyld_objc_sections */` marker remain for a tree
+  `/* stub marker: agent-b mb_dyld_objc_sections */` marker remain for a tree
   without the header.
 - Agent A `src/mb_thread.h` (present on the updated main): the refcount
   table, weak table and autorelease pool are serialised through one
@@ -65,7 +65,7 @@ counts a JIT differential success as one PASS).
   when `__has_include("mb_thread.h")` is true (`objc_runtime.c` lock helpers,
   used from `objc_runtime.c` and `objc_arc.c`). The no-op single-threaded
   fallback compiles only when the header is absent and is marked
-  `/* MB-STUB: agent-a mb_pthread_* */`.
+  `/* stub marker: agent-a mb_pthread_* */`.
 
 ## Docs
 

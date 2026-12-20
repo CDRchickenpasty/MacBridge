@@ -277,9 +277,9 @@ number classes, NSData, NSException/NSError, NSThread/NSRunLoop singletons and
 NSLog. Everything else is documented as unimplemented.
 
 Section readout currently scans the mapped Mach-O image locally; the adapter
-in `objc_class_register.c` is marked `MB-STUB: agent-b mb_dyld_objc_sections`
-and switches to agent B's `mb_dyld_objc_sections`/`mb_dyld_get_section`
-contract when `MB_DYLD_OBJC_SECTIONS_AVAILABLE` is defined after the merge.
+in `objc_class_register.c` uses agent B's `mb_dyld_objc_sections`/`mb_dyld_get_section`
+contract when `MB_DYLD_OBJC_SECTIONS_AVAILABLE` is defined after the merge;
+the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
 
 """
     replace_once(

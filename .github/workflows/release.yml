@@ -23,7 +23,7 @@ jobs:
             set -euo pipefail
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
-            apt-get install -y --no-install-recommends make python3 gcc libc6-dev ca-certificates dpkg-dev >/dev/null
+            apt-get install -y --no-install-recommends make python3 gcc libc6-dev libx11-dev ca-certificates dpkg-dev >/dev/null
             cp -r /src /tmp/m && cd /tmp/m
             make
             make test
@@ -36,7 +36,7 @@ jobs:
           set -o pipefail
           docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" archlinux:latest bash -lc '
             set -euo pipefail
-            pacman -Sy --noconfirm --needed base-devel gcc make python git >/dev/null
+            pacman -Sy --noconfirm --needed base-devel gcc make python git libx11 >/dev/null
             useradd -m builder
             cp -r /src /tmp/m && chown -R builder:builder /tmp/m
             su builder -c "cd /tmp/m/packaging/arch && makepkg -f --nodeps --noconfirm"

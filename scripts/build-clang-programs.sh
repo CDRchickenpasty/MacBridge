@@ -32,7 +32,7 @@ TARGET=(--target=arm64-apple-macos11)
 BASE_CFLAGS=(-ffreestanding -fno-stack-protector -fno-builtin -ffp-contract=off
              -fno-math-errno)
 SUPPORT_CFLAGS=(-O1 -ffreestanding -fno-builtin -fno-stack-protector)
-LD64_FLAGS=(-arch arm64 -platform_version macos 11.0 11.0 -e _main)
+LD64_FLAGS=(-arch arm64 -platform_version macos 11.0 11.0 -e _main -undefined dynamic_lookup)
 
 if ! "$CC" "${TARGET[@]}" "${SUPPORT_CFLAGS[@]}" \
       -c "$HERE/tests/programs/support.c" -o "$TMP/support.o" 2>"$TMP/support.log"; then
@@ -51,6 +51,9 @@ manifest_entries() {
 while read -r base opts; do
   [ -n "$base" ] || continue
   src="$HERE/tests/programs/$base.c"
+  if [ ! -f "$src" ] && [ -f "$HERE/tests/programs/agent-a/$base.c" ]; then
+    src="$HERE/tests/programs/agent-a/$base.c"
+  fi
   if [ ! -f "$src" ]; then
     record_fail "$base (no source $src)"
     continue

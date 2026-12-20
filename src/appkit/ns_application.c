@@ -21,6 +21,9 @@
 
 #include "../shims.h"
 #include "../arm64.h"
+#if defined(MB_OBJC_AVAILABLE)
+#include "../mb_objc.h"
+#endif
 
 #include <poll.h>
 #include <stdio.h>
@@ -115,25 +118,26 @@ struct mb_nswindow *mb_appkit_window_match_xwin(unsigned long xwin) {
 
 /* ---------------------------------------------------------------- delegate */
 
-/* MB-STUB: agent-c objc_msgSend */
-/* C-shim guest re-entry fallback: used while no ObjC bridge is installed.
- * When the bridge is present, call_delegate_void/int above dispatch delegate
- * callbacks through agent C's objc_msgSend instead. */
-static const mb_appkit_delegate_shim_t *delegate_shim(struct mb_nsapplication *a) {
-    const mb_appkit_objc_bridge_t *b = mb_appkit_get_objc_bridge();
-    if (b && b->abi_version == MB_APPKIT_OBJC_BRIDGE_ABI) return NULL;
-    if (!a || !a->delegate) return NULL;
+/* C-shim delegate re-entry fallback: used for the C-shim TestApp; a real
+ * ObjC delegate object is dispatched through the installed bridge's
+ * objc_msgSend lookup instead. */
+static int is_c_shim_delegate(void *delegate) {
     const mb_appkit_delegate_shim_t *d =
-        (const mb_appkit_delegate_shim_t *)a->delegate;
-    if (d->magic != MB_APPKIT_DELEGATE_MAGIC ||
-        d->version != MB_APPKIT_DELEGATE_VERSION)
-        return NULL;
-    return d;
+        (const mb_appkit_delegate_shim_t *)delegate;
+    return d && d->magic == MB_APPKIT_DELEGATE_MAGIC &&
+           d->version == MB_APPKIT_DELEGATE_VERSION;
 }
 
-/* Run a guest ARM64 function pointer with x0/x1 and capture x0's low byte.
+static const mb_appkit_delegate_shim_t *delegate_shim(struct mb_nsapplication *a) {
+    if (!a || !a->delegate) return NULL;
+    if (!is_c_shim_delegate(a->delegate)) return NULL;
+    return (const mb_appkit_delegate_shim_t *)a->delegate;
+}
+
+/* Run a guest ARM64 function pointer with x0..x3 and capture x0's low byte.
  * Returns 1 when executed, 0 when no link context/function is available. */
-static int call_guest(uint64_t fn, uint64_t x0, uint64_t x1, uint64_t *ret) {
+int mb_appkit_call_guest_fn(uint64_t fn, uint64_t x0, uint64_t x1,
+                            uint64_t x2, uint64_t x3, uint64_t *ret) {
     if (!fn || !g_link_ctx) return 0;
     mb_link_ctx_t *ctx = (mb_link_ctx_t *)g_link_ctx;
     if (!ctx->img) return 0;
@@ -143,6 +147,8 @@ static int call_guest(uint64_t fn, uint64_t x0, uint64_t x1, uint64_t *ret) {
     memset(&fake.thread, 0, sizeof(fake.thread));
     fake.thread.x[0] = x0;
     fake.thread.x[1] = x1;
+    fake.thread.x[2] = x2;
+    fake.thread.x[3] = x3;
     fake.thread.x[30] = MB_SHIM_RETURN_PC;
     fake.thread.pc = fn;
     fake.thread.sp = 0;
@@ -160,6 +166,10 @@ static int call_guest(uint64_t fn, uint64_t x0, uint64_t x1, uint64_t *ret) {
     if (ret) *ret = (uint64_t)(unsigned char)exit_code;
     if (mb_guest_exit_requested) CFRunLoopStop(CFRunLoopGetCurrent());
     return 1;
+}
+
+static int call_guest(uint64_t fn, uint64_t x0, uint64_t x1, uint64_t *ret) {
+    return mb_appkit_call_guest_fn(fn, x0, x1, 0, 0, ret);
 }
 
 static void *delegate_fn(const mb_appkit_delegate_shim_t *d, const char *sel) {
@@ -184,7 +194,7 @@ static int bridge_usable(const mb_appkit_objc_bridge_t *b) {
 static int call_delegate_void(struct mb_nsapplication *a, const char *sel) {
     if (!a || !a->delegate) return 0;
     const mb_appkit_objc_bridge_t *b = mb_appkit_get_objc_bridge();
-    if (bridge_usable(b)) {
+    if (bridge_usable(b) && !is_c_shim_delegate(a->delegate)) {
         if (b->respondsToSelector && b->msgSend1 &&
             b->respondsToSelector(a->delegate, sel)) {
             b->msgSend1(a->delegate, sel, NULL);
@@ -203,7 +213,7 @@ static int call_delegate_int(struct mb_nsapplication *a, const char *sel,
                              uint64_t arg, int *out) {
     if (!a || !a->delegate) return 0;
     const mb_appkit_objc_bridge_t *b = mb_appkit_get_objc_bridge();
-    if (bridge_usable(b)) {
+    if (bridge_usable(b) && !is_c_shim_delegate(a->delegate)) {
         if (b->respondsToSelector && b->msgSend1 &&
             b->respondsToSelector(a->delegate, sel)) {
             void *r = b->msgSend1(a->delegate, sel, (void *)(uintptr_t)arg);
@@ -421,30 +431,99 @@ void NSApplication_run(void) {
     }
 }
 
+static int bundle_string_key(CFBundleRef bundle, const char *key_name,
+                             char *out, size_t outlen) {
+    CFStringRef key = CFStringCreateWithCString(NULL, key_name,
+                                                kCFStringEncodingUTF8);
+    if (!key) return 0;
+    CFStringRef value = CFBundleGetValueForInfoDictionaryKey(bundle, key);
+    CFRelease(key);
+    if (!value || CFGetTypeID(value) != CFStringGetTypeID()) return 0;
+    return CFStringGetCString(value, out, (CFIndex)outlen,
+                              kCFStringEncodingUTF8);
+}
+
 int NSApplicationMain(int argc, const char **argv) {
     (void)argc;
     (void)argv;
+    char principal_name[128] = {0};
+    char delegate_name[128] = {0};
     CFBundleRef bundle = CFBundleGetMainBundle();
     if (bundle) {
-        CFStringRef key = CFStringCreateWithCString(NULL, "NSPrincipalClass",
-                                                     kCFStringEncodingUTF8);
-        if (key) {
-            CFStringRef pc = CFBundleGetValueForInfoDictionaryKey(bundle, key);
-            CFRelease(key);
-            if (pc && CFGetTypeID(pc) == CFStringGetTypeID()) {
-                char name[128] = {0};
-                if (CFStringGetCString(pc, name, (CFIndex)sizeof(name),
-                                       kCFStringEncodingUTF8) &&
-                    name[0] && strcmp(name, "NSApplication") != 0) {
-                    /* MB-STUB: agent-c mb_foundation_* */
-                    mb_appkit_trace("NSApplicationMain: principal class %s "
-                                    "requires agent C class instantiation", name);
-                    return 1;
-                }
-            }
+        bundle_string_key(bundle, "NSPrincipalClass", principal_name,
+                          sizeof(principal_name));
+        /* MacBridge extension: a class name to instantiate and install as the
+         * shared application's delegate (the nib-free equivalent). */
+        bundle_string_key(bundle, "MBAppDelegateClass", delegate_name,
+                          sizeof(delegate_name));
+    }
+    void *delegate = NULL;
+#if defined(MB_OBJC_AVAILABLE)
+    void *principal = NULL;
+    if (principal_name[0] && strcmp(principal_name, "NSApplication") != 0) {
+        void *cls = objc_getClass(principal_name);
+        if (!cls) {
+            mb_appkit_trace("NSApplicationMain: principal class %s not found",
+                            principal_name);
+            return 1;
         }
+        principal = objc_alloc_init(cls);
+        if (!principal) {
+            mb_appkit_trace("NSApplicationMain: principal class %s allocation "
+                            "failed", principal_name);
+            return 1;
+        }
+        mb_appkit_trace("NSApplicationMain: instantiated principal class %s",
+                        principal_name);
+    }
+    void *app = NSApplication_sharedApplication();
+    if (!app) {
+        if (principal) objc_release(principal);
+        return 1;
+    }
+    if (delegate_name[0]) {
+        void *dcls = objc_getClass(delegate_name);
+        if (!dcls) {
+            mb_appkit_trace("NSApplicationMain: delegate class %s not found",
+                            delegate_name);
+            if (principal) objc_release(principal);
+            return 1;
+        }
+        delegate = objc_alloc_init(dcls);
+        if (!delegate) {
+            mb_appkit_trace("NSApplicationMain: delegate class %s allocation "
+                            "failed", delegate_name);
+            if (principal) objc_release(principal);
+            return 1;
+        }
+        mb_appkit_trace("NSApplicationMain: instantiated delegate class %s",
+                        delegate_name);
+        NSApplication_setDelegate(app, delegate);
+    }
+    if (principal && !delegate) {
+        const mb_appkit_objc_bridge_t *b = mb_appkit_get_objc_bridge();
+        if (bridge_usable(b) && b->respondsToSelector &&
+            b->respondsToSelector(principal,
+                                  "applicationDidFinishLaunching:"))
+            NSApplication_setDelegate(app, principal);
+    }
+    NSApplication_run();
+    if (delegate) objc_release(delegate);
+    if (principal) objc_release(principal);
+    return 0;
+#else
+    if (principal_name[0] && strcmp(principal_name, "NSApplication") != 0) {
+        mb_appkit_trace("NSApplicationMain: principal class %s requires "
+                        "agent C class instantiation", principal_name);
+        return 1;
+    }
+    if (delegate_name[0]) {
+        mb_appkit_trace("NSApplicationMain: delegate class %s requires "
+                        "agent C class instantiation", delegate_name);
+        return 1;
     }
     NSApplication_sharedApplication();
     NSApplication_run();
     return 0;
+#endif
 }
