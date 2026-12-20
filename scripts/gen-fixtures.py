@@ -164,6 +164,37 @@ def gen_engine_regressions(outdir):
         0x1E610BFF, 0x1E7803E1,  # fmul d31, d31, d1; fcvtzs w1, d31
         0x0B010000, 0xD65F03C0,  # add w0, w0, w1; ret
     ])
+    emit("jit_sshll", [
+        0x12800040, 0x4E040C1F,  # mov w0, #-3; dup v31.4s, w0
+        0x4F21A7FF, 0x0E143FE0,  # sshll2 v31.2d, v31.4s, #1; umov w0, v31.s[2]
+        0xD65F03C0,
+    ])
+    emit("jit_scvtf", [
+        0x92800040, 0x4E080C1F,  # mov x0, #-3; dup v31.2d, x0
+        0x4E61DBFF, 0x4E183FE0,  # scvtf v31.2d, v31.2d; umov x0, v31.d[1]
+        0xD378FC00, 0xD65F03C0,  # lsr x0, x0, #56; ret
+    ])
+    emit("jit_fmul_element", [
+        0xD2E80000, 0x4E080C1F,  # mov x0, double bits of 2; dup v31.2d, x0
+        0xD2E80100, 0x4E181C1F,  # mov x0, double bits of 3; ins v31.d[1], x0
+        0x4FDF9BFF, 0x4E183FE0,  # fmul v31.2d, v31.2d, v31.d[1]; umov x0, v31.d[1]
+        0xD370FC00, 0x1E7803E1,  # lsr x0, x0, #48 (high lane is 9); fcvtzs w1, d31
+        0x0B010000, 0xD65F03C0,
+    ])
+    emit("jit_stp", [
+        0xD10083FF, 0x910003E9,  # sub sp, sp, #32; mov x9, sp
+        0x528000E0, 0x52800061, 0x4E040C00, 0x4E040C21,
+        0xAC810520, 0xD1008129,  # stp q0, q1, [x9], #32; sub x9, x9, #32
+        0x3DC00522, 0x0E143C40,  # ldr q2, [x9, #16]; umov w0, v2.s[2]
+        0x910083FF, 0xD65F03C0,
+    ])
+    emit("jit_ldp", [
+        0xD10043FF, 0x1E601000, 0x1E611001,  # sub sp, sp, #16; fmov d0, #2; fmov d1, #3
+        0xFD0003E0, 0xFD0007E1,  # str d0, [sp]; str d1, [sp, #8]
+        0x6CC10FE2,              # ldp d2, d3, [sp], #16
+        0x1E780040, 0x1E780061,  # fcvtzs w0, d2; fcvtzs w1, d3
+        0x0B010000, 0xD65F03C0,
+    ])
     emit("jit_fallback_loop", [
         0x52800000, 0x52800141,  # mov w0, #0; mov w1, #10
         0x11000400, 0x51000421,  # loop: add w0, w0, #1; sub w1, w1, #1

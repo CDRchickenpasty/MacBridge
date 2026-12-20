@@ -119,6 +119,23 @@ if is_x86_64; then
     bad "JIT scalar double (rc=$rc): $out"
   fi
 
+  while read -r family expected fallbacks; do
+    MB_JIT=0 run_expect "$family interpreter result" "$expected" "$FIX/$family"
+    out=$(env -u MB_NO_JIT MB_JIT=1 MB_JIT_STATS=1 "$BIN" "$FIX/$family" 2>&1); rc=$?
+    if [[ $rc == "$expected" && $out == *"interpreter_fallbacks=$fallbacks "* ]]; then
+      ok "$family JIT result and fallback count"
+    else
+      bad "$family JIT (rc=$rc): $out"
+    fi
+  done <<'SIMD_CASES'
+vec_add 10 3
+jit_sshll 250 2
+jit_scvtf 192 3
+jit_fmul_element 40 5
+jit_stp 3 4
+jit_ldp 5 6
+SIMD_CASES
+
   # A decode miss between cached blocks must not leave either page non-executable.
   MB_JIT=0 run_expect "loop in interpreter" 10 "$FIX/jit_fallback_loop"
   out=$(env -u MB_NO_JIT MB_JIT=1 MB_JIT_STATS=1 "$BIN" "$FIX/jit_fallback_loop" 2>&1); rc=$?

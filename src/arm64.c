@@ -50,6 +50,7 @@ typedef struct {
     uint64_t v[32][2];    /* Vn: [0] low 64 bits, [1] high 64 bits */
     uint32_t nzcv;        /* bit3 N, bit2 Z, bit1 C, bit0 V */
     int exited;
+    int jit_fault;
     int exit_code;
     mb_link_ctx_t *ctx;
     char *err;
@@ -72,6 +73,7 @@ static int seg_exec(const mb_link_ctx_t *ctx, uint64_t addr) {
 }
 
 static int mem_ok(const mb_link_ctx_t *ctx, uint64_t addr, size_t len) {
+    if (len > UINT64_MAX - addr) return 0;
     if (mb_addr_in_image(ctx->img, addr, len)) return 1;
     uint64_t lo = 0, hi = 0;
     mb_stack_bounds(&lo, &hi);
@@ -791,21 +793,40 @@ static void x_store_m(jb_t *b, int w, int base, int32_t disp, int src) {
     jb8(b, 0x89);
     jb_modrm_mem(b, src, base, disp);
 }
+
+static int32_t x_vec_offset(int reg) {
+    return (int32_t)(offsetof(a64_cpu_t, v) + (size_t)reg * sizeof(((a64_cpu_t *)0)->v[0]));
+}
+
+static void x_sse_mem(jb_t *b, uint8_t prefix, int wide, uint8_t op, int xmm,
+                      int base, int32_t disp) {
+    if (prefix) jb8(b, prefix);
+    jb_rex(b, wide, xmm, base);
+    jb8(b, 0x0F); jb8(b, op);
+    jb_modrm_mem(b, xmm, base, disp);
+}
+
+static void x_sse_reg(jb_t *b, uint8_t prefix, uint8_t op, int dst, int src) {
+    if (prefix) jb8(b, prefix);
+    jb8(b, 0x0F); jb8(b, op);
+    jb8(b, (uint8_t)(0xC0 | (dst << 3) | src));
+}
+
+static void x_vec_load(jb_t *b, int xmm, int reg, int full) {
+    /* MOVQ clears the upper half and prevents inactive FP lanes from participating. */
+    x_sse_mem(b, 0xF3, 0, full ? 0x6F : 0x7E, xmm, X_R14, x_vec_offset(reg));
+}
+
+static void x_vec_store(jb_t *b, int xmm, int reg) {
+    x_sse_mem(b, 0xF3, 0, 0x7F, xmm, X_R14, x_vec_offset(reg));
+}
 /* XMM0 is caller-saved. MOVSD from memory clears its high lane, so
  * MOVUPS writes both the scalar result and the architecturally required zero.
  * Both inputs are read before the store, including when Rd aliases Rm. */
 static void x_scalar_double(jb_t *b, int rd, int rn, int rm, int multiply) {
-    int32_t base = (int32_t)offsetof(a64_cpu_t, v);
-    int32_t stride = (int32_t)sizeof(((a64_cpu_t *)0)->v[0]);
-    jb8(b, 0xF2); jb_rex(b, 0, 0, X_R14);
-    jb8(b, 0x0F); jb8(b, 0x10); /* movsd xmm0, [rn] */
-    jb_modrm_mem(b, 0, X_R14, base + rn * stride);
-    jb8(b, 0xF2); jb_rex(b, 0, 0, X_R14);
-    jb8(b, 0x0F); jb8(b, multiply ? 0x59 : 0x58); /* mulsd / addsd */
-    jb_modrm_mem(b, 0, X_R14, base + rm * stride);
-    jb_rex(b, 0, 0, X_R14);
-    jb8(b, 0x0F); jb8(b, 0x11); /* movups [rd], xmm0 */
-    jb_modrm_mem(b, 0, X_R14, base + rd * stride);
+    x_sse_mem(b, 0xF2, 0, 0x10, 0, X_R14, x_vec_offset(rn));
+    x_sse_mem(b, 0xF2, 0, multiply ? 0x59 : 0x58, 0, X_R14, x_vec_offset(rm));
+    x_vec_store(b, 0, rd);
 }
 
 static void x_store_sz(jb_t *b, int base, int32_t disp, int size) {
@@ -875,6 +896,20 @@ static uint64_t mb_jit_cbz_pc(uint64_t value, int nz, uint64_t target, uint64_t 
     return ((value == 0) != nz) ? target : fall;
 }
 
+static int mb_jit_simd_pair(a64_cpu_t *c, uint32_t insn, uint64_t addr, uint64_t pc) {
+    /* Reuse the interpreter's per-element memory checks and fault ordering. */
+    if (do_pair_ldst(c, insn, addr, 0, addr, 2) == 0) return 0;
+    a64_error(c, "faulting pair load/store 0x%08x at pc 0x%llx",
+              insn, (unsigned long long)pc);
+    c->jit_fault = 1;
+    return -1;
+}
+
+enum {
+    JIT_VEC_ADD = 12, JIT_VEC_WIDEN, JIT_VEC_SCVTF, JIT_VEC_FMUL,
+    JIT_SCALAR_SCVTF, JIT_VEC_FMUL_ELEM, JIT_SIMD_PAIR,
+};
+
 typedef struct {
     int kind;   /* 1 movwide, 2 adr, 3 addsub imm, 4 addsub shift, 5 ldst, 6 b, 7 bl, 8 bcond, 9 cbz, 10 ret, 11 scalar double */
     int sf, sub, S, shift, amt, size, opc, cond, nz;
@@ -895,6 +930,49 @@ static int jit_decode(uint32_t insn, uint64_t pc, jinsn_t *d) {
         d->rn = (int)((insn >> 5) & 31);
         d->rm = (int)((insn >> 16) & 31);
         return 1;
+    }
+    int q = (int)((insn >> 30) & 1);
+    int size = (int)((insn >> 22) & 3);
+    if ((insn & 0x9F20FC00u) == 0x0E208400u && (q || size != 3)) {
+        d->kind = JIT_VEC_ADD;
+        d->opc = (int)((insn >> 29) & 1);
+    } else if ((insn & 0x9F80FC00u) == 0x0F00A400u &&
+               ((insn >> 19) & 15) != 0 && !(insn & (1u << 22))) {
+        int value = (int)((insn >> 16) & 63);
+        size = value >= 32 ? 2 : value >= 16 ? 1 : 0;
+        d->amt = value - (8 << size);
+        d->opc = (int)((insn >> 29) & 1);
+        d->kind = JIT_VEC_WIDEN;
+    } else if ((insn & 0xBF3FFC00u) == 0x0E21D800u && size <= 1 && (q || !size)) {
+        d->kind = JIT_VEC_SCVTF;
+    } else if ((insn & 0xBF20FC00u) == 0x2E20DC00u && size <= 1 && (q || !size)) {
+        d->kind = JIT_VEC_FMUL;
+    } else if ((insn & 0xFFE0F400u) == 0x4FC09000u) {
+        /* FMUL Vd.2D, Vn.2D, Vm.D[H]. L is reserved in the double form. */
+        d->kind = JIT_VEC_FMUL_ELEM;
+        d->amt = (int)((insn >> 11) & 1);
+    } else if ((insn & 0xFFBFFC00u) == 0x5E21D800u) {
+        d->kind = JIT_SCALAR_SCVTF;
+        size &= 1;
+    }
+    if (d->kind) {
+        d->sf = q;
+        d->size = size;
+        d->rd = (int)(insn & 31);
+        d->rn = (int)((insn >> 5) & 31);
+        d->rm = (int)((insn >> 16) & 31);
+        return 1;
+    }
+    if ((insn & 0x3E000000u) == 0x2C000000u && (insn >> 30) < 3) {
+        int mode = (int)((insn >> 23) & 3);
+        int rt = (int)(insn & 31), rt2 = (int)((insn >> 10) & 31);
+        if (mode && (!(insn & (1u << 22)) || rt != rt2)) {
+            d->kind = JIT_SIMD_PAIR;
+            d->rn = (int)((insn >> 5) & 31);
+            d->opc = mode;
+            d->imm = (uint64_t)(sext((insn >> 15) & 127, 7) * (4 << (insn >> 30)));
+            return 1;
+        }
     }
     if ((insn & 0x1F800000u) == 0x12800000u) {          /* MOVZ/MOVN/MOVK */
         int opc = (int)((insn >> 29) & 3);
@@ -983,6 +1061,46 @@ static int jit_decode(uint32_t insn, uint64_t pc, jinsn_t *d) {
         return 1;
     }
     return 0;
+}
+
+static void jit_emit_simd(jb_t *b, const jinsn_t *d) {
+    static const uint8_t add[] = {0xFC, 0xFD, 0xFE, 0xD4};
+    static const uint8_t sub[] = {0xF8, 0xF9, 0xFA, 0xFB};
+    if (d->kind == JIT_VEC_ADD || d->kind == JIT_VEC_FMUL) {
+        x_vec_load(b, 0, d->rn, d->sf);
+        x_vec_load(b, 1, d->rm, d->sf);
+        if (d->kind == JIT_VEC_ADD)
+            x_sse_reg(b, 0x66, (d->opc ? sub : add)[d->size], 0, 1);
+        else
+            x_sse_reg(b, d->size ? 0x66 : 0, 0x59, 0, 1);
+    } else if (d->kind == JIT_VEC_FMUL_ELEM) {
+        x_vec_load(b, 0, d->rn, 1);
+        x_sse_mem(b, 0xF3, 0, 0x7E, 1, X_R14, x_vec_offset(d->rm) + 8 * d->amt);
+        x_sse_reg(b, 0x66, 0x14, 1, 1); /* unpcklpd xmm1, xmm1 */
+        x_sse_reg(b, 0x66, 0x59, 0, 1);
+    } else if (d->kind == JIT_VEC_WIDEN) {
+        int32_t offset = x_vec_offset(d->rn) + 8 * d->sf;
+        x_sse_mem(b, 0xF3, 0, 0x7E, 0, X_R14, offset);
+        x_sse_reg(b, 0x66, 0xEF, 1, 1); /* pxor xmm1, xmm1 */
+        if (!d->opc)
+            x_sse_reg(b, 0x66, (uint8_t)(0x64 + d->size), 1, 0); /* signed lane mask */
+        x_sse_reg(b, 0x66, (uint8_t)(0x60 + d->size), 0, 1); /* unpack with extension */
+        if (d->amt) {
+            x_sse_reg(b, 0x66, (uint8_t)(0x71 + d->size), 6, 0); /* psllw/d/q */
+            jb8(b, (uint8_t)d->amt);
+        }
+    } else if (d->kind == JIT_VEC_SCVTF && !d->size) {
+        x_vec_load(b, 0, d->rn, d->sf);
+        x_sse_reg(b, 0, 0x5B, 0, 0); /* cvtdq2ps */
+    } else {
+        x_sse_reg(b, 0x66, 0xEF, 0, 0);
+        x_sse_mem(b, d->size ? 0xF2 : 0xF3, d->size, 0x2A, 0, X_R14, x_vec_offset(d->rn));
+        if (d->kind == JIT_VEC_SCVTF) {
+            x_sse_mem(b, 0xF2, 1, 0x2A, 1, X_R14, x_vec_offset(d->rn) + 8);
+            x_sse_reg(b, 0x66, 0x14, 0, 1); /* unpcklpd */
+        }
+    }
+    x_vec_store(b, 0, d->rd);
 }
 
 typedef struct { int guest; int host; } jmap_t;
@@ -1104,6 +1222,8 @@ static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out)
         } else if (d->kind == 5) {
             if (d->rn < 31) counts[d->rn]++;
             if (d->rt < 31) counts[d->rt]++;
+        } else if (d->kind == JIT_SIMD_PAIR) {
+            if (d->rn < 31) counts[d->rn] += (d->opc == 2 ? 1 : 2);
         } else if (d->kind == 9) {
             if (d->rt < 31) counts[d->rt]++;
         }
@@ -1131,7 +1251,8 @@ static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out)
         x_load_m(&b, 1, al.m[i].host, X_R14,
                  (int32_t)(offsetof(a64_cpu_t, x) + (size_t)al.m[i].guest * 8));
 
-    int last_is_branch = branch_end;
+    int last_is_branch = branch_end, nfaults = 0;
+    size_t fault_jumps[64];
     for (int i = 0; i < n; i++) {
         jinsn_t *d = &insns[i];
         if (d->kind == 1) { /* MOVZ/MOVN/MOVK */
@@ -1230,6 +1351,24 @@ static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out)
             last_is_branch = 1;
         } else if (d->kind == 11) {
             x_scalar_double(&b, d->rd, d->rn, d->rm, d->opc == 0);
+        } else if (d->kind == JIT_SIMD_PAIR) {
+            x_mov_rr(&b, X_DI, X_R14);
+            x_mov_ri32(&b, X_SI, d->insn);
+            jit_read_g(&b, &al, d->rn, 1, X_DX);
+            if (d->opc != 1 && d->imm) x_alu_ri(&b, 1, 0, X_DX, (uint32_t)d->imm);
+            x_mov_ri(&b, X_CX, d->pc);
+            x_call(&b, (void *)(uintptr_t)mb_jit_simd_pair);
+            jb8(&b, 0x85); jb8(&b, 0xC0); /* test eax, eax */
+            jb8(&b, 0x0F); jb8(&b, 0x85); /* jne to the register-flushing epilogue */
+            fault_jumps[nfaults++] = b.len;
+            jb32(&b, 0);
+            if (d->opc != 2 && d->imm) {
+                jit_read_g(&b, &al, d->rn, 1, X_AX);
+                x_alu_ri(&b, 1, 0, X_AX, (uint32_t)d->imm);
+                jit_write_g(&b, &al, d->rn, 1, X_AX);
+            }
+        } else if (d->kind >= JIT_VEC_ADD) {
+            jit_emit_simd(&b, d);
         } else if (d->kind == 10) { /* RET */
             jit_read_g(&b, &al, d->rn, 0, X_AX);
             last_is_branch = 1;
@@ -1238,6 +1377,7 @@ static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out)
     if (!last_is_branch) x_mov_ri(&b, X_AX, end_pc);
 
     x_store_m(&b, 1, X_R14, (int32_t)offsetof(a64_cpu_t, pc), X_AX);
+    size_t epilogue = b.len;
     for (int i = 0; i < al.n; i++)
         x_store_m(&b, 1, X_R14, (int32_t)(offsetof(a64_cpu_t, x) + (size_t)al.m[i].guest * 8),
                   al.m[i].host);
@@ -1247,6 +1387,11 @@ static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out)
     /* Each block owns whole pages. Never reopen a cached block's page:
      * a decode miss may return to the interpreter before any code is emitted. */
     if (!b.len || b.len > b.cap) return NULL;
+    for (int i = 0; i < nfaults; ++i) {
+        size_t at = fault_jumps[i];
+        uint32_t rel = (uint32_t)(epilogue - (at + 4));
+        memcpy(b.p + at, &rel, sizeof(rel));
+    }
     size_t pages = 1 + (b.len - 1) / g_jit_page_size;
     if (pages > b.cap / g_jit_page_size) return NULL;
     size_t span = pages * g_jit_page_size;
@@ -1312,6 +1457,7 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
             if (jfn) {
                 g_jit_blocks_run++;
                 jfn(&c);
+                if (c.jit_fault) return MB_ERR_FORMAT;
                 c.steps += (uint64_t)jn;
                 if (c.pc == A64_SENTINEL) {
                     c.exited = 1;
@@ -2015,6 +2161,14 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
             uint64_t acc = 0;
             for (int e = 0; e < elements; e++) acc = (acc + vget_lane(&c, Rn, esize, e)) & m;
             vset_full(&c, Rd, 0, acc, 0);
+            continue;
+        }
+        /* FMUL Vd.2D, Vn.2D, Vm.D[H]. Capture the scalar before writing any lane. */
+        if ((insn & 0xFFE0F400u) == 0x4FC09000u) {
+            int rd = insn & 31, rn = (insn >> 5) & 31, rm = (insn >> 16) & 31;
+            double scalar = vget_lane_d(&c, rm, (insn >> 11) & 1);
+            for (int lane = 0; lane < 2; ++lane)
+                vset_lane_d(&c, rd, lane, vget_lane_d(&c, rn, lane) * scalar);
             continue;
         }
         /* Advanced SIMD vector x indexed element: 0 Q U 01111 size L M Rm opcode 00 Rn Rd.
