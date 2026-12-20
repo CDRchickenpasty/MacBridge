@@ -30,6 +30,7 @@ jobs:
           git merge-base --is-ancestor 58e7dba HEAD
           echo "base 58e7dba is an ancestor of HEAD"
           git log --oneline -3
+          { echo "HEAD=$(git rev-parse HEAD)"; echo "BASE=$(git rev-parse 58e7dba 2>/dev/null || git rev-parse FETCH_HEAD)"; } > /tmp/summary.txt
       - name: Install toolchain and X11/Xvfb
         run: |
           sudo apt-get update -qq
@@ -61,6 +62,7 @@ jobs:
           done < branch-diff.txt
           test "$bad" = "0"
           echo "branch diff additions-only (temporary workflow included)"
+          echo "BRANCH DIFF: additions-only to owned files + script (+ temp workflow)" >> /tmp/summary.txt
       - name: D-only registration --check/apply/--check/apply twice
         run: |
           set -euo pipefail
@@ -79,7 +81,14 @@ jobs:
           python3 tests/programs/agent-d/apply_registration.py --check . | tee check-after2.log
           test "$(grep -c 'already applied' check-after2.log)" -eq 30
           echo "D-only registration idempotent: 30 edits, apply twice, no change"
-          grep -n '^cf_core' tests/programs.manifest
+          {
+            echo "D-ONLY registration: check-before would=$(grep -c 'would patch' check-before.log) already=$(grep -c 'already applied' check-before.log || true)"
+            echo "D-ONLY apply1 patched=$(grep -c '^patched' apply1.log) already=$(grep -c 'already applied' apply1.log || true)"
+            echo "D-ONLY check-after1 already=$(grep -c 'already applied' check-after1.log) would=$(grep -c 'would patch' check-after1.log || true)"
+            echo "D-ONLY apply2 already=$(grep -c 'already applied' apply2.log) patched=$(grep -c '^patched' apply2.log || true)"
+            echo "D-ONLY check-after2 already=$(grep -c 'already applied' check-after2.log)"
+            grep -n '^cf_core' tests/programs.manifest
+          } >> /tmp/summary.txt
       - name: A+B+D registration (order A then B then D)
         run: |
           set -euo pipefail
@@ -105,6 +114,19 @@ jobs:
           test "$(grep -c 'already applied' d-apply2.log)" -eq 30
           test "$(grep -c '^patched' d-apply2.log || true)" -eq 0
           echo "A+B+D registration applied; D idempotent after A/B"
+          {
+            echo "A+B+D: A-check-before=$(grep -c 'would patch' a-check-before.log || true); A-check-after=$(grep -c 'already applied' a-check-after.log || true)"
+            echo "A+B+D: B-check-before=$(tail -1 b-check-before.log); B-check-after=$(tail -1 b-check-after.log)"
+            echo "A+B+D: D check-before would=$(grep -c 'would patch' d-check-before.log) already=$(grep -c 'already applied' d-check-before.log)"
+            echo "A+B+D: D apply1 patched=$(grep -c '^patched' d-apply1.log) already=$(grep -c 'already applied' d-apply1.log)"
+            echo "A+B+D: D check1 already=$(grep -c 'already applied' d-check1.log) would=$(grep -c 'would patch' d-check1.log || true)"
+            echo "A+B+D: D apply2 already=$(grep -c 'already applied' d-apply2.log) patched=$(grep -c '^patched' d-apply2.log || true)"
+            echo "MANIFEST:"; grep -vE '^[[:space:]]*(#|$)' tests/programs.manifest
+            echo "MAKEFILE:"; grep -n '^SRCS :=\|^HDRS :=\|^LDLIBS' Makefile
+            echo "RUNSH anchors: A=$(grep -c 'Agent A: threading' tests/run.sh) B=$(grep -c 'agent B dyld' tests/run.sh || true) D=$(grep -c 'AppKit GUI app bundle' tests/run.sh)"
+            echo "SHIMS anchors:"; grep -n 'mb_cf.h\|mb_appkit.h\|mb_cf_shim_lookup\|mb_cf_shim_call\|F("dyld_stub_binder"' src/shims.c
+            echo "MAIN anchors:"; grep -n 'mb_app_bundle' src/main.c
+          } >> /tmp/summary.txt
           echo "--- manifest entries ---"
           grep -vE '^[[:space:]]*(#|$)' tests/programs.manifest
           echo "--- shared anchor spot checks ---"
@@ -150,6 +172,12 @@ jobs:
           grep -n '#include "mb_app_bundle.h"\|#include "arm64.h"\|#include "mb_objc.h"' src/main.c
           make -n build/mb-loader >/dev/null
           echo "D->C registration anchors valid (main.c include order + make -n ok)"
+          {
+            echo "C->D: C check-before=$(tail -1 /tmp/c-d/c-check-before.log); C check-after=$(tail -1 /tmp/c-d/c-check-after.log); D check-before would=$(grep -c 'would patch' /tmp/c-d/cd-d-check-before.log) already=$(grep -c 'already applied' /tmp/c-d/cd-d-check-before.log); D check-after already=$(grep -c 'already applied' /tmp/c-d/cd-d-check-after.log)"
+            echo "C->D Makefile lines:"; grep -n '^HDRS :=\|^SRCS :=' /tmp/c-d/Makefile
+            echo "D->C: C check-before=$(tail -1 /tmp/d-c/dc-c-check-before.log); C check-after=$(tail -1 /tmp/d-c/dc-c-check-after.log)"
+            echo "D->C main.c includes:"; grep -n '#include "mb_app_bundle.h"\|#include "arm64.h"\|#include "mb_objc.h"' /tmp/d-c/src/main.c
+          } >> /tmp/summary.txt
       - name: Build with -Werror and C3 compile-verify with real B header
         run: |
           set -euo pipefail
@@ -188,6 +216,15 @@ jobs:
           test "$(nm build/mb-loader | grep -c ' t mb_dyld_stub_binder$')" -eq 1
           grep -n 'mb_dyld_stub_binder' src/cf/cf_string.c | head -3
           echo "dyld_stub_binder: A shim entry + D local static; no global duplicate"
+          {
+            echo "C3 compile-verify with real mb_dyld.h: OK"
+            echo "C3 B path symbols:"; nm build/app_bundle-c3.o | grep 'mb_dyld_dlopen\|load_dylib_fallback' || true
+            echo "C3 fallback symbol count=$(nm build/app_bundle-c3.o | grep -c 'load_dylib_fallback' || true)"
+            echo "C3 ctx.loaded refs=$(grep -c 'ctx.loaded' src/app_bundle.c || true); calls dlclose=$(grep -c 'mb_dyld_dlclose(' src/app_bundle.c || true)"
+            echo "C3 binder nm loader:"; nm build/mb-loader | grep 'dyld_stub_binder' || true
+            echo "C3 binder nm cf_string:"; nm build/obj/cf_string.o | grep 'mb_dyld_stub_binder' || true
+            echo "C3 A binder shims entry=$(grep -c 'F("dyld_stub_binder", mb_darwin_dyld_stub_binder)' src/shims.c)"
+          } >> /tmp/summary.txt
       - name: Run tests under Xvfb (D-only and A+B+D) and gate
         run: |
           set -uo pipefail
@@ -224,6 +261,11 @@ jobs:
             else
               echo "GATE PASS $d"
             fi
+            {
+              echo "TEST $d: rc=$rc passed=$passed failed=$failed skipped=$skipped comparisons=$comps"
+              grep -E '^PASS: (clang-compiled cf_core|JIT differential cf_core|AppKit TestApp|JIT differential TestApp)' "$log" || true
+              echo "TEST $d: JIT differential TestApp lines=$(grep -c 'JIT differential TestApp' "$log" || true)"
+            } >> /tmp/summary.txt
           done
           kill "$(cat /tmp/xvfb.pid)" 2>/dev/null || true
           test "$gate_fail" = "0"
@@ -231,22 +273,10 @@ jobs:
       - name: Extract logs (intentional sentinel failure)
         if: always()
         run: |
-          echo "=== LOG EXTRACTION SENTINEL ==="
-          for f in /tmp/d-only/check-before.log /tmp/d-only/apply1.log \
-                   /tmp/d-only/check-after1.log /tmp/d-only/apply2.log \
-                   /tmp/d-only/check-after2.log \
-                   /tmp/d-ab/d-check-before.log /tmp/d-ab/d-apply1.log \
-                   /tmp/d-ab/d-check1.log /tmp/d-ab/d-apply2.log \
-                   /tmp/c-d/cd-d-check-before.log /tmp/c-d/cd-d-check-after.log \
-                   /tmp/d-c/dc-c-check-before.log /tmp/d-c/dc-c-apply.log \
-                   /tmp/d-c/dc-c-check-after.log; do
-            echo "--- $f ---"
-            cat "$f" 2>/dev/null || true
-          done
+          echo "=== SUMMARY ==="
+          cat /tmp/summary.txt 2>/dev/null || true
+          echo "=== FAIL/SKIP LINES ==="
           for d in /tmp/d-only /tmp/d-ab; do
-            echo "--- $d/agent-d-run.log summary ---"
-            grep -E '^(Passed:|FAIL:|SKIP:)' "$d/agent-d-run.log" 2>/dev/null | tail -20 || true
-            echo "--- $d agent-d trace lines ---"
-            grep -E 'AppKit TestApp|cf_core' "$d/agent-d-run.log" 2>/dev/null | tail -10 || true
+            grep -E '^(FAIL:|SKIP:)' "$d/agent-d-run.log" 2>/dev/null | tail -10 || true
           done
           exit 1
