@@ -1458,26 +1458,33 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
                 a64_error(&c, "invalid bitfield 0x%08x at pc 0x%llx", insn, (unsigned long long)pc);
                 return MB_ERR_FORMAT;
             }
-            uint64_t wmask = 0, tmask = 0;
-            if (decode_bitmasks((uint32_t)N, (uint32_t)immr, (uint32_t)imms, sf, &wmask, &tmask) != 0) {
-                a64_error(&c, "invalid bitfield masks 0x%08x at pc 0x%llx", insn, (unsigned long long)pc);
-                return MB_ERR_FORMAT;
-            }
-            uint64_t width = sf ? ~0ULL : 0xFFFFFFFFULL;
+            uint64_t dmask = sf ? ~0ULL : 0xFFFFFFFFULL;
             uint64_t src = mask_sf(xz(&c, rn), sf);
             uint64_t dst = mask_sf(xz(&c, rd), sf);
-            uint64_t rot = ror_val(src, immr, sf ? 64 : 32);
-            uint64_t bot = rot & wmask;
             uint64_t result;
-            if (opc == 2) result = bot & tmask;            /* UBFM */
-            else if (opc == 1) {                           /* BFM */
-                uint64_t b2 = (dst & ~wmask) | bot;
-                result = (dst & ~tmask) | (b2 & tmask);
-            } else {                                        /* SBFM */
-                uint64_t top = ((src >> imms) & 1) ? width : 0;
-                result = (top & ~tmask) | (bot & tmask);
+            if (imms >= immr) {
+                int width = imms - immr + 1;
+                uint64_t fmask = width >= 64 ? ~0ULL : ((1ULL << width) - 1);
+                uint64_t field = (src >> immr) & fmask;
+                if (opc == 2) result = field;               /* UBFM */
+                else if (opc == 1) result = (dst & ~fmask) | field; /* BFM */
+                else {                                       /* SBFM */
+                    if ((field >> (width - 1)) & 1) result = field | ~fmask;
+                    else result = field;
+                }
+            } else {
+                int width = imms + 1;
+                int pos = (sf ? 64 : 32) - immr;
+                uint64_t fmask = width >= 64 ? ~0ULL : ((1ULL << width) - 1);
+                uint64_t field = (src & fmask) << pos;
+                if (opc == 2) result = field;               /* UBFM */
+                else if (opc == 1) result = (dst & ~(fmask << pos)) | field; /* BFM */
+                else {                                       /* SBFM */
+                    result = field;
+                    if ((src >> imms) & 1) result |= ~(fmask << pos);
+                }
             }
-            wx(&c, rd, result & width, sf);
+            wx(&c, rd, result & dmask, sf);
             continue;
         }
         /* EXTR (ROR immediate) */
