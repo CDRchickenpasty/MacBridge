@@ -113,9 +113,8 @@ jobs:
           grep -c 'Agent A: threading' tests/run.sh
           grep -c 'agent B suite hook\|agent B dyld' tests/run.sh
           grep -c 'AppKit GUI app bundle' tests/run.sh
-          grep -n 'mb_app_bundle.h' src/main.c src/shims.c
-          grep -n 'lookup_shim' src/main.c | head -3
-          grep -n 'mb_objc_bootstrap' src/main.c | head -2
+          grep -n 'mb_cf.h\|mb_appkit.h' src/shims.c | head -4
+          grep -n 'mb_app_bundle.h\|mb_app_bundle_launch\|mb_app_bundle_is_app' src/main.c
           grep -n 'F("dyld_stub_binder", mb_darwin_dyld_stub_binder)' src/shims.c
           grep -n 'mb_cf_shim_lookup\|mb_appkit_shim_lookup' src/shims.c
           grep -n 'mb_cf_shim_call\|mb_appkit_shim_call' src/shims.c
@@ -175,6 +174,7 @@ jobs:
           if grep -n 'mb_dyld_dlclose' src/app_bundle.c; then
             echo "mb_dyld_dlclose appears (check: call or comment only)"
           fi
+          grep -n 'mb_dyld_lookup_flat\|mb_dyld_dlopen\|mb_dyld_dlclose' src/app_bundle.c
           echo "=== no copied-image double free (B owns image) ==="
           grep -n 'ctx.loaded\|nloaded' src/app_bundle.c | head -20
           echo "=== dyld_stub_binder coexistence with A ==="
