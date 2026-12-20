@@ -15,14 +15,28 @@
 
 #include "objc_internal.h"
 
-static mb_fp_snapshot_t g_fp_snapshot;
+static mb_fp_snapshot_t g_fp_snapshot_host;
 
 typedef struct {
     void *self;
     mb_class_t *cls;
 } mb_objc_super_t;
 
-mb_fp_snapshot_t *mb_objc_fp_snapshot(void) { return &g_fp_snapshot; }
+/* The guest stub writes d0-d7 before calling a host IMP, so the snapshot
+ * must live in guest-accessible memory (the guest stack is accepted by
+ * mem_ok; a host address is not). The stack bottom is far below the live
+ * guest frames for these single-threaded tests. */
+mb_fp_snapshot_t *mb_objc_fp_snapshot(void) {
+    static uint64_t guest_fp;
+    if (!guest_fp) {
+        uint64_t lo = 0, hi = 0;
+        mb_stack_bounds(&lo, &hi);
+        if (lo && hi > lo + 0x200)
+            guest_fp = (lo + 0x100 + 15) & ~(uint64_t)15;
+    }
+    if (guest_fp) return (mb_fp_snapshot_t *)(uintptr_t)guest_fp;
+    return &g_fp_snapshot_host;
+}
 
 static uint64_t mb_dispatch_at(mb_class_t *start, uint64_t self,
                                uint64_t sel, mb_lookup_out_t *out) {

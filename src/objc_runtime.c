@@ -113,6 +113,10 @@ mb_class_info_t *mb_objc_register_info(mb_class_t *cls) {
     info->is_meta = (ro->flags & MB_RO_META) != 0;
     info->host = (ro->flags & MB_RO_HOST) != 0;
     mb_objc_register_info_ptr(info);
+    if (getenv("MB_OBJC_DEBUG"))
+        fprintf(stderr, "objc: class %s%s%s flags=0x%x size=%u\n",
+                info->name ? info->name : "?", info->is_meta ? " [meta]" : "",
+                info->host ? " [host]" : "", ro->flags, ro->instanceSize);
 
     if (!info->host && ro->baseMethods)
         mb_objc_parse_method_list(info, ro->baseMethods, 1, 0, 0);

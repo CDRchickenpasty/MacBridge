@@ -180,8 +180,8 @@ char *mb_format_build(const char *fmt, uint64_t *iregs, int niregs,
                       const mb_fp_snapshot_t *fp, size_t *out_len);
 void *mb_nslog_format(void *fmt, uint64_t *iregs, int niregs,
                       const mb_fp_snapshot_t *fp);
-void *mb_nslog_format(void *fmt, uint64_t *iregs, int niregs,
-                      const mb_fp_snapshot_t *fp);
+uint64_t mb_nslog_shim(uint64_t fmt, uint64_t a1, uint64_t a2, uint64_t a3,
+                       uint64_t a4, uint64_t a5);
 int mb_objc_object_is_string(void *obj);
 void *mb_objc_object_description(void *obj);
 int mb_objc_objects_equal(void *a, void *b);

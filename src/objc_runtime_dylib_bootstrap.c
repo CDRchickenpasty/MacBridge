@@ -113,7 +113,7 @@ static void *mb_lookup_core(const char *name) {
         S("_object_getIvar", object_getIvar),
         S("_object_setIvar", object_setIvar),
         /* Foundation C entry points */
-        S("_NSLog", NSLog),
+        S("_NSLog", mb_nslog_shim),
         /* clang ObjC EH / personality imports */
         S("_objc_begin_catch", mb_objc_begin_catch),
         S("_objc_end_catch", mb_objc_end_catch),

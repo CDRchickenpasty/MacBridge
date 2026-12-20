@@ -28,6 +28,9 @@ int mb_objc_parse_method_list(mb_class_info_t *info, const void *ml,
     if (!small && entsize == 0) entsize = 24;
     if (count > 4096 || entsize < (small ? 12u : 24u) || entsize > 256)
         return -1;
+    if (getenv("MB_OBJC_DEBUG"))
+        fprintf(stderr, "objc: methods %s flags=%08x entsize=%u count=%u small=%d\n",
+                info->name ? info->name : "?", eflags, entsize, count, small);
     for (uint32_t i = 0; i < count; i++) {
         const unsigned char *e = base + 8 + (size_t)i * entsize;
         const char *name = NULL;
@@ -60,6 +63,9 @@ int mb_objc_parse_method_list(mb_class_info_t *info, const void *ml,
             imp = imp_v;
         }
         if (!name) continue;
+        if (getenv("MB_OBJC_DEBUG"))
+            fprintf(stderr, "objc:  method %s types=%s\n", name,
+                    types ? types : "(null)");
         mb_objc_info_add_method(info, name, types, imp,
                                 guest ? MB_IMP_GUEST : MB_IMP_HOST_NORMAL,
                                 category, seq);

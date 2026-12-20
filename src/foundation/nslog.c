@@ -12,28 +12,34 @@
 
 #include "../objc_internal.h"
 
-void NSLog(void *fmt, ...) {
+uint64_t mb_nslog_shim(uint64_t fmt_u, uint64_t a1, uint64_t a2, uint64_t a3,
+                       uint64_t a4, uint64_t a5) {
+    void *fmt = (void *)(uintptr_t)fmt_u;
     const char *cfmt = "";
     if (fmt && mb_nsstring_is_obj(fmt))
         cfmt = mb_nsstring_cstr(fmt, NULL);
     else if (fmt)
         cfmt = (const char *)fmt;
 
-    uint64_t iregs[8];
-    memset(iregs, 0, sizeof(iregs));
-    va_list ap;
-    va_start(ap, fmt);
-    for (int i = 0; i < 8; i++)
-        iregs[i] = va_arg(ap, uint64_t);
-    va_end(ap);
-
+    uint64_t iregs[8] = { a1, a2, a3, a4, a5, 0, 0, 0 };
     size_t len = 0;
     char *out = mb_format_build(cfmt, iregs, 8, mb_objc_fp_snapshot(), &len);
-    if (!out) return;
+    if (!out) return 0;
     fwrite(out, 1, len, stderr);
     fputc('\n', stderr);
     fflush(stderr);
     free(out);
+    return 0;
+}
+
+void NSLog(void *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    uint64_t a[5] = {0, 0, 0, 0, 0};
+    for (int i = 0; i < 5; i++)
+        a[i] = va_arg(ap, uint64_t);
+    va_end(ap);
+    mb_nslog_shim((uint64_t)(uintptr_t)fmt, a[0], a[1], a[2], a[3], a[4]);
 }
 
 void *mb_nslog_format(void *fmt, uint64_t *iregs, int niregs,
