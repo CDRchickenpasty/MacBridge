@@ -300,6 +300,9 @@ static void fp_expand_imm(a64_cpu_t *c, int rd, uint32_t imm8, int ftype) {
 
 /* ---------------------------------------------------------------- NEON helpers */
 
+static int load_bytes(a64_cpu_t *c, uint64_t addr, size_t nb, uint64_t *out, int quiet);
+static int store_bytes(a64_cpu_t *c, uint64_t addr, size_t nb, uint64_t v);
+
 static uint64_t vmask_bits(int esize) {
     return esize >= 64 ? ~0ULL : ((1ULL << esize) - 1);
 }
