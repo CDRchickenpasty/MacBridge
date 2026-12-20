@@ -93,15 +93,6 @@ jobs:
           set -o pipefail
           make
           bash tests/run.sh 2>&1 | tee clang-program-tests.log
-      - name: Debug trace on failure
-        if: failure()
-        run: |
-          for t in arith recursion loops strings calls fp; do
-            if [ -x "tests/fixtures/clang/$t" ]; then
-              echo "=== trace $t ==="
-              ./build/mb-loader -vv "tests/fixtures/clang/$t" 2>&1 | tail -60 || true
-            fi
-          done
       - name: Upload failure log
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -109,6 +100,9 @@ jobs:
           name: failure-clang-arm64
           path: clang-program-tests.log
           retention-days: 14
+      - name: Debug trace strings on failure
+        if: failure()
+        run: ./build/mb-loader -vv tests/fixtures/clang/strings 2>&1 | tail -25 || true
 
   shellcheck:
     name: ShellCheck + Python syntax
