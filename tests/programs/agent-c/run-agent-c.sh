@@ -33,8 +33,11 @@ LDFLAGS=(-arch arm64 -platform_version macos 11.0 11.0 -e _main
 fail=0
 pass=0
 skip=0
-DBG_SHOWN_SUMMARY="$TMP/summary.txt"
-: > "$DBG_SHOWN_SUMMARY"
+JIT_DBG_SHOWN=0
+RESULTS="$TMP/results.txt"
+SUMMARY="$TMP/summary.txt"
+: > "$RESULTS"
+: > "$SUMMARY"
 
 # Failure diagnostics are accumulated and printed at the very end so the
 # whole per-test result set stays visible in the tail of CI logs.
@@ -43,15 +46,15 @@ debug_dump() {
   {
     echo "--- ObjC debug ($name) ---"
     MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$bin" 2>&1 |
-      grep -E 'objc: (send|methods|class)|objc:  method|objcdbg|nslogdbg|faulting|unimplemented' |
-      head -14
+      grep -E 'objc: send|objc: super2|objc: methods|objc:  method|objcdbg|nslogdbg|faulting|unimplemented|mb-loader: arm64' |
+      head -18
     if [[ ${JIT_DBG_SHOWN:-0} == 0 ]]; then
       JIT_DBG_SHOWN=1
       echo "--- JIT trace tail ($name) ---"
       MB_JIT=1 MB_TRACE=1 "$LOADER" "$bin" 2>&1 | tail -10 || true
       echo "--- end JIT trace ---"
     fi
-  } >> "$DBG_SHOWN_SUMMARY"
+  } >> "$SUMMARY"
 }
 
 if ! "$CLANG" "${TARGET[@]}" -O1 -ffreestanding -fno-builtin -fno-stack-protector \
@@ -77,15 +80,20 @@ check_test() {
   if ! build_test "$src" "$bin" "$log"; then
     echo "FAIL: build $name" >&2
     sed -n '1,60p' "$log" >&2
+    echo "RESULT $name BUILD_FAIL" >> "$RESULTS"
     fail=$((fail + 1))
     return
   fi
   local out0 rc0 out1 rc1
   out0=$(MB_JIT=0 "$LOADER" "$bin" 2>&1); rc0=$?
   out1=$(env -u MB_NO_JIT MB_JIT=1 "$LOADER" "$bin" 2>&1); rc1=$?
+  local eq=no mk=no
+  [[ "$out0" == "$out1" ]] && eq=yes
+  [[ "$out0" == *"$marker"* ]] && mk=yes
+  echo "RESULT $name interp=$rc0 jit=$rc1 out_equal=$eq marker=$mk" >> "$RESULTS"
   if [[ $rc0 != 0 || $rc1 != 0 ]]; then
     echo "FAIL: $name rc interp=$rc0 jit=$rc1" >&2
-    debug_dump "$name" "$bin" >&2
+    debug_dump "$name" "$bin"
     fail=$((fail + 1))
     return
   fi
@@ -93,13 +101,13 @@ check_test() {
     echo "FAIL: $name interpreter/JIT output differs" >&2
     printf 'interp: %s\n' "$(printf '%s\n' "$out0" | tail -4)" >&2
     printf 'jit: %s\n' "$(printf '%s\n' "$out1" | tail -4)" >&2
-    debug_dump "$name" "$bin" >&2
+    debug_dump "$name" "$bin"
     fail=$((fail + 1))
     return
   fi
   if [[ "$out0" != *"$marker"* ]]; then
     echo "FAIL: $name missing '$marker'; output: $out0" >&2
-    debug_dump "$name" "$bin" >&2
+    debug_dump "$name" "$bin"
     fail=$((fail + 1))
     return
   fi
@@ -122,16 +130,20 @@ if [[ -x "$OUT/agent-c-foundation-nslog" ]]; then
   d2=$(MB_JIT=0 "$LOADER" "$OUT/agent-c-foundation-nslog" 2>&1 | sha256sum | cut -d' ' -f1)
   if [[ "$d1" == "$d2" ]]; then
     echo "PASS: NSLog output deterministic digest $d1"
+    echo "RESULT digest match=yes" >> "$RESULTS"
     pass=$((pass + 1))
   else
     echo "FAIL: NSLog digest differs: $d1 vs $d2" >&2
+    echo "RESULT digest match=no" >> "$RESULTS"
     fail=$((fail + 1))
   fi
 fi
 
 echo
+echo "===== agent-c results ====="
+cat "$RESULTS"
 echo "===== agent-c failure summary ====="
-cat "$DBG_SHOWN_SUMMARY"
+cat "$SUMMARY"
 echo "===== end summary ====="
 echo
 echo "agent-c: Passed: $pass  Failed: $fail  Skipped: $skip"
