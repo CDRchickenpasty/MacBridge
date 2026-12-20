@@ -38,8 +38,8 @@
     blr x16
     ldr x16, [sp, #144]
     cbz x16, 8f
-    ldr x3, [sp, #152]
-    cmp x3, #4
+    ldr x9, [sp, #152]
+    cmp x9, #4
     b.eq 6f
     ldr x2, [sp, #16]
     ldr x3, [sp, #24]
@@ -52,8 +52,8 @@
     ldp d2, d3, [sp, #96]
     ldp d4, d5, [sp, #112]
     ldp d6, d7, [sp, #128]
-    ldr x3, [sp, #152]
-    cmp x3, #3
+    ldr x9, [sp, #152]
+    cmp x9, #3
     b.eq 3f
     ldr x4, [sp, #160]
     cbz x4, 3f
@@ -65,10 +65,10 @@
     ldr x0, [sp, #168]
     ldr x1, [sp, #176]
     blr x16
-    ldr x3, [sp, #152]
-    cmp x3, #1
+    ldr x9, [sp, #152]
+    cmp x9, #1
     b.eq 4f
-    cmp x3, #2
+    cmp x9, #2
     b.eq 5f
     b 9f
 4:

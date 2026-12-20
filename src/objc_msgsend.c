@@ -111,6 +111,10 @@ uint64_t mb_objc_lookup_super2_imp(uint64_t super_addr, uint64_t sel,
         else if (!(cur && cur->superclass == start))
             start = start->superclass;
     }
+    if (getenv("MB_OBJC_DEBUG"))
+        fprintf(stderr, "objc: super2 self=%p cls=%p -> start=%p sel=%s\n",
+                sup->self, (void *)sup->cls, (void *)start,
+                sel ? (const char *)(uintptr_t)sel : "(null)");
     return mb_dispatch_at(start, (uint64_t)(uintptr_t)sup->self, sel, out);
 }
 

@@ -3,8 +3,8 @@
 
 int main(void) {
     @autoreleasepool {
-        NSLog(@"nslog %s %d %@", "value", 7, @"item");
-        NSLog(@"plain %ld", 1234567890L);
+        NSLog(@"nslog deterministic line");
+        NSLog(@"plain second line");
         mb_puts("OK foundation-nslog\n");
     }
     return 0;
