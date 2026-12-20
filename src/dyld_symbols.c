@@ -84,23 +84,28 @@ static int dyld_trie_lookup_ex(const uint8_t *trie, size_t size,
         uint8_t nchild = trie[pos++];
         int found = 0;
         uint64_t next_off = 0;
+        size_t p_len = strlen(p);
+        size_t match_len = 0;
         for (uint8_t c = 0; c < nchild; c++) {
             if (pos >= size) return -1;
-            uint8_t elen = trie[pos++];
-            if ((size_t)elen > size - pos) return -1;
-            const uint8_t *edge = trie + pos;
-            pos += elen;
+            size_t estart = pos;
+            while (pos < size && trie[pos] != 0) pos++;
+            if (pos >= size) return -1;
+            size_t elen = pos - estart;
+            const uint8_t *edge = trie + estart;
+            pos++;                                  /* NUL terminator */
             uint64_t child = 0;
             if (read_uleb(trie, size, &pos, &child) != 0) return -1;
-            if (!found && elen == 1 && edge[0] == (uint8_t)*p) {
+            if (!found && elen <= p_len && memcmp(edge, p, elen) == 0) {
                 found = 1;
                 next_off = child;
+                match_len = elen;
             }
         }
         if (!found) return 0;
         if (next_off >= size) return -1;
         pos = (size_t)next_off;
-        p++;
+        p += match_len;
     }
 }
 
