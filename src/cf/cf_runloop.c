@@ -25,7 +25,7 @@
 
 #define MB_RL_MAX_FDS 32
 
-typedef struct {
+typedef struct mb_rl_fd_s {
     int used;
     int fd;
     short events;
@@ -87,6 +87,12 @@ const CFStringRef kCFRunLoopDefaultMode = &g_default_mode;
 const CFStringRef kCFRunLoopCommonModes = &g_common_modes;
 
 static CFRunLoopRef g_runloop;
+
+/* CFRunLoopRef is a pointer to const (Apple-style); internal mutators need
+ * the mutable singleton. */
+static struct __CFRunLoop *rl_mut(CFRunLoopRef rl) {
+    return (struct __CFRunLoop *)(uintptr_t)rl;
+}
 
 static uint64_t mono_ms(void) {
     struct timespec ts;
@@ -190,20 +196,24 @@ void CFRunLoopWakeUp(CFRunLoopRef rl) {
 void CFRunLoopStop(CFRunLoopRef rl) {
     if (!rl) rl = CFRunLoopGetCurrent();
     if (!rl) return;
-    __atomic_store_n(&rl->stop_requested, 1, __ATOMIC_RELEASE);
+    struct __CFRunLoop *r = rl_mut(rl);
+    __atomic_store_n(&r->stop_requested, 1, __ATOMIC_RELEASE);
     rl_wake(rl);
 }
 
 Boolean CFRunLoopIsWaiting(CFRunLoopRef rl) {
     if (!rl) rl = CFRunLoopGetCurrent();
-    return rl && __atomic_load_n(&rl->waiting, __ATOMIC_ACQUIRE);
+    if (!rl) return 0;
+    struct __CFRunLoop *r = rl_mut(rl);
+    return __atomic_load_n(&r->waiting, __ATOMIC_ACQUIRE);
 }
 
 static uint64_t next_timer_due(CFRunLoopRef rl, CFStringRef run_mode,
                                uint64_t now) {
+    struct __CFRunLoop *r = rl_mut(rl);
     uint64_t best = UINT64_MAX;
-    for (size_t i = 0; i < rl->ntimers; i++) {
-        struct __CFRunLoopTimer *t = (struct __CFRunLoopTimer *)rl->timers[i];
+    for (size_t i = 0; i < r->ntimers; i++) {
+        struct __CFRunLoopTimer *t = (struct __CFRunLoopTimer *)r->timers[i];
         if (!t->valid || !t->registered) continue;
         if (!mode_matches(t->mode, run_mode)) continue;
         if (t->deadline_ms < now) return now;
@@ -213,10 +223,11 @@ static uint64_t next_timer_due(CFRunLoopRef rl, CFStringRef run_mode,
 }
 
 static int fire_due_timers(CFRunLoopRef rl, CFStringRef run_mode) {
+    struct __CFRunLoop *r = rl_mut(rl);
     uint64_t now = mono_ms();
     int fired = 0;
-    for (size_t i = 0; i < rl->ntimers; ) {
-        struct __CFRunLoopTimer *t = (struct __CFRunLoopTimer *)rl->timers[i];
+    for (size_t i = 0; i < r->ntimers; ) {
+        struct __CFRunLoopTimer *t = (struct __CFRunLoopTimer *)r->timers[i];
         if (!t->valid || !t->registered || !mode_matches(t->mode, run_mode) ||
             t->deadline_ms > now) {
             i++;
@@ -236,7 +247,7 @@ static int fire_due_timers(CFRunLoopRef rl, CFStringRef run_mode) {
                 t->rl = NULL;
             }
         }
-        if (i < rl->ntimers && rl->timers[i] == (CFRunLoopTimerRef)t &&
+        if (i < r->ntimers && r->timers[i] == (CFRunLoopTimerRef)t &&
             (t->valid && t->registered)) {
             i++;
         }
@@ -245,9 +256,10 @@ static int fire_due_timers(CFRunLoopRef rl, CFStringRef run_mode) {
 }
 
 static int fire_sources(CFRunLoopRef rl, CFStringRef run_mode) {
+    struct __CFRunLoop *r = rl_mut(rl);
     int fired = 0;
-    for (size_t i = 0; i < rl->nsources; i++) {
-        struct __CFRunLoopSource *s = (struct __CFRunLoopSource *)rl->sources[i];
+    for (size_t i = 0; i < r->nsources; i++) {
+        struct __CFRunLoopSource *s = (struct __CFRunLoopSource *)r->sources[i];
         if (!s->valid || !s->registered || !s->signaled) continue;
         if (!mode_matches(s->mode, run_mode)) continue;
         s->signaled = 0;
@@ -261,6 +273,7 @@ CFRunLoopRunResult CFRunLoopRunInMode(CFStringRef mode, CFTimeInterval seconds,
                                       Boolean returnAfterSourceHandled) {
     CFRunLoopRef rl = CFRunLoopGetCurrent();
     if (!rl) return kCFRunLoopRunFinished;
+    struct __CFRunLoop *r = rl_mut(rl);
     if (!mode) mode = kCFRunLoopDefaultMode;
     int64_t run_timeout = -1;
     uint64_t run_deadline = 0;
@@ -270,20 +283,20 @@ CFRunLoopRunResult CFRunLoopRunInMode(CFStringRef mode, CFTimeInterval seconds,
         run_timeout = (int64_t)ms;
         run_deadline = mono_ms() + (uint64_t)run_timeout;
     }
-    if (__atomic_load_n(&rl->stop_requested, __ATOMIC_ACQUIRE)) {
-        __atomic_store_n(&rl->stop_requested, 0, __ATOMIC_RELEASE);
+    if (__atomic_load_n(&r->stop_requested, __ATOMIC_ACQUIRE)) {
+        __atomic_store_n(&r->stop_requested, 0, __ATOMIC_RELEASE);
         return kCFRunLoopRunStopped;
     }
     for (;;) {
-        if (__atomic_load_n(&rl->stop_requested, __ATOMIC_ACQUIRE)) {
-            __atomic_store_n(&rl->stop_requested, 0, __ATOMIC_RELEASE);
+        if (__atomic_load_n(&r->stop_requested, __ATOMIC_ACQUIRE)) {
+            __atomic_store_n(&r->stop_requested, 0, __ATOMIC_RELEASE);
             return kCFRunLoopRunStopped;
         }
         int fired = fire_due_timers(rl, mode);
         if (fire_sources(rl, mode)) fired = 1;
         if (fired && returnAfterSourceHandled) return kCFRunLoopRunHandledSource;
-        if (__atomic_load_n(&rl->stop_requested, __ATOMIC_ACQUIRE)) {
-            __atomic_store_n(&rl->stop_requested, 0, __ATOMIC_RELEASE);
+        if (__atomic_load_n(&r->stop_requested, __ATOMIC_ACQUIRE)) {
+            __atomic_store_n(&r->stop_requested, 0, __ATOMIC_RELEASE);
             return kCFRunLoopRunStopped;
         }
 
@@ -293,9 +306,9 @@ CFRunLoopRunResult CFRunLoopRunInMode(CFStringRef mode, CFTimeInterval seconds,
         struct pollfd pfds[2 + MB_RL_MAX_FDS];
         nfds_t nfds = 0;
         int wake_idx = -1;
-        if (rl->wake_pipe[0] >= 0) {
+        if (r->wake_pipe[0] >= 0) {
             wake_idx = (int)nfds;
-            pfds[nfds].fd = rl->wake_pipe[0];
+            pfds[nfds].fd = r->wake_pipe[0];
             pfds[nfds].events = POLLIN;
             pfds[nfds].revents = 0;
             nfds++;
@@ -303,10 +316,10 @@ CFRunLoopRunResult CFRunLoopRunInMode(CFStringRef mode, CFTimeInterval seconds,
         int fd_idx[MB_RL_MAX_FDS];
         for (int i = 0; i < MB_RL_MAX_FDS; i++) {
             fd_idx[i] = -1;
-            if (!rl->fds[i].used) continue;
+            if (!r->fds[i].used) continue;
             fd_idx[i] = (int)nfds;
-            pfds[nfds].fd = rl->fds[i].fd;
-            pfds[nfds].events = rl->fds[i].events;
+            pfds[nfds].fd = r->fds[i].fd;
+            pfds[nfds].events = r->fds[i].events;
             pfds[nfds].revents = 0;
             nfds++;
         }
@@ -323,9 +336,9 @@ CFRunLoopRunResult CFRunLoopRunInMode(CFStringRef mode, CFTimeInterval seconds,
             if (timeout < 0 || t < timeout) timeout = t;
         }
 
-        __atomic_store_n(&rl->waiting, 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&r->waiting, 1, __ATOMIC_RELEASE);
         int pr = poll(pfds, nfds, timeout);
-        __atomic_store_n(&rl->waiting, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&r->waiting, 0, __ATOMIC_RELEASE);
         if (pr < 0) {
             if (errno == EINTR) continue;
             mb_cf_set_error("CFRunLoop poll failed: %s", strerror(errno));
@@ -336,11 +349,11 @@ CFRunLoopRunResult CFRunLoopRunInMode(CFStringRef mode, CFTimeInterval seconds,
             if (fd_idx[i] < 0) continue;
             short rev = pfds[fd_idx[i]].revents;
             if (!rev) continue;
-            rl_fd_t *e = &rl->fds[i];
+            rl_fd_t *e = &r->fds[i];
             if (e->used && e->callback) e->callback(e->fd, rev, e->info);
         }
-        if (__atomic_load_n(&rl->stop_requested, __ATOMIC_ACQUIRE)) {
-            __atomic_store_n(&rl->stop_requested, 0, __ATOMIC_RELEASE);
+        if (__atomic_load_n(&r->stop_requested, __ATOMIC_ACQUIRE)) {
+            __atomic_store_n(&r->stop_requested, 0, __ATOMIC_RELEASE);
             return kCFRunLoopRunStopped;
         }
         if (run_timeout >= 0 && mono_ms() >= run_deadline)
@@ -357,16 +370,17 @@ int mb_cf_runloop_add_fd(CFRunLoopRef rl, int fd, short events,
                          MBRunLoopFDCallBack callback, void *info) {
     if (!rl) rl = CFRunLoopGetCurrent();
     if (!rl || fd < 0 || !callback) return -1;
+    struct __CFRunLoop *r = rl_mut(rl);
     for (int i = 0; i < MB_RL_MAX_FDS; i++) {
-        if (rl->fds[i].used) {
-            if (rl->fds[i].fd == fd) return -1;
+        if (r->fds[i].used) {
+            if (r->fds[i].fd == fd) return -1;
             continue;
         }
-        rl->fds[i].used = 1;
-        rl->fds[i].fd = fd;
-        rl->fds[i].events = events;
-        rl->fds[i].callback = callback;
-        rl->fds[i].info = info;
+        r->fds[i].used = 1;
+        r->fds[i].fd = fd;
+        r->fds[i].events = events;
+        r->fds[i].callback = callback;
+        r->fds[i].info = info;
         rl_wake(rl);
         return 0;
     }
@@ -376,9 +390,10 @@ int mb_cf_runloop_add_fd(CFRunLoopRef rl, int fd, short events,
 void mb_cf_runloop_remove_fd(CFRunLoopRef rl, int fd) {
     if (!rl) rl = CFRunLoopGetCurrent();
     if (!rl) return;
+    struct __CFRunLoop *r = rl_mut(rl);
     for (int i = 0; i < MB_RL_MAX_FDS; i++) {
-        if (rl->fds[i].used && rl->fds[i].fd == fd) {
-            memset(&rl->fds[i], 0, sizeof(rl->fds[i]));
+        if (r->fds[i].used && r->fds[i].fd == fd) {
+            memset(&r->fds[i], 0, sizeof(r->fds[i]));
             rl_wake(rl);
             return;
         }
@@ -412,7 +427,8 @@ void CFRunLoopAddSource(CFRunLoopRef rl, CFRunLoopSourceRef source,
     struct __CFRunLoopSource *s = (struct __CFRunLoopSource *)(uintptr_t)source;
     if (!rl || !s || CFGetTypeID(source) != MB_CF_KIND_SOURCE || !s->valid) return;
     if (s->registered) return;
-    if (rl_add_ptr((void ***)&rl->sources, &rl->nsources, &rl->source_cap, s) != 0) {
+    struct __CFRunLoop *r = rl_mut(rl);
+    if (rl_add_ptr((void ***)&r->sources, &r->nsources, &r->source_cap, s) != 0) {
         mb_cf_set_error("CFRunLoopAddSource: out of memory");
         return;
     }
@@ -431,7 +447,8 @@ void CFRunLoopRemoveSource(CFRunLoopRef rl, CFRunLoopSourceRef source,
     if (!rl || !s || CFGetTypeID(source) != MB_CF_KIND_SOURCE || !s->registered)
         return;
     if (s->ctx.cancel) s->ctx.cancel(s->info, rl, s->mode);
-    rl_remove_ptr((void **)rl->sources, &rl->nsources, s);
+    struct __CFRunLoop *r = rl_mut(rl);
+    rl_remove_ptr((void **)r->sources, &r->nsources, s);
     if (s->mode) { CFRelease(s->mode); s->mode = NULL; }
     s->registered = 0;
     s->rl = NULL;
@@ -506,7 +523,8 @@ void CFRunLoopAddTimer(CFRunLoopRef rl, CFRunLoopTimerRef timer,
     struct __CFRunLoopTimer *t = (struct __CFRunLoopTimer *)(uintptr_t)timer;
     if (!rl || !t || CFGetTypeID(timer) != MB_CF_KIND_TIMER || !t->valid) return;
     if (t->registered) return;
-    if (rl_add_ptr((void ***)&rl->timers, &rl->ntimers, &rl->timer_cap, t) != 0) {
+    struct __CFRunLoop *r = rl_mut(rl);
+    if (rl_add_ptr((void ***)&r->timers, &r->ntimers, &r->timer_cap, t) != 0) {
         mb_cf_set_error("CFRunLoopAddTimer: out of memory");
         return;
     }
@@ -524,7 +542,8 @@ void CFRunLoopRemoveTimer(CFRunLoopRef rl, CFRunLoopTimerRef timer,
     struct __CFRunLoopTimer *t = (struct __CFRunLoopTimer *)(uintptr_t)timer;
     if (!rl || !t || CFGetTypeID(timer) != MB_CF_KIND_TIMER || !t->registered)
         return;
-    rl_remove_ptr((void **)rl->timers, &rl->ntimers, t);
+    struct __CFRunLoop *r = rl_mut(rl);
+    rl_remove_ptr((void **)r->timers, &r->ntimers, t);
     if (t->mode) { CFRelease(t->mode); t->mode = NULL; }
     t->registered = 0;
     t->rl = NULL;

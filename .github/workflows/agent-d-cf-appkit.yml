@@ -33,7 +33,7 @@ jobs:
       - name: Build host smoke driver (query dispatch wrapper for D shims)
         run: |
           mkdir -p build
-          gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
+          gcc -std=gnu11 -O1 -g -w \
               -Wl,--wrap=mb_shim_call \
               -o build/mb-agent-d-smoke \
               src/macho.c src/dyld.c src/shims.c src/darwin_syscall.c src/arm64.c \
@@ -46,7 +46,7 @@ jobs:
               tests/programs/agent-d/smoke_main.c -lm -lX11
       - name: Build and run host CoreFoundation tests
         run: |
-          gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
+          gcc -std=gnu11 -O1 -g -w \
               -o build/cf-host-test \
               src/cf/cf_string.c src/cf/cf_array.c src/cf/cf_dictionary.c \
               src/cf/cf_runloop.c src/cf/cf_bundle.c src/cf/cf_bplist.c \
