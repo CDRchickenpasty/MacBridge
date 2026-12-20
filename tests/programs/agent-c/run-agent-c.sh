@@ -119,7 +119,7 @@ check_test() {
   if ! build_test "$src" "$bin" "$log"; then
     echo "FAIL: build $name" >&2
     sed -n '1,60p' "$log" >&2
-    echo "RESULT $name BUILD_FAIL" >> "$RESULTS"
+    echo "RESULT $name FAIL interp=build jit=build eq=no marker=no" >> "$RESULTS"
     fail=$((fail + 1))
     return
   fi
@@ -129,7 +129,9 @@ check_test() {
   local eq=no mk=no
   [[ "$out0" == "$out1" ]] && eq=yes
   [[ "$out0" == *"$marker"* ]] && mk=yes
-  echo "RESULT $name interp=$rc0 jit=$rc1 out_equal=$eq marker=$mk" >> "$RESULTS"
+  local status=FAIL
+  [[ $rc0 == 0 && $rc1 == 0 && $eq == yes && $mk == yes ]] && status=PASS
+  echo "RESULT $name $status interp=$rc0 jit=$rc1 eq=$eq marker=$mk" >> "$RESULTS"
   local show=1 want_jit=0
   [[ $rc0 == 0 && $mk == yes ]] && show=0
   [[ $rc0 == 0 && $rc1 != 0 ]] && want_jit=1
@@ -172,11 +174,11 @@ if [[ -x "$OUT/agent-c-foundation-nslog" ]]; then
   d2=$(MB_JIT=0 "$LOADER" "$OUT/agent-c-foundation-nslog" 2>&1 | sha256sum | cut -d' ' -f1)
   if [[ "$d1" == "$d2" ]]; then
     echo "PASS: NSLog output deterministic digest $d1"
-    echo "RESULT digest match=yes" >> "$RESULTS"
+    echo "RESULT digest PASS" >> "$RESULTS"
     pass=$((pass + 1))
   else
     echo "FAIL: NSLog digest differs: $d1 vs $d2" >&2
-    echo "RESULT digest match=no" >> "$RESULTS"
+    echo "RESULT digest FAIL" >> "$RESULTS"
     fail=$((fail + 1))
   fi
 fi

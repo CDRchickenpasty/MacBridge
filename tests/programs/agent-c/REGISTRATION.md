@@ -13,7 +13,7 @@ otherwise the script fails loudly.
 | `Makefile` | unique line starting `HDRS := ` | append `$(wildcard src/mb_*.h) $(wildcard src/objc_*.h)` and `$(wildcard src/foundation/*.h)` |
 | `Makefile` | `@mkdir -p build/obj` | `@mkdir -p $(dir $@)` so `build/obj/foundation/*.o` can be created |
 | `tests/run.sh` | line `"$HERE/src/macho.c" "$HERE/src/dyld.c" "$HERE/src/shims.c" \` | add `"$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \` (disjoint from agent A's `"$HERE/src/darwin_syscall.c"` line anchor) |
-| `tests/run.sh` | `  # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)` | insert the agent C suite hook before it, running `tests/programs/agent-c/run-agent-c.sh` |
+| `tests/run.sh` | `  # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)` | insert the agent C suite hook before it: runs `tests/programs/agent-c/run-agent-c.sh`, parses its `RESULT` lines and calls `ok`/`bad` per check and per `JIT differential` comparison |
 | `src/main.c` | `#include "arm64.h"` + `static void usage(void)` | add `#include "mb_objc.h"` and `lookup_shim()` (`mb_shim_lookup` then `mb_objc_lookup_symbol`) |
 | `src/main.c` | `ctx.lookup_shim = mb_shim_lookup;` | `ctx.lookup_shim = lookup_shim;` |
 | `src/main.c` | `mb_shims_init();` + `mb_shims_set_args(...)` | call `mb_objc_bootstrap(&image)` before shims init (returns error → exit code mapping) |
@@ -35,6 +35,12 @@ Agent A's add-block anchors on the `darwin_syscall` build line and the
 syscall-translation comment; agent B's suite hook anchors on the hello_bind
 `fi` tail. All three anchors are disjoint and order-independent.
 
+Counts contributed by the hook: 9 guest tests + the NSLog deterministic
+digest = 10 checks (`ok "agent C: ..."`) and 9 interp/JIT comparisons
+(`ok "JIT differential <name> == interpreter"`), i.e. +19 to `Passed` and
++9 comparisons in the standard `tests/run.sh` summary (the same way `run_diff`
+counts a JIT differential success as one PASS).
+
 ## Not needed
 
 - `tests/programs.manifest`: the agent-c runner compiles its own `.m` tests
@@ -53,9 +59,13 @@ syscall-translation comment; agent B's suite hook anchors on the hello_bind
   `MB_DYLD_OBJC_SECTIONS_AVAILABLE`); the local Mach-O scan and the
   `/* MB-STUB: agent-b mb_dyld_objc_sections */` marker remain for a tree
   without the header.
-- Agent A `src/mb_thread.h`: weak/ref tables are single-threaded today; the
-  `/* MB-STUB: agent-a mb_pthread_* */` fallback marker is kept until the
-  locking pass lands.
+- Agent A `src/mb_thread.h` (present on the updated main): the refcount
+  table, weak table and autorelease pool are serialised through one
+  `mb_pthread_mutex_t` (`mb_pthread_once` + `mb_pthread_mutex_lock/unlock`)
+  when `__has_include("mb_thread.h")` is true (`objc_runtime.c` lock helpers,
+  used from `objc_runtime.c` and `objc_arc.c`). The no-op single-threaded
+  fallback compiles only when the header is absent and is marked
+  `/* MB-STUB: agent-a mb_pthread_* */`.
 
 ## Docs
 

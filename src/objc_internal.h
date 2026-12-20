@@ -12,6 +12,21 @@
 #include "mb_objc.h"
 #include "mb_foundation.h"
 
+/* Agent A threading substrate (src/mb_thread.h on main).  When the header is
+ * present the refcount table, weak table and autorelease pool are serialised
+ * through one mb_pthread_mutex_t; otherwise they stay single-threaded
+ * (branch-local fallback for a tree without the header). */
+#if defined(__has_include)
+#  if __has_include("mb_thread.h")
+#    include "mb_thread.h"
+#    define MB_OBJC_HAVE_THREADS 1
+#  endif
+#endif
+/* MB-STUB: agent-a mb_pthread_* (used only when mb_thread.h is absent) */
+void mb_objc_lock_init(void);
+void mb_objc_lock(void);
+void mb_objc_unlock(void);
+
 /* class_ro_t flags (clang-emitted ABI values) */
 #define MB_RO_META               (1u << 0)
 #define MB_RO_ROOT               (1u << 1)

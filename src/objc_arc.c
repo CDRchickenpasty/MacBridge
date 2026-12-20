@@ -1,6 +1,8 @@
 /*
  * objc_arc.c — ARC entry points, weak references and autorelease pools.
- * Single-threaded fallback: no locks, pool stack is per-process.
+ * The pool stack, weak table and refcount table are serialised through
+ * mb_objc_lock() (an mb_pthread_mutex_t when src/mb_thread.h is present,
+ * a no-op in the single-threaded fallback build).
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -21,35 +23,52 @@ static mb_pool_frame_t g_pools[MB_POOL_DEPTH];
 static int g_pool_depth;
 
 void *objc_autoreleasePoolPush(void) {
-    if (g_pool_depth >= MB_POOL_DEPTH) return NULL;
+    mb_objc_lock();
+    if (g_pool_depth >= MB_POOL_DEPTH) { mb_objc_unlock(); return NULL; }
     g_pools[g_pool_depth].n = 0;
     void *token = &g_pools[g_pool_depth];
     g_pool_depth++;
+    mb_objc_unlock();
     return token;
 }
 
 void objc_autoreleasePoolPop(void *pool) {
     if (!pool) return;
-    int target = -1;
-    for (int i = 0; i < MB_POOL_DEPTH; i++)
-        if ((void *)&g_pools[i] == pool) { target = i; break; }
-    if (target < 0 || target >= g_pool_depth) return;
-    for (int d = g_pool_depth - 1; d >= target; d--) {
+    for (;;) {
+        void *objs[MB_POOL_MAX_OBJS];
+        int n = 0, done = 0;
+        mb_objc_lock();
+        int target = -1;
+        for (int i = 0; i < MB_POOL_DEPTH; i++)
+            if ((void *)&g_pools[i] == pool) { target = i; break; }
+        if (target < 0 || target >= g_pool_depth) {
+            mb_objc_unlock();
+            return;
+        }
+        int d = g_pool_depth - 1;
         mb_pool_frame_t *f = &g_pools[d];
-        for (int i = f->n - 1; i >= 0; i--)
-            mb_objc_release_internal(f->objs[i]);
+        n = f->n;
+        if (n > MB_POOL_MAX_OBJS) n = MB_POOL_MAX_OBJS;
+        for (int i = 0; i < n; i++) objs[i] = f->objs[i];
         f->n = 0;
+        g_pool_depth = d;
+        done = (d == target);
+        mb_objc_unlock();
+        for (int i = n - 1; i >= 0; i--)
+            if (objs[i]) mb_objc_release_internal(objs[i]);
+        if (done) return;
     }
-    g_pool_depth = target;
 }
 
 void *objc_autorelease(void *obj) {
     if (!obj) return NULL;
+    mb_objc_lock();
     if (g_pool_depth > 0) {
         mb_pool_frame_t *f = &g_pools[g_pool_depth - 1];
         if (f->n < MB_POOL_MAX_OBJS)
             f->objs[f->n++] = obj;
     }
+    mb_objc_unlock();
     return obj;
 }
 
@@ -91,6 +110,7 @@ static void mb_weak_remove_at(int i) {
 }
 
 void mb_objc_weak_zero(const void *obj) {
+    mb_objc_lock();
     for (int i = 0; i < g_nweaks; ) {
         if (g_weaks[i].obj == obj) {
             if (g_weaks[i].location) *g_weaks[i].location = NULL;
@@ -99,28 +119,34 @@ void mb_objc_weak_zero(const void *obj) {
             i++;
         }
     }
+    mb_objc_unlock();
 }
 
 void objc_initWeak(void **location, void *obj) {
     if (!location) return;
+    mb_objc_lock();
     *location = NULL;
-    if (!obj) return;
+    if (!obj) { mb_objc_unlock(); return; }
     for (int i = 0; i < g_nweaks; i++) {
         if (g_weaks[i].location == location) {
             g_weaks[i].obj = obj;
             *location = obj;
+            mb_objc_unlock();
             return;
         }
     }
-    if (g_nweaks >= MB_WEAK_MAX) return;
-    g_weaks[g_nweaks].location = location;
-    g_weaks[g_nweaks].obj = obj;
-    g_nweaks++;
-    *location = obj;
+    if (g_nweaks < MB_WEAK_MAX) {
+        g_weaks[g_nweaks].location = location;
+        g_weaks[g_nweaks].obj = obj;
+        g_nweaks++;
+        *location = obj;
+    }
+    mb_objc_unlock();
 }
 
 void objc_destroyWeak(void **location) {
     if (!location) return;
+    mb_objc_lock();
     for (int i = 0; i < g_nweaks; i++) {
         if (g_weaks[i].location == location) {
             mb_weak_remove_at(i);
@@ -128,39 +154,60 @@ void objc_destroyWeak(void **location) {
         }
     }
     *location = NULL;
+    mb_objc_unlock();
 }
 
 void *objc_loadWeakRetained(void **location) {
-    if (!location || !*location) return NULL;
-    for (int i = 0; i < g_nweaks; i++) {
-        if (g_weaks[i].location == location) {
-            void *obj = g_weaks[i].obj;
-            if (!obj) { *location = NULL; return NULL; }
-            return objc_retain(obj);
+    if (!location) return NULL;
+    void *obj = NULL;
+    mb_objc_lock();
+    if (*location) {
+        int found = 0;
+        for (int i = 0; i < g_nweaks; i++) {
+            if (g_weaks[i].location == location) {
+                found = 1;
+                obj = g_weaks[i].obj;
+                break;
+            }
         }
+        if (!found) obj = *location;
+        else if (!obj) *location = NULL;
     }
-    return objc_retain(*location);
+    mb_objc_unlock();
+    return obj ? objc_retain(obj) : NULL;
 }
 
 void *objc_storeWeak(void **location, void *obj) {
     if (!location) return NULL;
-    void *old = *location;
+    void *old = NULL;
+    mb_objc_lock();
+    old = *location;
     if (!obj) {
-        objc_destroyWeak(location);
+        for (int i = 0; i < g_nweaks; i++) {
+            if (g_weaks[i].location == location) {
+                mb_weak_remove_at(i);
+                break;
+            }
+        }
+        *location = NULL;
+        mb_objc_unlock();
         return old;
     }
     for (int i = 0; i < g_nweaks; i++) {
         if (g_weaks[i].location == location) {
             g_weaks[i].obj = obj;
             *location = obj;
+            mb_objc_unlock();
             return old;
         }
     }
-    if (g_nweaks >= MB_WEAK_MAX) return old;
-    g_weaks[g_nweaks].location = location;
-    g_weaks[g_nweaks].obj = obj;
-    g_nweaks++;
-    *location = obj;
+    if (g_nweaks < MB_WEAK_MAX) {
+        g_weaks[g_nweaks].location = location;
+        g_weaks[g_nweaks].obj = obj;
+        g_nweaks++;
+        *location = obj;
+    }
+    mb_objc_unlock();
     return old;
 }
 

@@ -11,6 +11,31 @@
 
 #include "objc_internal.h"
 
+/* ------------------------------------------------------------------ locking */
+
+#if defined(MB_OBJC_HAVE_THREADS)
+static mb_pthread_mutex_t g_objc_mutex;
+static mb_pthread_once_t g_objc_mutex_once = MB_PTHREAD_ONCE_INIT;
+
+static void mb_objc_mutex_init_once(void) {
+    mb_pthread_mutex_init(&g_objc_mutex, NULL);
+}
+void mb_objc_lock_init(void) {
+    mb_pthread_once(&g_objc_mutex_once, mb_objc_mutex_init_once);
+}
+void mb_objc_lock(void) {
+    mb_pthread_once(&g_objc_mutex_once, mb_objc_mutex_init_once);
+    mb_pthread_mutex_lock(&g_objc_mutex);
+}
+void mb_objc_unlock(void) {
+    mb_pthread_mutex_unlock(&g_objc_mutex);
+}
+#else
+void mb_objc_lock_init(void) { }
+void mb_objc_lock(void) { }
+void mb_objc_unlock(void) { }
+#endif
+
 /* ------------------------------------------------------------------ selectors */
 
 typedef struct mb_sel_entry {
@@ -302,7 +327,9 @@ static size_t mb_ptr_hash(void *p) {
     return (size_t)x & (MB_REF_CAP - 1);
 }
 
-static mb_ref_slot_t *mb_ref_find(void *obj) {
+/* Refcount table: all access goes through mb_ref_find_locked() /
+ * mb_ref_insert_locked() with mb_objc_lock() held. */
+static mb_ref_slot_t *mb_ref_find_locked(void *obj) {
     if (!obj) return NULL;
     size_t i = mb_ptr_hash(obj);
     for (size_t n = 0; n < MB_REF_CAP; n++) {
@@ -313,7 +340,7 @@ static mb_ref_slot_t *mb_ref_find(void *obj) {
     return NULL;
 }
 
-static mb_ref_slot_t *mb_ref_insert(void *obj, long long rc) {
+static mb_ref_slot_t *mb_ref_insert_locked(void *obj, long long rc) {
     size_t i = mb_ptr_hash(obj);
     for (size_t n = 0; n < MB_REF_CAP; n++) {
         mb_ref_slot_t *s = &g_refs[(i + n) & (MB_REF_CAP - 1)];
@@ -326,11 +353,6 @@ static mb_ref_slot_t *mb_ref_insert(void *obj, long long rc) {
     return NULL;
 }
 
-static void mb_ref_remove(void *obj) {
-    mb_ref_slot_t *s = mb_ref_find(obj);
-    if (s) { s->used = 0; s->removed = 1; s->obj = NULL; }
-}
-
 void *mb_objc_alloc_raw(mb_class_t *cls, size_t extra) {
     mb_class_ro_t *ro = mb_objc_class_ro(cls);
     if (!ro) return NULL;
@@ -340,8 +362,11 @@ void *mb_objc_alloc_raw(mb_class_t *cls, size_t extra) {
     if (!raw) return NULL;
     void *obj = raw + MB_OBJ_HDR;
     *(mb_class_t **)obj = cls;
-    if (!mb_ref_insert(obj, 1)) return NULL;
-    g_live++; g_allocs++;
+    mb_objc_lock();
+    int ok = mb_ref_insert_locked(obj, 1) != NULL;
+    if (ok) { g_live++; g_allocs++; }
+    mb_objc_unlock();
+    if (!ok) return NULL;
     return obj;
 }
 
@@ -375,16 +400,21 @@ void *objc_alloc_init(void *cls) {
 
 void *mb_objc_retain_internal(void *obj) {
     if (!obj) return NULL;
-    mb_ref_slot_t *s = mb_ref_find(obj);
+    mb_objc_lock();
+    mb_ref_slot_t *s = mb_ref_find_locked(obj);
     if (s && s->rc >= 0) s->rc++;
+    mb_objc_unlock();
     return obj;
 }
 
 static void mb_objc_free_raw(void *obj) {
     if (!obj) return;
     unsigned char *raw = (unsigned char *)obj - MB_OBJ_HDR;
-    mb_ref_remove(obj);
+    mb_objc_lock();
+    mb_ref_slot_t *s = mb_ref_find_locked(obj);
+    if (s) { s->used = 0; s->removed = 1; s->obj = NULL; }
     g_live--; g_frees++;
+    mb_objc_unlock();
     uint64_t lo = 0, hi = 0;
     mb_stack_bounds(&lo, &hi);
     if (!(lo && (uintptr_t)raw >= lo && (uintptr_t)raw < hi))
@@ -399,11 +429,15 @@ void mb_objc_destroy_object(void *obj) {
 
 void mb_objc_dealloc_enqueue(void *obj) {
     if (!obj) return;
-    mb_ref_slot_t *s = mb_ref_find(obj);
+    int already = 0;
+    mb_objc_lock();
+    mb_ref_slot_t *s = mb_ref_find_locked(obj);
     if (s) {
-        if (s->pending) return;
-        s->pending = 1;
+        if (s->pending) already = 1;
+        else s->pending = 1;
     }
+    mb_objc_unlock();
+    if (already) return;
     mb_objc_weak_zero(obj);
 
     mb_class_t *cls = *(mb_class_t **)obj;
@@ -417,16 +451,23 @@ void mb_objc_dealloc_enqueue(void *obj) {
 
 void mb_objc_release_internal(void *obj) {
     if (!obj) return;
-    mb_ref_slot_t *s = mb_ref_find(obj);
-    if (!s) return; /* constant/immortal object */
-    if (s->rc <= 0) return;
-    s->rc--;
-    if (s->rc == 0) mb_objc_dealloc_enqueue(obj);
+    int zero = 0;
+    mb_objc_lock();
+    mb_ref_slot_t *s = mb_ref_find_locked(obj);
+    if (s && s->rc > 0) {
+        s->rc--;
+        if (s->rc == 0) zero = 1;
+    }
+    mb_objc_unlock();
+    if (zero) mb_objc_dealloc_enqueue(obj);
 }
 
 long mb_objc_refcount(void *obj) {
-    mb_ref_slot_t *s = mb_ref_find(obj);
-    return s ? (long)s->rc : -1;
+    mb_objc_lock();
+    mb_ref_slot_t *s = mb_ref_find_locked(obj);
+    long rc = s ? (long)s->rc : -1;
+    mb_objc_unlock();
+    return rc;
 }
 
 /* Guest-visible bump arena at the bottom of the guest stack. The interpreter's
@@ -434,6 +475,9 @@ long mb_objc_refcount(void *obj) {
  * bytes returned to guest code must live here rather than in host malloc. */
 void *mb_objc_guest_alloc(size_t n) {
     static uint64_t heap, limit;
+    n = (n + 15) & ~(size_t)15;
+    if (!n) n = 16;
+    mb_objc_lock();
     if (!heap) {
         uint64_t lo = 0, hi = 0;
         mb_stack_bounds(&lo, &hi);
@@ -442,11 +486,13 @@ void *mb_objc_guest_alloc(size_t n) {
             limit = hi - 0x1000;
         }
     }
-    n = (n + 15) & ~(size_t)15;
-    if (!n) n = 16;
+    void *p = NULL;
     if (heap && heap + n <= limit) {
-        void *p = (void *)(uintptr_t)heap;
+        p = (void *)(uintptr_t)heap;
         heap += n;
+    }
+    mb_objc_unlock();
+    if (p) {
         memset(p, 0, n);
         return p;
     }
@@ -468,10 +514,30 @@ void mb_objc_debug_dump(void) {
     }
 }
 
-long mb_objc_live_object_count(void) { return g_live; }
-long mb_objc_total_alloc_count(void) { return g_allocs; }
-long mb_objc_total_free_count(void) { return g_frees; }
-long mb_objc_balance_error_count(void) { return g_balance_errors; }
+long mb_objc_live_object_count(void) {
+    mb_objc_lock();
+    long v = g_live;
+    mb_objc_unlock();
+    return v;
+}
+long mb_objc_total_alloc_count(void) {
+    mb_objc_lock();
+    long v = g_allocs;
+    mb_objc_unlock();
+    return v;
+}
+long mb_objc_total_free_count(void) {
+    mb_objc_lock();
+    long v = g_frees;
+    mb_objc_unlock();
+    return v;
+}
+long mb_objc_balance_error_count(void) {
+    mb_objc_lock();
+    long v = g_balance_errors;
+    mb_objc_unlock();
+    return v;
+}
 
 /* ------------------------------------------------------------------ lifecycle */
 
@@ -479,6 +545,7 @@ void mb_objc_runtime_init(void) {
     static int inited;
     if (inited) return;
     inited = 1;
+    mb_objc_lock_init();
     mb_foundation_init();
     mb_objc_properties_init();
 }

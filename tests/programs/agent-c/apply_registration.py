@@ -27,6 +27,11 @@ Shared-file anchors:
     writes 14 bytes; check exact stdout only" and agent B inserts its block
     after the hello_bind block ending "fi"; both are below that line, so the
     three anchors are disjoint and order-independent.
+    The hook parses run-agent-c.sh's "RESULT <name> PASS|FAIL ..." lines and
+    calls ok/bad itself: 10 PASS for the checks (9 guest tests + NSLog
+    deterministic digest) and 9 "PASS: JIT differential <name> ==
+    interpreter" lines for the interp/JIT comparisons, i.e. +19 PASS and
+    +9 comparisons in the standard tests/run.sh summary.
   * src/main.c and src/shims.c are untouched by agents A and B.
   * No g_sysmap entries are added (no Darwin syscalls), so no key overlap
     with agent A's 286, 301-309, 334, 360, 361, 372, 610, 611.
@@ -134,12 +139,40 @@ def main():
         "tests/run.sh build sources",
     )
     agent_c_block = """  # ---- agent C: Objective-C runtime + minimal Foundation guest tests
+  # run-agent-c.sh emits one RESULT line per check:
+  #   RESULT <name> PASS|FAIL interp=<rc> jit=<rc> eq=yes|no marker=yes|no
+  #   RESULT digest PASS|FAIL
+  # The hook turns them into one PASS per check and one
+  # "PASS: JIT differential <name> == interpreter" per interp/JIT comparison,
+  # so the standard harness summary counts N_C checks + M_C comparisons.
   if command -v clang >/dev/null 2>&1 && command -v ld64.lld >/dev/null 2>&1; then
-    if bash "$HERE/tests/programs/agent-c/run-agent-c.sh" > "$BUILD/agent-c.log" 2>&1; then
-      ok "agent C ObjC/Foundation suite (interpreter + JIT)"
-    else
-      bad "agent C ObjC/Foundation suite (see build/agent-c.log)"
-      tail -40 "$BUILD/agent-c.log"
+    ALOG="$BUILD/agent-c.log"
+    bash "$HERE/tests/programs/agent-c/run-agent-c.sh" > "$ALOG" 2>&1
+    ac_seen=0
+    while read -r ac_tag ac_name ac_status ac_rest; do
+      [[ "$ac_tag" == "RESULT" ]] || continue
+      ac_seen=$((ac_seen + 1))
+      if [[ "$ac_name" == "digest" ]]; then
+        if [[ "$ac_status" == "PASS" ]]; then
+          ok "agent C: NSLog output deterministic digest"
+        else
+          bad "agent C: NSLog output deterministic digest"
+        fi
+        continue
+      fi
+      if [[ "$ac_status" == "PASS" && "$ac_rest" == *"eq=yes"* ]]; then
+        ok "agent C: $ac_name (interpreter == JIT, rc=0)"
+        ok "JIT differential $ac_name == interpreter"
+      else
+        bad "agent C: $ac_name ($ac_rest)"
+        bad "JIT differential $ac_name == interpreter"
+      fi
+    done < <(grep '^RESULT ' "$ALOG")
+    if [[ $ac_seen == 0 ]]; then
+      bad "agent C ObjC/Foundation suite (no results; see build/agent-c.log)"
+      tail -30 "$ALOG"
+    elif ! grep -q '^agent-c: Passed: .*Failed: 0' "$ALOG"; then
+      tail -30 "$ALOG"
     fi
   else
     skip "agent C ObjC/Foundation tests (clang/ld64.lld not installed)"

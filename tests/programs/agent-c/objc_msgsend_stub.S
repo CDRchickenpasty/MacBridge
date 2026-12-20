@@ -55,12 +55,12 @@
     ldr x9, [sp, #152]
     cmp x9, #3
     b.eq 3f
-    ldr x4, [sp, #160]
-    cbz x4, 3f
-    stp d0, d1, [x4]
-    stp d2, d3, [x4, #16]
-    stp d4, d5, [x4, #32]
-    stp d6, d7, [x4, #48]
+    ldr x9, [sp, #160]
+    cbz x9, 3f
+    stp d0, d1, [x9]
+    stp d2, d3, [x9, #16]
+    stp d4, d5, [x9, #32]
+    stp d6, d7, [x9, #48]
 3:
     ldr x0, [sp, #168]
     ldr x1, [sp, #176]
