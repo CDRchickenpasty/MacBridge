@@ -1,0 +1,270 @@
+MacBridge | Local patch verification
+Base commit 2b63da441254350642ecc99ef5b658d1652b2bdf
+Patch MacBridge-2b63da4.patch
+Linux x86-64
+
+The GitHub job below ran on the unpatched commit.
+https://github.com/CDRchickenpasty/MacBridge/actions/runs/50594719665/job/156116089721
+50 passed, 41 failed, 0 skipped. 24 JIT runs returned 139.
+The earlier 04c705f job had 62 passes, 29 failures.
+The following tests ran locally. The patch was checked with git apply --check,
+applied to a fresh copy of the three original files and compared byte for byte
+with the files used to build the patched loader.
+
+Local cross-compilation
+The loader was built by GCC using tests/run.sh. ARM64 guest code was compiled
+with Clang 19.1.7 (Zig 0.14.1) and again with Clang 21.1.0 (Zig 0.16.0).
+Both runs used the original build script's freestanding compilation flags.
+The local linker adapter used Zig 0.14.1's Mach-O linker because ld64.lld
+was unavailable. These runs are independent checks, not a GitHub CI result.
+The linker requires a dyld_stub_binder symbol even for these freestanding
+programs. A local test-only assembly definition traps if called (brk #0).
+No lazy binding, framework application, or graphical app is verified by this.
+The adapter and trap are not shipped as runtime code in the patch.
+
+Reproduce with the repository toolchain
+1. With Clang, ld64.lld, GCC, Make and Python 3 installed, check out the base.
+2. git apply --check MacBridge-2b63da4.patch
+3. git apply MacBridge-2b63da4.patch
+4. make test
+5. Check for skipped tests and the full set of 32 JIT differential checks.
+6. Run bash scripts/bench-perf.sh only after successful correctness checks.
+
+JIT trade-off
+A block consumes a whole number of pages. With 4 KiB pages the 1 MiB buffer
+can hold at most 256 small blocks. The fallback remains available when full.
+The reported code_bytes counts emitted bytes separately from page padding.
+
+Local timing observations (Clang 21 guest)
+Seven measured invocations in each mode, alternating the order, after one
+warm-up per mode. Median elapsed wall time includes process launch and JIT.
+Benchmark             Interpreter      MB_JIT=1
+bench-intloop-O2        598.72 ms       36.58 ms
+bench-matmul-O2           6.01 ms        9.86 ms
+These microbenchmarks do not predict end-user application performance.
+
+gcc (Debian 14.2.0-19) 14.2.0
+Clang 21 local probes (stock vs patch, -11 means SIGSEGV in Python)
+stock jit_fallback_loop 0 10 
+stock jit_branches 0 42 
+stock jit_fallback_loop 1 -11 
+stock jit_branches 1 -11 
+mb-loader jit_fallback_loop 0 10 
+mb-loader jit_branches 0 42 
+mb-loader jit_fallback_loop 1 10 mb-loader: jit stats: blocks_cached=4 block_invocations=21 interpreter_fallbacks=10 code_bytes=325
+mb-loader jit_branches 1 42 mb-loader: jit stats: blocks_cached=256 block_invocations=256 interpreter_fallbacks=47 code_bytes=9472
+stock add 10 
+mb-loader add 10 
+stock sub 255 
+mb-loader sub 4 
+stock cmtst 4 
+mb-loader cmtst 255 
+stock cmeq 0 
+mb-loader cmeq 0 
+UBSan, Clang 21 guests (0 = interpreter, 1 = JIT)
+ubsan 0 38 passed 0 failed
+ubsan 1 38 passed 0 failed
+Patched Clang 21 test run
+PASS: build mb-loader
+PASS: generate fixtures
+PASS: bad magic -> 126 (rc=126)
+PASS: truncated header -> 126 (rc=126)
+PASS: bad LC size -> 126 (rc=126)
+PASS: entry outside segment -> 124 (rc=124)
+PASS: no entry point -> 124 (rc=124)
+PASS: x86-64-only image -> 125 (arch, not target) (rc=125)
+PASS: missing symbol -> 123 (rc=123)
+PASS: exit0_main (arm64) returns 0 (rc=0)
+PASS: exit42_main (arm64) returns 42 (rc=42)
+PASS: exit123_main (arm64) returns 123 (rc=123)
+PASS: exit7_unixthread (arm64 svc exit) returns 7 (rc=7)
+PASS: exit99_unixthread (arm64 svc exit) returns 99 (rc=99)
+PASS: 32-bit STR preserves high byte (rc=222)
+PASS: vector ADD (rc=10)
+PASS: vector SUB (rc=4)
+PASS: vector CMTST (true, low byte) (rc=255)
+PASS: vector CMEQ (false) (rc=0)
+PASS: loop in interpreter (rc=10)
+PASS: JIT runs multiple blocks and reuses cached code
+PASS: JIT crosses page boundaries (rc=42)
+PASS: hello_bind prints Hello, world!
+PASS: hello_chain (chained fixups) prints Hello, world!
+PASS: fat_x86_and_arm selects arm64 slice
+PASS: dry-run reports LC_MAIN and linking
+PASS: dry-run reports LC_UNIXTHREAD
+PASS: extra args are passed (exit42_main with args) (rc=42)
+PASS: dry-run reports chained fixups
+PASS: build compiled ARM64 Mach-O programs (O0..O3)
+PASS: clang-compiled arith-O0 prints OK
+PASS: clang-compiled arith-O1 prints OK
+PASS: clang-compiled arith-O2 prints OK
+PASS: clang-compiled arith-O3 prints OK
+PASS: clang-compiled recursion-O0 prints OK
+PASS: clang-compiled recursion-O1 prints OK
+PASS: clang-compiled recursion-O2 prints OK
+PASS: clang-compiled recursion-O3 prints OK
+PASS: clang-compiled loops-O0 prints OK
+PASS: clang-compiled loops-O1 prints OK
+PASS: clang-compiled loops-O2 prints OK
+PASS: clang-compiled loops-O3 prints OK
+PASS: clang-compiled strings-O0 prints OK
+PASS: clang-compiled strings-O1 prints OK
+PASS: clang-compiled strings-O2 prints OK
+PASS: clang-compiled strings-O3 prints OK
+PASS: clang-compiled calls-O0 prints OK
+PASS: clang-compiled calls-O1 prints OK
+PASS: clang-compiled calls-O2 prints OK
+PASS: clang-compiled calls-O3 prints OK
+PASS: clang-compiled fp-O0 prints OK
+PASS: clang-compiled fp-O1 prints OK
+PASS: clang-compiled fp-O2 prints OK
+PASS: clang-compiled fp-O3 prints OK
+PASS: clang-compiled neon_instr-O0 prints OK
+PASS: clang-compiled neon_instr-O1 prints OK
+PASS: clang-compiled neon_instr-O2 prints OK
+PASS: clang-compiled neon_instr-O3 prints OK
+PASS: benchmark matmul-O2 passes
+PASS: benchmark matmul-O3 passes
+PASS: benchmark sort-O2 passes
+PASS: benchmark sort-O3 passes
+PASS: benchmark image-O2 passes
+PASS: benchmark image-O3 passes
+PASS: benchmark fpbench-O2 passes
+PASS: benchmark fpbench-O3 passes
+PASS: JIT differential arith-O0 == interpreter
+PASS: JIT differential arith-O1 == interpreter
+PASS: JIT differential arith-O2 == interpreter
+PASS: JIT differential arith-O3 == interpreter
+PASS: JIT differential recursion-O0 == interpreter
+PASS: JIT differential recursion-O1 == interpreter
+PASS: JIT differential recursion-O2 == interpreter
+PASS: JIT differential recursion-O3 == interpreter
+PASS: JIT differential loops-O0 == interpreter
+PASS: JIT differential loops-O1 == interpreter
+PASS: JIT differential loops-O2 == interpreter
+PASS: JIT differential loops-O3 == interpreter
+PASS: JIT differential strings-O0 == interpreter
+PASS: JIT differential strings-O1 == interpreter
+PASS: JIT differential strings-O2 == interpreter
+PASS: JIT differential strings-O3 == interpreter
+PASS: JIT differential calls-O0 == interpreter
+PASS: JIT differential calls-O1 == interpreter
+PASS: JIT differential calls-O2 == interpreter
+PASS: JIT differential calls-O3 == interpreter
+PASS: JIT differential fp-O0 == interpreter
+PASS: JIT differential fp-O1 == interpreter
+PASS: JIT differential fp-O2 == interpreter
+PASS: JIT differential fp-O3 == interpreter
+PASS: JIT differential neon_instr-O0 == interpreter
+PASS: JIT differential neon_instr-O1 == interpreter
+PASS: JIT differential neon_instr-O2 == interpreter
+PASS: JIT differential neon_instr-O3 == interpreter
+PASS: JIT differential bench-matmul-O2 == interpreter
+PASS: JIT differential bench-sort-O2 == interpreter
+PASS: JIT differential bench-image-O2 == interpreter
+PASS: JIT differential bench-fpbench-O2 == interpreter
+PASS: hello_bind stdout exact
+
+Passed: 99  Failed: 0  Skipped: 0
+Patched Clang 19 test run
+PASS: build mb-loader
+PASS: generate fixtures
+PASS: bad magic -> 126 (rc=126)
+PASS: truncated header -> 126 (rc=126)
+PASS: bad LC size -> 126 (rc=126)
+PASS: entry outside segment -> 124 (rc=124)
+PASS: no entry point -> 124 (rc=124)
+PASS: x86-64-only image -> 125 (arch, not target) (rc=125)
+PASS: missing symbol -> 123 (rc=123)
+PASS: exit0_main (arm64) returns 0 (rc=0)
+PASS: exit42_main (arm64) returns 42 (rc=42)
+PASS: exit123_main (arm64) returns 123 (rc=123)
+PASS: exit7_unixthread (arm64 svc exit) returns 7 (rc=7)
+PASS: exit99_unixthread (arm64 svc exit) returns 99 (rc=99)
+PASS: 32-bit STR preserves high byte (rc=222)
+PASS: vector ADD (rc=10)
+PASS: vector SUB (rc=4)
+PASS: vector CMTST (true, low byte) (rc=255)
+PASS: vector CMEQ (false) (rc=0)
+PASS: loop in interpreter (rc=10)
+PASS: JIT runs multiple blocks and reuses cached code
+PASS: JIT crosses page boundaries (rc=42)
+PASS: hello_bind prints Hello, world!
+PASS: hello_chain (chained fixups) prints Hello, world!
+PASS: fat_x86_and_arm selects arm64 slice
+PASS: dry-run reports LC_MAIN and linking
+PASS: dry-run reports LC_UNIXTHREAD
+PASS: extra args are passed (exit42_main with args) (rc=42)
+PASS: dry-run reports chained fixups
+PASS: build compiled ARM64 Mach-O programs (O0..O3)
+PASS: clang-compiled arith-O0 prints OK
+PASS: clang-compiled arith-O1 prints OK
+PASS: clang-compiled arith-O2 prints OK
+PASS: clang-compiled arith-O3 prints OK
+PASS: clang-compiled recursion-O0 prints OK
+PASS: clang-compiled recursion-O1 prints OK
+PASS: clang-compiled recursion-O2 prints OK
+PASS: clang-compiled recursion-O3 prints OK
+PASS: clang-compiled loops-O0 prints OK
+PASS: clang-compiled loops-O1 prints OK
+PASS: clang-compiled loops-O2 prints OK
+PASS: clang-compiled loops-O3 prints OK
+PASS: clang-compiled strings-O0 prints OK
+PASS: clang-compiled strings-O1 prints OK
+PASS: clang-compiled strings-O2 prints OK
+PASS: clang-compiled strings-O3 prints OK
+PASS: clang-compiled calls-O0 prints OK
+PASS: clang-compiled calls-O1 prints OK
+PASS: clang-compiled calls-O2 prints OK
+PASS: clang-compiled calls-O3 prints OK
+PASS: clang-compiled fp-O0 prints OK
+PASS: clang-compiled fp-O1 prints OK
+PASS: clang-compiled fp-O2 prints OK
+PASS: clang-compiled fp-O3 prints OK
+PASS: clang-compiled neon_instr-O0 prints OK
+PASS: clang-compiled neon_instr-O1 prints OK
+PASS: clang-compiled neon_instr-O2 prints OK
+PASS: clang-compiled neon_instr-O3 prints OK
+PASS: benchmark matmul-O2 passes
+PASS: benchmark matmul-O3 passes
+PASS: benchmark sort-O2 passes
+PASS: benchmark sort-O3 passes
+PASS: benchmark image-O2 passes
+PASS: benchmark image-O3 passes
+PASS: benchmark fpbench-O2 passes
+PASS: benchmark fpbench-O3 passes
+PASS: JIT differential arith-O0 == interpreter
+PASS: JIT differential arith-O1 == interpreter
+PASS: JIT differential arith-O2 == interpreter
+PASS: JIT differential arith-O3 == interpreter
+PASS: JIT differential recursion-O0 == interpreter
+PASS: JIT differential recursion-O1 == interpreter
+PASS: JIT differential recursion-O2 == interpreter
+PASS: JIT differential recursion-O3 == interpreter
+PASS: JIT differential loops-O0 == interpreter
+PASS: JIT differential loops-O1 == interpreter
+PASS: JIT differential loops-O2 == interpreter
+PASS: JIT differential loops-O3 == interpreter
+PASS: JIT differential strings-O0 == interpreter
+PASS: JIT differential strings-O1 == interpreter
+PASS: JIT differential strings-O2 == interpreter
+PASS: JIT differential strings-O3 == interpreter
+PASS: JIT differential calls-O0 == interpreter
+PASS: JIT differential calls-O1 == interpreter
+PASS: JIT differential calls-O2 == interpreter
+PASS: JIT differential calls-O3 == interpreter
+PASS: JIT differential fp-O0 == interpreter
+PASS: JIT differential fp-O1 == interpreter
+PASS: JIT differential fp-O2 == interpreter
+PASS: JIT differential fp-O3 == interpreter
+PASS: JIT differential neon_instr-O0 == interpreter
+PASS: JIT differential neon_instr-O1 == interpreter
+PASS: JIT differential neon_instr-O2 == interpreter
+PASS: JIT differential neon_instr-O3 == interpreter
+PASS: JIT differential bench-matmul-O2 == interpreter
+PASS: JIT differential bench-sort-O2 == interpreter
+PASS: JIT differential bench-image-O2 == interpreter
+PASS: JIT differential bench-fpbench-O2 == interpreter
+PASS: hello_bind stdout exact
+
+Passed: 99  Failed: 0  Skipped: 0

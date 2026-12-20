@@ -18,6 +18,8 @@
 
 <p align="center"><b>Run Apple Silicon (ARM64) macOS applications on x86-64 Linux — no VM, no macOS installation, no guest kernel, no Apple hardware.</b></p>
 
+<p align="center"><a href="#for-agents">For Agents</a></p>
+
 ---
 
 ## Install
@@ -220,6 +222,18 @@ Requires: x86-64 Linux, GCC or Clang, GNU Make, Python 3.
 - **Exit 123** — unresolved imports; missing symbols are printed.
 - **`macbridge run x.app` fails** — `Info.plist` lacks `CFBundleExecutable` or binary not executable.
 - **`macbridge install x.dmg` fails** — install 7-Zip (`p7zip-full` / `7zip`).
+
+## For Agents
+
+[Open the agent guide](agents/README.md) · [Full prompt](agents/MacBridge-Kimi.txt) · [ARM64 patch](agents/MacBridge-2b63da4.patch) · [Local test results](agents/MacBridge-2b63da4-tests.txt)
+
+Copy this prompt into your coding agent.
+
+```text
+Read https://raw.githubusercontent.com/CDRchickenpasty/MacBridge/main/agents/MacBridge-Kimi.txt
+Check current main, apply the verified patch only if needed, and follow GitHub Actions
+through completion on a fix branch. Return the tested commit, run URL and results.
+```
 
 ## Contributing
 
