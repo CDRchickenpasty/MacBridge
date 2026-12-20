@@ -147,19 +147,27 @@ jobs:
               exit 1
             fi
           done
-          test "$(grep -c '^agent-a-' tests/programs.manifest)" -eq 4
-          test "$(grep -c '^cf_core ' tests/programs.manifest)" -eq 1
-          test "$(grep -c 'F("_pthread_create"' src/shims.c)" -eq 1
-          test "$(grep -c 'case 286:' src/arm64.c)" -eq 1
-          test "$(grep -c 'agent B dyld suite' tests/run.sh)" -eq 1
-          test "$(grep -c 'agent C: Objective-C' tests/run.sh)" -eq 1
-          test "$(grep -c 'AppKit GUI app bundle' tests/run.sh)" -eq 1
+          a_count=$(grep -c '^agent-a-' tests/programs.manifest)
+          test "$a_count" -eq 4
+          cf_count=$(grep -c '^cf_core ' tests/programs.manifest)
+          test "$cf_count" -eq 1
+          pthread_count=$(grep -c 'mb_darwin_pthread_create' src/shims.c)
+          test "$pthread_count" -eq 1
+          syscall_count=$(grep -c 'case 286:' src/arm64.c)
+          test "$syscall_count" -eq 1
+          b_count=$(grep -c 'agent B dyld suite' tests/run.sh)
+          test "$b_count" -eq 1
+          c_count=$(grep -c 'agent C: Objective-C' tests/run.sh)
+          test "$c_count" -eq 1
+          d_count=$(grep -c 'AppKit GUI app bundle' tests/run.sh)
+          test "$d_count" -eq 1
           bash tests/programs/agent-d/build-test-app.sh
           make
           bash tests/run.sh > "$GITHUB_WORKSPACE/fresh.log" 2>&1 || true
           tail -n 30 "$GITHUB_WORKSPACE/fresh.log"
           awk '/^Passed:/ { complete = ($2 == 156 && $4 == 0 && $6 == 0) } END { exit !complete }' "$GITHUB_WORKSPACE/fresh.log"
-          test "$(grep -c 'PASS.*JIT differential' "$GITHUB_WORKSPACE/fresh.log)" -eq 53
+          diff_count=$(grep -c 'PASS.*JIT differential' "$GITHUB_WORKSPACE/fresh.log")
+          test "$diff_count" -eq 53
       - name: Measure interpreter vs JIT performance
         run: bash scripts/bench-perf.sh 2>&1 | tee perf.log
       - name: Upload failure log
