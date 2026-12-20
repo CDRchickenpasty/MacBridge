@@ -14,6 +14,9 @@ typedef signed char BOOL;
 #ifndef NO
 #define NO ((BOOL)0)
 #endif
+#ifndef nil
+#define nil ((id)0)
+#endif
 
 @class NSString, NSArray, NSMutableArray, NSDictionary, NSMutableDictionary;
 @class NSNumber, NSData, NSException, NSError, NSRunLoop, NSThread;
@@ -53,6 +56,9 @@ __attribute__((objc_root_class))
 - (NSString *)stringByAppendingString:(NSString *)str;
 @end
 
+@interface NSConstantString : NSString
+@end
+
 @interface NSArray : NSObject
 + (instancetype)array;
 + (instancetype)arrayWithObject:(id)obj;
@@ -60,6 +66,9 @@ __attribute__((objc_root_class))
 - (NSUInteger)count;
 - (id)objectAtIndex:(NSUInteger)index;
 - (BOOL)containsObject:(id)obj;
+@end
+
+@interface NSConstantArray : NSArray
 @end
 
 @interface NSMutableArray : NSArray
@@ -72,6 +81,9 @@ __attribute__((objc_root_class))
 + (instancetype)dictionaryWithObjectsAndKeys:(id)firstObject, ...;
 - (NSUInteger)count;
 - (id)objectForKey:(id)key;
+@end
+
+@interface NSConstantDictionary : NSDictionary
 @end
 
 @interface NSMutableDictionary : NSDictionary
@@ -97,6 +109,13 @@ __attribute__((objc_root_class))
 - (void)getValue:(void *)value;
 - (const char *)objCType;
 - (NSString *)stringValue;
+@end
+
+@interface NSConstantIntegerNumber : NSNumber
+@end
+@interface NSConstantFloatNumber : NSNumber
+@end
+@interface NSConstantDoubleNumber : NSNumber
 @end
 
 @interface NSData : NSObject
@@ -143,7 +162,10 @@ __attribute__((objc_root_class))
 
 extern void NSLog(NSString *format, ...);
 
-/* Internal runtime probe exported by mb_objc.h for the ARC balance test. */
+/* Internal runtime probes exported by mb_objc.h for the ARC balance test. */
 extern long mb_objc_live_object_count(void);
+extern long mb_objc_balance_error_count(void);
+extern long mb_objc_total_alloc_count(void);
+extern long mb_objc_total_free_count(void);
 
 #endif

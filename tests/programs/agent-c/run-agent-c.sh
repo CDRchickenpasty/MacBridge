@@ -24,8 +24,9 @@ if ! command -v "$CLANG" >/dev/null 2>&1 || ! command -v "$LD" >/dev/null 2>&1; 
 fi
 
 TARGET=(--target=arm64-apple-macos11)
-CFLAGS=(-O0 -fobjc-arc -fno-constant-cfstrings -fobjc-runtime=macosx-11.0
-        -fno-stack-protector -ffreestanding -fno-builtin -I "$HERE")
+CFLAGS=(-O0 -fobjc-arc -fobjc-exceptions -fno-constant-cfstrings
+        -fobjc-runtime=macosx-11.0 -fno-stack-protector -ffreestanding
+        -fno-builtin -I "$HERE")
 LDFLAGS=(-arch arm64 -platform_version macos 11.0 11.0 -e _main
          -undefined dynamic_lookup)
 
