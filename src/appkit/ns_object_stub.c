@@ -54,6 +54,10 @@ void mb_appkit_unimplemented(const char *reason) {
     abort();
 }
 
+const char *mb_appkit_last_error(void) {
+    return mb_cf_last_error();
+}
+
 /* Convert an AppKit string argument to a newly allocated UTF-8 copy. In the
  * C-shim path the argument is a CFStringRef; with the ObjC bridge installed
  * it is an NSString*. NULL is treated as the empty string. */
@@ -136,4 +140,161 @@ const char *mb_nsobject_class_name(const void *obj) {
     const mb_nsobject_t *o = (const mb_nsobject_t *)obj;
     if (!o || o->magic != MB_NSOBJECT_MAGIC) return NULL;
     return o->class_name;
+}
+
+/* ---------------------------------------------------------------- shim dispatch */
+
+typedef struct {
+    const char *name;
+    void *ptr;
+    int is_data;
+} appkit_shim_entry_t;
+
+#define AK_F(n) { "_" #n, (void *)(uintptr_t)&n, 0 }
+#define AK_D(n) { "_" #n, (void *)(uintptr_t)&n, 1 }
+
+static const appkit_shim_entry_t g_appkit_shims[] = {
+    AK_F(NSApplication_sharedApplication), AK_F(NSApplication_setDelegate),
+    AK_F(NSApplication_delegate), AK_F(NSApplication_run),
+    AK_F(NSApplication_terminate), AK_F(NSApplication_stop),
+    AK_F(NSApplication_replyToApplicationShouldTerminate),
+    AK_F(NSApplication_keyDown), AK_F(NSApplicationMain),
+    AK_F(NSResponder_keyDown), AK_F(NSResponder_keyUp),
+    AK_F(NSResponder_flagsChanged), AK_F(NSResponder_mouseDown),
+    AK_F(NSResponder_nextResponder), AK_F(NSResponder_setNextResponder),
+    AK_F(NSWindow_alloc_init), AK_F(NSWindow_makeKeyAndOrderFront),
+    AK_F(NSWindow_close), AK_F(NSWindow_alloc_initWithContentRect),
+    AK_F(NSWindow_orderOut), AK_F(NSWindow_setTitle), AK_F(NSWindow_title),
+    AK_F(NSWindow_setContentView), AK_F(NSWindow_contentView),
+    AK_F(NSWindow_isVisible), AK_F(NSWindow_setStyleMask),
+    AK_F(NSWindow_styleMask), AK_F(NSWindow_alloc),
+    AK_F(NSWindow_initWithContentRect),
+    AK_F(NSView_alloc_initWithFrame), AK_F(NSView_addSubview),
+    AK_F(NSView_removeFromSuperview), AK_F(NSView_superview),
+    AK_F(NSView_setFrame), AK_F(NSView_getFrame), AK_F(NSView_getBounds),
+    AK_F(NSView_setNeedsDisplay), AK_F(NSView_alloc),
+    AK_F(NSView_initWithFrame),
+    AK_F(NSTextField_alloc_initWithFrame), AK_F(NSTextField_labelWithString),
+    AK_F(NSTextField_setStringValue), AK_F(NSTextField_stringValue),
+    AK_F(NSTextField_setEditable), AK_F(NSTextField_isEditable),
+    AK_F(NSTextField_alloc), AK_F(NSTextField_initWithFrame),
+    AK_F(NSEvent_getType), AK_F(NSEvent_getKeyCode),
+    AK_F(NSEvent_getModifierFlags), AK_F(NSEvent_getCharactersUTF8),
+    AK_F(NSEvent_getLocationInWindow),
+    AK_F(mb_appkit_set_objc_bridge), AK_F(mb_appkit_get_objc_bridge),
+    AK_F(mb_appkit_set_link_ctx), AK_F(mb_appkit_unimplemented),
+    AK_F(mb_appkit_last_error), AK_F(mb_appkit_get_classes),
+    AK_D(NSApp)
+};
+
+void *mb_appkit_shim_lookup(const char *name) {
+    if (!name) return NULL;
+    for (size_t i = 0; i < sizeof(g_appkit_shims) / sizeof(g_appkit_shims[0]); i++)
+        if (strcmp(g_appkit_shims[i].name, name) == 0) return g_appkit_shims[i].ptr;
+    return NULL;
+}
+
+static uint64_t appkit_generic_call(void *fn, const uint64_t a[6]) {
+    typedef uint64_t (*generic_fn)(uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t);
+    generic_fn f;
+    memcpy(&f, &fn, sizeof(f));
+    return f(a[0], a[1], a[2], a[3], a[4], a[5]);
+}
+
+int mb_appkit_shim_call(void *fn, const uint64_t args[6], uint64_t *ret) {
+    if (!fn || !args || !ret) return 0;
+    for (size_t i = 0; i < sizeof(g_appkit_shims) / sizeof(g_appkit_shims[0]); i++) {
+        if (g_appkit_shims[i].is_data || g_appkit_shims[i].ptr != fn) continue;
+        *ret = appkit_generic_call(fn, args);
+        return 1;
+    }
+    return 0;
+}
+
+/* ---------------------------------------------------------------- class registration table */
+
+#define AK_M(sel, fn) { sel, #fn, (void *)(uintptr_t)&fn }
+
+static const mb_appkit_method_t g_nsapplication_methods[] = {
+    AK_M("sharedApplication", NSApplication_sharedApplication),
+    AK_M("setDelegate:", NSApplication_setDelegate),
+    AK_M("delegate", NSApplication_delegate),
+    AK_M("run", NSApplication_run),
+    AK_M("terminate:", NSApplication_terminate),
+    AK_M("stop:", NSApplication_stop),
+    AK_M("replyToApplicationShouldTerminate:", NSApplication_replyToApplicationShouldTerminate),
+    AK_M("keyDown:", NSApplication_keyDown)
+};
+
+static const mb_appkit_method_t g_nsresponder_methods[] = {
+    AK_M("keyDown:", NSResponder_keyDown),
+    AK_M("keyUp:", NSResponder_keyUp),
+    AK_M("flagsChanged:", NSResponder_flagsChanged),
+    AK_M("mouseDown:", NSResponder_mouseDown),
+    AK_M("nextResponder", NSResponder_nextResponder),
+    AK_M("setNextResponder:", NSResponder_setNextResponder)
+};
+
+static const mb_appkit_method_t g_nswindow_methods[] = {
+    AK_M("alloc", NSWindow_alloc),
+    AK_M("initWithContentRect:styleMask:backing:defer:", NSWindow_initWithContentRect),
+    AK_M("makeKeyAndOrderFront:", NSWindow_makeKeyAndOrderFront),
+    AK_M("close", NSWindow_close),
+    AK_M("orderOut:", NSWindow_orderOut),
+    AK_M("setTitle:", NSWindow_setTitle),
+    AK_M("title", NSWindow_title),
+    AK_M("contentView", NSWindow_contentView),
+    AK_M("setContentView:", NSWindow_setContentView),
+    AK_M("isVisible", NSWindow_isVisible),
+    AK_M("setStyleMask:", NSWindow_setStyleMask),
+    AK_M("styleMask", NSWindow_styleMask)
+};
+
+static const mb_appkit_method_t g_nsview_methods[] = {
+    AK_M("alloc", NSView_alloc),
+    AK_M("initWithFrame:", NSView_initWithFrame),
+    AK_M("addSubview:", NSView_addSubview),
+    AK_M("removeFromSuperview", NSView_removeFromSuperview),
+    AK_M("superview", NSView_superview),
+    AK_M("setFrame:", NSView_setFrame),
+    AK_M("bounds", NSView_getBounds),
+    AK_M("setNeedsDisplay:", NSView_setNeedsDisplay)
+};
+
+static const mb_appkit_method_t g_nstextfield_methods[] = {
+    AK_M("alloc", NSTextField_alloc),
+    AK_M("initWithFrame:", NSTextField_initWithFrame),
+    AK_M("labelWithString:", NSTextField_labelWithString),
+    AK_M("setStringValue:", NSTextField_setStringValue),
+    AK_M("stringValue", NSTextField_stringValue),
+    AK_M("setEditable:", NSTextField_setEditable),
+    AK_M("isEditable", NSTextField_isEditable)
+};
+
+static const mb_appkit_method_t g_nsevent_methods[] = {
+    AK_M("type", NSEvent_getType),
+    AK_M("keyCode", NSEvent_getKeyCode),
+    AK_M("modifierFlags", NSEvent_getModifierFlags),
+    AK_M("locationInWindow", NSEvent_getLocationInWindow)
+};
+
+static const mb_appkit_class_t g_appkit_classes[] = {
+    { "NSEvent", "NSObject", g_nsevent_methods,
+      sizeof(g_nsevent_methods) / sizeof(g_nsevent_methods[0]) },
+    { "NSResponder", "NSObject", g_nsresponder_methods,
+      sizeof(g_nsresponder_methods) / sizeof(g_nsresponder_methods[0]) },
+    { "NSView", "NSResponder", g_nsview_methods,
+      sizeof(g_nsview_methods) / sizeof(g_nsview_methods[0]) },
+    { "NSTextField", "NSView", g_nstextfield_methods,
+      sizeof(g_nstextfield_methods) / sizeof(g_nstextfield_methods[0]) },
+    { "NSWindow", "NSResponder", g_nswindow_methods,
+      sizeof(g_nswindow_methods) / sizeof(g_nswindow_methods[0]) },
+    { "NSApplication", "NSResponder", g_nsapplication_methods,
+      sizeof(g_nsapplication_methods) / sizeof(g_nsapplication_methods[0]) }
+};
+
+const mb_appkit_class_t *mb_appkit_get_classes(size_t *count) {
+    if (count) *count = sizeof(g_appkit_classes) / sizeof(g_appkit_classes[0]);
+    return g_appkit_classes;
 }
