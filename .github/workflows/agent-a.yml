@@ -28,8 +28,19 @@ jobs:
           sudo apt-get install -y clang lld llvm >/dev/null
           clang --version | head -1
           ld64.lld --version
-      - name: Apply registration requests to this checkout
-        run: python3 tests/programs/agent-a/apply_registration.py .
+      - name: Apply registration requests (idempotency checked)
+        run: |
+          set -euo pipefail
+          python3 tests/programs/agent-a/apply_registration.py --check .
+          python3 tests/programs/agent-a/apply_registration.py .
+          python3 tests/programs/agent-a/apply_registration.py --check .
+          python3 tests/programs/agent-a/apply_registration.py .
+          test "$(grep -c '^agent-a-' tests/programs.manifest)" -eq 4
+          test "$(grep -c '^    { 286, 186,' src/darwin_syscall.c)" -eq 1
+          test "$(grep -c 'F("_pthread_create"' src/shims.c)" -eq 1
+          test "$(grep -c 'case 286:' src/arm64.c)" -eq 1
+          test "$(grep -c 'Agent A: threading, TLS and local Mach IPC guest binaries' tests/run.sh)" -eq 1
+          echo "registration idempotent: --check clean, second apply changed nothing"
       - name: Build loader and agent A guest binaries
         run: |
           make
@@ -109,7 +120,15 @@ jobs:
           mkdir -p /tmp/verified/tests/programs/agent-a
           cp tests/programs/agent-a/* /tmp/verified/tests/programs/agent-a/
           cd /tmp/verified
+          python3 tests/programs/agent-a/apply_registration.py --check .
           python3 tests/programs/agent-a/apply_registration.py .
+          python3 tests/programs/agent-a/apply_registration.py --check .
+          python3 tests/programs/agent-a/apply_registration.py .
+          test "$(grep -c '^agent-a-' tests/programs.manifest)" -eq 4
+          test "$(grep -c '^    { 286, 186,' src/darwin_syscall.c)" -eq 1
+          test "$(grep -c 'F("_pthread_create"' src/shims.c)" -eq 1
+          test "$(grep -c 'case 286:' src/arm64.c)" -eq 1
+          test "$(grep -c 'Agent A: threading, TLS and local Mach IPC guest binaries' tests/run.sh)" -eq 1
       - name: Build and run the full suite on the verified base
         run: |
           set -uo pipefail

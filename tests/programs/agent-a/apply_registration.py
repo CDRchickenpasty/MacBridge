@@ -1,31 +1,57 @@
 #!/usr/bin/env python3
 """Apply agent A's registration requests to a MacBridge source tree.
 
-Usage: python3 tests/programs/agent-a/apply_registration.py [repo-root]
+Usage: python3 tests/programs/agent-a/apply_registration.py [--check] [repo-root]
 
 This is the executable form of the registration requests in the agent A
 output.  It edits only shared files the coordinator owns; the agent A branch
 itself does not modify them.  Every edit is anchored on exact existing text so
 it fails loudly if the tree has moved on.
+
+The script is idempotent: for each anchored edit, if the replacement text is
+already present the edit is skipped; otherwise the original anchor must occur
+exactly once.  Manifest entries are added only when missing.  --check performs
+a dry run without writing and fails only when an edit is neither applied nor
+applicable.
 """
 import os
 import sys
+
+CHECK = False
 
 
 def replace_once(path, old, new, label):
     with open(path, "r", encoding="utf-8") as f:
         text = f.read()
+    if new in text:
+        print(f"ok {path}: {label} (already applied)")
+        return
     count = text.count(old)
     if count != 1:
-        raise SystemExit(f"{path}: anchor for {label} found {count} times")
-    text = text.replace(old, new, 1)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(text)
-    print(f"patched {path}: {label}")
+        raise SystemExit(
+            f"{path}: anchor for {label} found {count} times "
+            "(neither old nor new state matches)"
+        )
+    if not CHECK:
+        text = text.replace(old, new, 1)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
 
 
 def main():
-    root = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
+    global CHECK
+    root = None
+    for arg in sys.argv[1:]:
+        if arg == "--check":
+            CHECK = True
+        elif arg.startswith("-"):
+            raise SystemExit(f"unknown option: {arg}")
+        elif root is None:
+            root = arg
+        else:
+            raise SystemExit(f"unexpected argument: {arg}")
+    root = os.path.abspath(root if root is not None else ".")
     p = lambda *parts: os.path.join(root, *parts)
 
     # 1. Makefile: build and link the new sources.
@@ -82,15 +108,37 @@ def main():
     )
 
     # 3. tests/programs.manifest: register the compiled guest programs.
-    with open(p("tests", "programs.manifest"), "a", encoding="utf-8") as f:
-        f.write(
-            "\n# Agent A: thread/TLS/local Mach IPC guest ARM64 programs.\n"
-            "agent-a-pthread-basic O2\n"
-            "agent-a-tls           O2\n"
-            "agent-a-mach-port     O2\n"
-            "agent-a-mach-errors   O2\n"
-        )
-    print("patched tests/programs.manifest: agent A entries")
+    manifest_path = p("tests", "programs.manifest")
+    with open(manifest_path, "r", encoding="utf-8") as f:
+        manifest_text = f.read()
+    manifest_lines = manifest_text.splitlines()
+    manifest_header = "# Agent A: thread/TLS/local Mach IPC guest ARM64 programs."
+    manifest_entries = [
+        "agent-a-pthread-basic O2",
+        "agent-a-tls           O2",
+        "agent-a-mach-port     O2",
+        "agent-a-mach-errors   O2",
+    ]
+    present_names = set()
+    for line in manifest_lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            present_names.add(stripped.split()[0])
+    missing_entries = [
+        entry for entry in manifest_entries
+        if entry.split()[0] not in present_names
+    ]
+    if not missing_entries:
+        print(f"ok {manifest_path}: agent A entries (already applied)")
+    elif CHECK:
+        print(f"would patch {manifest_path}: agent A entries {missing_entries}")
+    else:
+        with open(manifest_path, "a", encoding="utf-8") as f:
+            if manifest_header not in manifest_text:
+                f.write("\n" + manifest_header + "\n")
+            for entry in missing_entries:
+                f.write(entry + "\n")
+        print(f"patched {manifest_path}: agent A entries")
 
     # 4. scripts/build-clang-programs.sh: find agent-a/*.c sources.
     replace_once(
@@ -253,7 +301,8 @@ def main():
         "shims.c guest ABI bridge entries",
     )
 
-    print("registration applied successfully")
+    print("registration check passed (dry run)" if CHECK
+          else "registration applied successfully")
 
 
 if __name__ == "__main__":
