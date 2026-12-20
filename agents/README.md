@@ -1,6 +1,18 @@
 # For Agents
 
-## Start or resume a coding session
+## JIT performance work
+
+[Resume PR #7](PR7-Resume.md) · [Prepared commit](https://github.com/CDRchickenpasty/MacBridge/commit/e401b8a8da65092b504f2cde633e7fa41bd49fa6)
+
+For the existing performance branch, copy this into your agent.
+
+```text
+Read https://raw.githubusercontent.com/CDRchickenpasty/MacBridge/main/agents/PR7-Resume.md
+Resume PR #7 from its current head. Verify the base before making changes.
+Continue through CI, benchmark validation and profiling. Keep the PR unmerged.
+```
+
+## General coding sessions
 
 [Extended coding prompt](MacBridge-Long-Run.md) · [Verified ARM64 fixes](https://github.com/CDRchickenpasty/MacBridge/pull/6) · [GitHub Actions](https://github.com/CDRchickenpasty/MacBridge/actions)
 

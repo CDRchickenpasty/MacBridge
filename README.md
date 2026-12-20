@@ -225,7 +225,7 @@ Requires: x86-64 Linux, GCC or Clang, GNU Make, Python 3.
 
 ## For Agents
 
-[Extended coding prompt](agents/MacBridge-Long-Run.md) · [Agent guide and patch archive](agents/README.md) · [ARM64 verification](https://github.com/CDRchickenpasty/MacBridge/pull/6)
+[Resume PR #7](agents/PR7-Resume.md) · [Extended coding prompt](agents/MacBridge-Long-Run.md) · [Agent guide and patch archive](agents/README.md) · [ARM64 verification](https://github.com/CDRchickenpasty/MacBridge/pull/6)
 
 Copy this prompt into your coding agent.
 
