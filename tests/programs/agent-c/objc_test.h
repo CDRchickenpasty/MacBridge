@@ -63,6 +63,7 @@ __attribute__((objc_root_class))
 + (instancetype)array;
 + (instancetype)arrayWithObject:(id)obj;
 + (instancetype)arrayWithObjects:(id)first, ...;
++ (instancetype)arrayWithObjects:(const id [])objects count:(NSUInteger)cnt;
 - (NSUInteger)count;
 - (id)objectAtIndex:(NSUInteger)index;
 - (BOOL)containsObject:(id)obj;
@@ -79,6 +80,9 @@ __attribute__((objc_root_class))
 @interface NSDictionary : NSObject
 + (instancetype)dictionary;
 + (instancetype)dictionaryWithObjectsAndKeys:(id)firstObject, ...;
++ (instancetype)dictionaryWithObjects:(const id [])objects
+                              forKeys:(const id [])keys
+                                count:(NSUInteger)cnt;
 - (NSUInteger)count;
 - (id)objectForKey:(id)key;
 @end

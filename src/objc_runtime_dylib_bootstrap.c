@@ -24,6 +24,14 @@ static void *g_objc_empty_vtable_storage[2];
 static mb_ehtype_t g_nsexception_ehtype = {
     (const void **)g_objc_empty_vtable_storage, "NSException", NULL
 };
+static mb_ehtype_t g_id_ehtype = {
+    (const void **)g_objc_empty_vtable_storage, "id", NULL
+};
+static uint64_t mb_dyld_stub_binder(uint64_t a, uint64_t b, uint64_t c,
+                                    uint64_t d, uint64_t e, uint64_t f) {
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f;
+    return 0;
+}
 
 /* Minimal exception entry points (guest stack unwinding is not modelled;
  * @throw/@catch syntax compiles and NSException works as an object). */
@@ -116,8 +124,13 @@ static void *mb_lookup_core(const char *name) {
         S("_objc_exception_try_enter", mb_exc_try_enter),
         S("_objc_exception_try_exit", mb_exc_try_exit),
         S("__gxx_personality_v0", mb_exc_personality),
+        S("___gxx_personality_v0", mb_exc_personality),
         S("__objc_personality_v0", mb_exc_personality),
+        S("___objc_personality_v0", mb_exc_personality),
         S("__Unwind_Resume", mb_unwind_resume),
+        S("_OBJC_EHTYPE_id", &g_id_ehtype),
+        S("dyld_stub_binder", mb_dyld_stub_binder),
+        S("_dyld_stub_binder", mb_dyld_stub_binder),
         /* ARC/objc runtime global data symbols (Mach-O adds _) */
         S("__objc_empty_cache", g_objc_empty_cache),
         S("__objc_empty_vtable", &g_objc_empty_vtable),
