@@ -348,16 +348,17 @@ anchors stay stable). No `g_sysmap` entries (agent A's keys 286, 301–309,
 (the agent-c runner compiles its own `.m` tests).
 Command: `python3 tests/programs/agent-c/apply_registration.py --check` then
 `python3 tests/programs/agent-c/apply_registration.py` (run after A and B in
-the integration pass; the branch workflow `.github/workflows/agent-c-objc.yml`
-runs A → B → C and builds with `-Werror` to verify anchors and warnings).
+the integration pass; the same steps were exercised on the branch CI at
+`420a323` with A → B → C applied and a `-Werror` build, and the temporary
+`.github/workflows/agent-c-objc.yml` was removed before merge so nothing runs
+duplicate validation on main).
 
 ## 16. Downstream readiness
 
 Ready for the coordinator integration pass: branch diff is additions-only to
 owned files (`src/objc_*.c`, `src/objc_internal.h`, `src/mb_objc.h`,
-`src/foundation/*`, `src/mb_foundation.h`, `tests/programs/agent-c/*`,
-`.github/workflows/agent-c-objc.yml`). With A → B → C applied on a tree based
-on main 58e7dba, the full suite is `Passed: 135  Failed: 0  Skipped: 0` with
-45 JIT-differential comparisons and the agent-c suite is
-`Passed: 10  Failed: 0  Skipped: 0`. No shared-file commits on the branch; no
-scope expansion.
+`src/foundation/*`, `src/mb_foundation.h`, `tests/programs/agent-c/*`). With
+A → B → C applied on a tree based on main 58e7dba, the full suite is
+`Passed: 135  Failed: 0  Skipped: 0` with 45 JIT-differential comparisons and
+the agent-c suite is `Passed: 10  Failed: 0  Skipped: 0`. No shared-file
+commits on the branch; no scope expansion.

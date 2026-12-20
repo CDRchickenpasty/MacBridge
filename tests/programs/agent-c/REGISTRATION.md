@@ -79,6 +79,13 @@ counts a JIT differential success as one PASS).
   section appended after `CoreAudio, Metal.`.
 - `CHANGELOG.md`: agent C entry under `## 0.3.6 (in development)`.
 
-The branch workflow `.github/workflows/agent-c-objc.yml` runs the script's
-`--check` and apply steps before `make`, so the anchors are verified on every
-push without shared files being committed on the branch.
+The validation recipe (no committed workflow): on a checkout of the base tree,
+run `python3 tests/programs/agent-a/apply_registration.py --check .` /
+`apply_registration.py .`, the same for agent B, then
+`python3 tests/programs/agent-c/apply_registration.py --check` and
+`python3 tests/programs/agent-c/apply_registration.py`, build with
+`make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"`,
+and run `tests/programs/agent-c/run-agent-c.sh` + `tests/run.sh`. This is how
+the 135/0/0/45 run and the agent-c 10/0/0 run were verified; the temporary
+`.github/workflows/agent-c-objc.yml` was removed before merge so nothing runs
+duplicate validation on main.
