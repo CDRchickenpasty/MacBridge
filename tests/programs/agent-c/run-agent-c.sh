@@ -45,12 +45,12 @@ JITSUM="$TMP/jitsum.txt"
 # Failure diagnostics are accumulated and printed at the very end so the
 # whole per-test result set stays visible in the tail of CI logs.
 debug_dump() {
-  local name=$1 bin=$2 show_interp=${3:-1}
+  local name=$1 bin=$2 show_interp=${3:-1} want_jit=${4:-0}
   local dbg=""
   if [[ $show_interp == 1 ]]; then
     dbg=$(MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$bin" 2>&1 |
           grep -E 'objc: send|objc: super2|objc: methods|objc:  method|objc: load|objc: category|objcdbg|nslogdbg|nsstrdbg|faulting|unimplemented|mb-loader: arm64' |
-          head -8)
+          head -10)
   fi
   if [[ -n "$dbg" ]]; then
     {
@@ -66,7 +66,7 @@ debug_dump() {
       fi
     } >> "$SUMMARY"
   fi
-  if [[ ${JIT_DBG_SHOWN:-0} == 0 ]]; then
+  if [[ ${JIT_DBG_SHOWN:-0} == 0 && $want_jit == 1 ]]; then
     JIT_DBG_SHOWN=1
     local tr lastpc
     tr=$(MB_JIT=1 MB_TRACE=1 "$LOADER" "$bin" 2>&1 | tail -6 || true)
@@ -74,6 +74,11 @@ debug_dump() {
       echo "--- JIT trace tail ($name) ---"
       printf '%s\n' "$tr"
       lastpc=$(printf '%s\n' "$tr" | grep -o 'pc=[0-9a-f]*' | tail -1 | cut -d= -f2)
+      if command -v llvm-objdump >/dev/null 2>&1; then
+        echo "--- bind table ($name) ---"
+        llvm-objdump --macho --bind --lazy-bind "$bin" 2>/dev/null |
+          grep -E '_objc|_NSLog|_mb_' | head -16
+      fi
       if [[ -n "${lastpc:-}" ]] && command -v llvm-objdump >/dev/null 2>&1; then
         local lo hi
         lo=$(printf '0x%x' $(( 0x$lastpc - 0x28 )))
@@ -121,11 +126,12 @@ check_test() {
   [[ "$out0" == "$out1" ]] && eq=yes
   [[ "$out0" == *"$marker"* ]] && mk=yes
   echo "RESULT $name interp=$rc0 jit=$rc1 out_equal=$eq marker=$mk" >> "$RESULTS"
-  local show=1
+  local show=1 want_jit=0
   [[ $rc0 == 0 && $mk == yes ]] && show=0
+  [[ $rc0 == 0 && $rc1 != 0 ]] && want_jit=1
   if [[ $rc0 != 0 || $rc1 != 0 ]]; then
     echo "FAIL: $name rc interp=$rc0 jit=$rc1" >&2
-    debug_dump "$name" "$bin" "$show"
+    debug_dump "$name" "$bin" "$show" "$want_jit"
     fail=$((fail + 1))
     return
   fi
@@ -133,13 +139,13 @@ check_test() {
     echo "FAIL: $name interpreter/JIT output differs" >&2
     printf 'interp: %s\n' "$(printf '%s\n' "$out0" | tail -4)" >&2
     printf 'jit: %s\n' "$(printf '%s\n' "$out1" | tail -4)" >&2
-    debug_dump "$name" "$bin" "$show"
+    debug_dump "$name" "$bin" "$show" "$want_jit"
     fail=$((fail + 1))
     return
   fi
   if [[ "$out0" != *"$marker"* ]]; then
     echo "FAIL: $name missing '$marker'; output: $out0" >&2
-    debug_dump "$name" "$bin" 1
+    debug_dump "$name" "$bin" 1 "$want_jit"
     fail=$((fail + 1))
     return
   fi
@@ -176,13 +182,13 @@ echo "===== agent-c failure summary ====="
 cat "$SUMMARY"
 echo "===== end summary ====="
 echo
+echo "===== agent-c JIT trace (first JIT-only failure) ====="
+cat "$JITSUM"
+echo "===== end JIT trace ====="
+echo
 echo "===== agent-c results ====="
 cat "$RESULTS"
 echo "===== end results ====="
-echo
-echo "===== agent-c JIT trace (first failure) ====="
-cat "$JITSUM"
-echo "===== end JIT trace ====="
 echo
 echo "agent-c: Passed: $pass  Failed: $fail  Skipped: $skip"
 [[ $fail -eq 0 ]]
