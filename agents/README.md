@@ -1,26 +1,30 @@
 # For Agents
 
-The active task is to verify the ARM64 interpreter and JIT fixes on x86-64 Linux. Use the repository's Clang and LLVM job to check the result.
+## Start or resume a coding session
 
-## Start here
+[Extended coding prompt](MacBridge-Long-Run.md) · [Verified ARM64 fixes](https://github.com/CDRchickenpasty/MacBridge/pull/6) · [GitHub Actions](https://github.com/CDRchickenpasty/MacBridge/actions)
 
-Copy this into your coding agent.
+Paste this into your coding agent.
 
 ```text
-Read https://raw.githubusercontent.com/CDRchickenpasty/MacBridge/main/agents/MacBridge-Kimi.txt
-Work in CDRchickenpasty/MacBridge. Check current main before applying the patch.
-Use a fix branch and preserve newer work. Follow the tests through completion.
-Return the tested commit, Actions link, actual pass/fail/skip counts and any blocker.
+Read https://raw.githubusercontent.com/CDRchickenpasty/MacBridge/main/agents/MacBridge-Long-Run.md
+Start or resume the work now. Use up to 90 minutes of productive time within the
+available session. Continue through implementation, testing, CI and performance
+measurement. Keep the draft PR updated so another session can resume.
 ```
+
+The first performance target is the image benchmark. The earlier JIT run was slower than the interpreter on this workload. Check the current measurements before selecting an optimisation.
+
+## ARM64 patch archive
+
+[PR #6](https://github.com/CDRchickenpasty/MacBridge/pull/6) contains the changes below. Check whether the branch already includes them before using these files.
 
 | File | Purpose |
 | --- | --- |
-| [MacBridge-Kimi.txt](MacBridge-Kimi.txt) | Full prompt with an embedded copy of the patch for agents that can fetch only one file. |
+| [MacBridge-Kimi.txt](MacBridge-Kimi.txt) | Original patch instructions with an embedded copy of the diff. |
 | [MacBridge-2b63da4.patch](MacBridge-2b63da4.patch) | Exact changes to the ARM64 engine, fixture generator and test runner. |
 | [MacBridge-2b63da4-tests.txt](MacBridge-2b63da4-tests.txt) | Local results, toolchain differences, JIT cache trade-offs and timing samples. |
 
-## Evidence
+[The original ARM64 job](https://github.com/CDRchickenpasty/MacBridge/actions/runs/50594719665/job/156116089721) had 50 passes and 41 failures. [The PR job](https://github.com/CDRchickenpasty/MacBridge/actions/runs/50658823995/job/156316799193) passed all 99 checks with zero skips, including 32 interpreter/JIT comparisons.
 
-[Commit 2b63da4](https://github.com/CDRchickenpasty/MacBridge/commit/2b63da441254350642ecc99ef5b658d1652b2bdf) had [50 passes and 41 failures in the ARM64 job](https://github.com/CDRchickenpasty/MacBridge/actions/runs/50594719665/job/156116089721). The patched local run passed 99 checks, including 32 interpreter and JIT comparisons, using Zig's Mach-O linker. Check [GitHub Actions](https://github.com/CDRchickenpasty/MacBridge/actions/workflows/ci.yml) for a run on the actual source changes with `ld64.lld`.
-
-Keep future handoffs in this directory. Record the base commit, include the exact files and verification results, and update this index and the [main README](../README.md#for-agents) together.
+Keep future handoffs in this directory. Record the base commit, include the relevant files and verification results, and update this index and the [main README](../README.md#for-agents) together.

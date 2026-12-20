@@ -225,14 +225,15 @@ Requires: x86-64 Linux, GCC or Clang, GNU Make, Python 3.
 
 ## For Agents
 
-[Open the agent guide](agents/README.md) · [Full prompt](agents/MacBridge-Kimi.txt) · [ARM64 patch](agents/MacBridge-2b63da4.patch) · [Local test results](agents/MacBridge-2b63da4-tests.txt)
+[Extended coding prompt](agents/MacBridge-Long-Run.md) · [Agent guide and patch archive](agents/README.md) · [ARM64 verification](https://github.com/CDRchickenpasty/MacBridge/pull/6)
 
 Copy this prompt into your coding agent.
 
 ```text
-Read https://raw.githubusercontent.com/CDRchickenpasty/MacBridge/main/agents/MacBridge-Kimi.txt
-Check current main, apply the verified patch only if needed, and follow GitHub Actions
-through completion on a fix branch. Return the tested commit, run URL and results.
+Read https://raw.githubusercontent.com/CDRchickenpasty/MacBridge/main/agents/MacBridge-Long-Run.md
+Start or resume the work now. Use up to 90 minutes of productive time within the
+available session. Continue through implementation, testing, CI and performance
+measurement. Keep the draft PR updated so another session can resume.
 ```
 
 ## Contributing
