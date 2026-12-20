@@ -145,7 +145,7 @@ int mb_objc_parse_method_list(mb_class_info_t *info, const void *ml,
                               int guest, int category, int seq);
 int mb_objc_find_macho_section(void *img, const char *seg, const char *sect,
                                uint64_t *addr, uint64_t *size);
-void mb_objc_attach_categories(void);
+int mb_objc_attach_categories(void);
 void mb_objc_collect_loads(void);
 int mb_objc_install_initialize_hook(void);
 int mb_objc_install_load_hook(mb_lookup_out_t *out);
