@@ -64,9 +64,22 @@ debug_dump() {
   } >> "$SUMMARY"
   if [[ ${JIT_DBG_SHOWN:-0} == 0 ]]; then
     JIT_DBG_SHOWN=1
+    local tr lastpc
+    tr=$(MB_JIT=1 MB_TRACE=1 "$LOADER" "$bin" 2>&1 | tail -6 || true)
     {
       echo "--- JIT trace tail ($name) ---"
-      MB_JIT=1 MB_TRACE=1 "$LOADER" "$bin" 2>&1 | tail -6 || true
+      printf '%s\n' "$tr"
+      lastpc=$(printf '%s\n' "$tr" | grep -o 'pc=[0-9a-f]*' | tail -1 | cut -d= -f2)
+      if [[ -n "${lastpc:-}" ]] && command -v llvm-objdump >/dev/null 2>&1; then
+        local lo hi
+        lo=$(printf '0x%x' $(( 0x$lastpc - 0x40 )))
+        hi=$(printf '0x%x' $(( 0x$lastpc + 0x48 )))
+        echo "--- JIT disasm around 0x$lastpc ($name) ---"
+        llvm-objdump -d --no-show-raw-insn --start-address="$lo" --stop-address="$hi" "$bin" 2>/dev/null | head -44
+        echo "--- text symbols ($name) ---"
+        llvm-nm -n "$bin" 2>/dev/null | grep -E ' [Tt] ' | head -24
+        echo "--- end disasm ---"
+      fi
       echo "--- end JIT trace ---"
     } >> "$JITSUM"
   fi
