@@ -113,35 +113,35 @@ jobs:
         run: |
           # Build both reference loaders and use the same guest binaries for all three.
           baseline=4c17a7b2dcb885e56d4aedcc78876fb9247190c8
-          linear_cache=e401b8a8da65092b504f2cde633e7fa41bd49fa6
-          git fetch --no-tags --depth=1 origin "$baseline" "$linear_cache"
+          simd_baseline=0f0d36d52086a853f9e55d95e6a8bcd6e721c1f9
+          git fetch --no-tags --depth=1 origin "$baseline" "$simd_baseline"
           git worktree add --detach "$RUNNER_TEMP/macbridge-pr6" "$baseline"
-          git worktree add --detach "$RUNNER_TEMP/macbridge-linear" "$linear_cache"
+          git worktree add --detach "$RUNNER_TEMP/macbridge-simd-base" "$simd_baseline"
           gcc --version | sed -n '1p'
           clang --version | sed -n '1p'
           ld64.lld --version
           make CC=gcc -C "$RUNNER_TEMP/macbridge-pr6"
-          make CC=gcc -C "$RUNNER_TEMP/macbridge-linear"
+          make CC=gcc -C "$RUNNER_TEMP/macbridge-simd-base"
           make CC=gcc -B
           {
             echo "PR #6: $baseline"
-            PAIRS=7 MB_LOADER="$RUNNER_TEMP/macbridge-pr6/build/mb-loader" bash scripts/bench-perf.sh
-            echo "PR #7 linear cache: $linear_cache"
-            PAIRS=7 MB_LOADER="$RUNNER_TEMP/macbridge-linear/build/mb-loader" bash scripts/bench-perf.sh
-            echo "PR #7 indexed cache: $(git rev-parse HEAD)"
-            PAIRS=7 bash scripts/bench-perf.sh
+            PAIRS=7 MB_LOADER="$RUNNER_TEMP/macbridge-pr6/build/mb-loader" bash scripts/bench-perf.sh tests/fixtures/clang/bench-*-O2
+            echo "PR #7 SIMD baseline: $simd_baseline"
+            PAIRS=7 MB_LOADER="$RUNNER_TEMP/macbridge-simd-base/build/mb-loader" bash scripts/bench-perf.sh tests/fixtures/clang/bench-*-O2
+            echo "PR #7 current: $(git rev-parse HEAD)"
+            PAIRS=7 bash scripts/bench-perf.sh tests/fixtures/clang/bench-*-O2
           } 2>&1 | tee perf.log
       - name: Count and decode frequent interpreter fallbacks
         shell: bash
         run: |
-          for workload in image sort matmul; do
+          for workload in image sort matmul fpbench; do
             echo "$workload"
             trace="$RUNNER_TEMP/$workload.trace"
             env -u MB_NO_JIT MB_JIT=1 ./build/mb-loader -vv \
               "tests/fixtures/clang/bench-$workload-O2" 2>"$trace"
             grep 'jit stats:' "$trace"
             awk '/^  pc=.* insn=/ {print "0x" substr($2, 6)}' "$trace" |
-              sort | uniq -c | sort -nr | sed -n '1,8p' |
+              sort | uniq -c | sort -nr | sed -n '1,16p' |
               while read -r count word; do
                 printf '%7d ' "$count"
                 bash scripts/disasm-words.sh "$word"
