@@ -24,6 +24,13 @@
 #define MB_DYLD_NO_BASE_ALIAS 1
 #include "mb_dyld.h"
 
+#if defined(__GNUC__) && !defined(__clang__)
+/* Path quoting routinely formats 4096-byte image paths into 1024-byte
+ * diagnostic buffers; clamp with dyld_cpy where it matters, and keep the
+ * warnings-as-errors CI job focused on real bugs. */
+#pragma GCC diagnostic ignored "-Wformat-truncation"
+#endif
+
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
 #endif
@@ -181,6 +188,70 @@ static uint64_t rd64(const uint8_t *p) {
     return v;
 }
 
+/* Clamped string copies: avoid -Wformat-truncation on known-size buffers. */
+static void dyld_cpy(char *dst, size_t n, const char *src) {
+    if (!dst || !n) return;
+    if (!src) src = "";
+    size_t l = strlen(src);
+    if (l >= n) l = n - 1;
+    memcpy(dst, src, l);
+    dst[l] = 0;
+}
+
+static void dyld_cat2(char *dst, size_t n, const char *a, const char *b) {
+    if (!dst || !n) return;
+    if (!a) a = "";
+    if (!b) b = "";
+    size_t al = strlen(a);
+    if (al >= n) al = n - 1;
+    memcpy(dst, a, al);
+    size_t bl = strlen(b);
+    if (bl > n - 1 - al) bl = n - 1 - al;
+    memcpy(dst + al, b, bl);
+    dst[al + bl] = 0;
+}
+
+static void dyld_join2(char *dst, size_t n, const char *a, const char *b) {
+    if (!dst || !n) return;
+    if (!a) a = "";
+    if (!b) b = "";
+    size_t al = strlen(a);
+    if (al > n - 1) al = n - 1;
+    memcpy(dst, a, al);
+    size_t pos = al;
+    if (pos < n - 1) dst[pos++] = '/';
+    size_t bl = strlen(b);
+    if (bl > n - 1 - pos) bl = n - 1 - pos;
+    memcpy(dst + pos, b, bl);
+    dst[pos + bl] = 0;
+}
+
+static void dyld_join_n(char *dst, size_t n, const char *a, size_t alen,
+                         const char *b) {
+    if (!dst || !n) return;
+    if (!a) { alen = 0; a = ""; }
+    if (!b) b = "";
+    if (alen > n - 1) alen = n - 1;
+    memcpy(dst, a, alen);
+    size_t pos = alen;
+    if (pos < n - 1) dst[pos++] = '/';
+    size_t bl = strlen(b);
+    if (bl > n - 1 - pos) bl = n - 1 - pos;
+    memcpy(dst + pos, b, bl);
+    dst[pos + bl] = 0;
+}
+
+static size_t dyld_app(char *dst, size_t n, size_t pos, const char *s) {
+    if (!dst || !n || pos >= n) return pos;
+    if (!s) s = "";
+    size_t l = strlen(s);
+    if (l > n - 1 - pos) l = n - 1 - pos;
+    memcpy(dst + pos, s, l);
+    pos += l;
+    dst[pos] = 0;
+    return pos;
+}
+
 static int read_uleb(const uint8_t *buf, size_t size, size_t *pos, uint64_t *out) {
     uint64_t r = 0;
     int shift = 0;
@@ -228,10 +299,10 @@ static void dyld_seterr(dyld_env_t *env, int rc, const char *fmt, ...) {
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
     if (env && env->err && env->errlen) {
-        snprintf(env->err, env->errlen, "%s", buf);
+        dyld_cpy(env->err, env->errlen, buf);
         env->failed = 1;
     }
-    snprintf(g_dyld.last_error, sizeof(g_dyld.last_error), "%s", buf);
+    dyld_cpy(g_dyld.last_error, sizeof(g_dyld.last_error), buf);
     (void)rc;
 }
 
@@ -259,7 +330,7 @@ static void dyld_missing_add(dyld_env_t *env, const char *name) {
         dyld_logf(env->verbose, "too many unresolved symbols; %s not listed", name);
         return;
     }
-    snprintf(env->missing[env->nmissing], sizeof(env->missing[0]), "%s", name);
+    dyld_cpy(env->missing[env->nmissing], sizeof(env->missing[0]), name);
     env->nmissing++;
 }
 
@@ -271,8 +342,8 @@ static void dyld_commit_missing(dyld_env_t *env) {
             if (strcmp(env->ctx->missing[j], env->missing[i]) == 0) { dup = 1; break; }
         if (dup) continue;
         if (env->ctx->missing_count >= MB_MAX_MISSING) break;
-        snprintf(env->ctx->missing[env->ctx->missing_count],
-                 sizeof(env->ctx->missing[0]), "%s", env->missing[i]);
+        dyld_cpy(env->ctx->missing[env->ctx->missing_count],
+                 sizeof(env->ctx->missing[0]), env->missing[i]);
         env->ctx->missing_count++;
     }
 }
@@ -280,15 +351,17 @@ static void dyld_commit_missing(dyld_env_t *env) {
 static void dyld_print_missing(dyld_env_t *env) {
     if (!env || env->nmissing == 0) return;
     char buf[1024];
-    int n = snprintf(buf, sizeof(buf), "%zu unresolved symbol(s):", env->nmissing);
-    for (size_t i = 0; i < env->nmissing && i < 4; i++) {
-        if (n < (int)sizeof(buf) - 2)
-            n += snprintf(buf + n, sizeof(buf) - (size_t)n, " %s", env->missing[i]);
-    }
-    if (env->nmissing > 4 && n < (int)sizeof(buf) - 6)
-        snprintf(buf + n, sizeof(buf) - (size_t)n, " ...");
+    int n0 = snprintf(buf, sizeof(buf), "%zu unresolved symbol(s):", env->nmissing);
+    size_t pos = n0 > 0 ? (size_t)n0 : 0;
+    if (pos >= sizeof(buf)) pos = sizeof(buf) - 1;
+    for (size_t i = 0; i < env->nmissing && i < 4; i++)
+        pos = dyld_app(buf, sizeof(buf), pos, " "),
+        pos = dyld_app(buf, sizeof(buf), pos, env->missing[i]);
+    if (env->nmissing > 4)
+        pos = dyld_app(buf, sizeof(buf), pos, " ...");
+    (void)pos;
     fprintf(stderr, "mb-loader: dyld: %s\n", buf);
-    snprintf(g_dyld.last_error, sizeof(g_dyld.last_error), "%s", buf);
+    dyld_cpy(g_dyld.last_error, sizeof(g_dyld.last_error), buf);
 }
 
 static int dyld_exists(const char *path) {
@@ -297,10 +370,10 @@ static int dyld_exists(const char *path) {
 
 static void dyld_dirname(const char *path, char *dir, size_t dirsize) {
     if (!dirsize) return;
-    if (!path || !path[0]) { snprintf(dir, dirsize, "."); return; }
+    if (!path || !path[0]) { dyld_cpy(dir, dirsize, "."); return; }
     const char *slash = strrchr(path, '/');
-    if (!slash) { snprintf(dir, dirsize, "."); return; }
-    if (slash == path) { snprintf(dir, dirsize, "/"); return; }
+    if (!slash) { dyld_cpy(dir, dirsize, "."); return; }
+    if (slash == path) { dyld_cpy(dir, dirsize, "/"); return; }
     size_t n = (size_t)(slash - path);
     if (n >= dirsize) n = dirsize - 1;
     memcpy(dir, path, n);
@@ -314,17 +387,17 @@ static int dyld_expand_prefix(const char *pattern, mb_dyld_node_t *requester,
     char dir[4096];
     if (strncmp(pattern, load, strlen(load)) == 0) {
         dyld_dirname(requester ? requester->resolved : "", dir, sizeof(dir));
-        snprintf(out, outn, "%s%s", dir, pattern + strlen(load));
+        dyld_cat2(out, outn, dir, pattern + strlen(load));
         return 1;
     }
     if (strncmp(pattern, exe, strlen(exe)) == 0) {
         const char *base = g_dyld.main_node ? g_dyld.main_node->resolved
                                             : (requester ? requester->resolved : "");
         dyld_dirname(base, dir, sizeof(dir));
-        snprintf(out, outn, "%s%s", dir, pattern + strlen(exe));
+        dyld_cat2(out, outn, dir, pattern + strlen(exe));
         return 1;
     }
-    snprintf(out, outn, "%s", pattern);
+    dyld_cpy(out, outn, pattern);
     return 0;
 }
 
@@ -343,8 +416,8 @@ static int dyld_resolve_dep_path(mb_dyld_node_t *requester, const char *name,
             char cand[8192];
             dyld_expand_prefix(requester->lc.rpaths[i], requester,
                                expanded, sizeof(expanded));
-            snprintf(cand, sizeof(cand), "%s/%s", expanded, rest);
-            if (dyld_exists(cand)) { snprintf(out, outn, "%s", cand); return 1; }
+            dyld_join2(cand, sizeof(cand), expanded, rest);
+            if (dyld_exists(cand)) { dyld_cpy(out, outn, cand); return 1; }
         }
         return 0;
     }
@@ -352,11 +425,11 @@ static int dyld_resolve_dep_path(mb_dyld_node_t *requester, const char *name,
     if (strncmp(name, "@loader_path", 12) == 0 ||
         strncmp(name, "@executable_path", 16) == 0) {
         dyld_expand_prefix(name, requester, expanded, sizeof(expanded));
-        snprintf(out, outn, "%s", expanded);
+        dyld_cpy(out, outn, expanded);
         return 1;
     }
     if (strchr(name, '/')) {
-        snprintf(out, outn, "%s", name);
+        dyld_cpy(out, outn, name);
         return 1;
     }
     const char *dlp = getenv("DYLD_LIBRARY_PATH");
@@ -367,14 +440,14 @@ static int dyld_resolve_dep_path(mb_dyld_node_t *requester, const char *name,
             size_t len = colon ? (size_t)(colon - p) : strlen(p);
             if (len) {
                 char cand[4096];
-                snprintf(cand, sizeof(cand), "%.*s/%s", (int)len, p, name);
-                if (dyld_exists(cand)) { snprintf(out, outn, "%s", cand); return 1; }
+                dyld_join_n(cand, sizeof(cand), p, len, name);
+                if (dyld_exists(cand)) { dyld_cpy(out, outn, cand); return 1; }
             }
             if (!colon) break;
             p = colon + 1;
         }
     }
-    snprintf(out, outn, "%s", name);
+    dyld_cpy(out, outn, name);
     return 1;
 }
 
@@ -708,8 +781,10 @@ static int dyld_load_deps(dyld_env_t *env, mb_dyld_node_t *node) {
             int rc = dyld_load_node(env, d->name, path, &child);
             if (rc != MB_OK) {
                 char sub[1024];
-                snprintf(sub, sizeof(sub), "%s",
-                         env->err && env->err[0] ? env->err : path);
+                if (env->err && env->err[0])
+                    dyld_cpy(sub, sizeof(sub), env->err);
+                else
+                    dyld_cpy(sub, sizeof(sub), path);
                 dyld_seterr(env, rc, "\"%s\": %s \"%s\": %s",
                             node->resolved, dyld_dep_cmd_name(d), d->name, sub);
                 return rc;
@@ -748,9 +823,9 @@ static int dyld_load_node(dyld_env_t *env, const char *requested,
     node->img = img;
     node->owned = 1;
     node->state = DYLD_STATE_LOADING;
-    snprintf(node->load_name, sizeof(node->load_name), "%s",
+    dyld_cpy(node->load_name, sizeof(node->load_name),
              requested ? requested : resolved_path);
-    snprintf(node->resolved, sizeof(node->resolved), "%s", resolved_path);
+    dyld_cpy(node->resolved, sizeof(node->resolved), resolved_path);
 
     char tmperr[512] = {0};
     int rc = mb_macho_open(resolved_path, img, tmperr, sizeof(tmperr));
@@ -777,9 +852,9 @@ static int dyld_load_node(dyld_env_t *env, const char *requested,
         free(img); free(node);
         return rc;
     }
-    snprintf(node->install_name, sizeof(node->install_name), "%s",
+    dyld_cpy(node->install_name, sizeof(node->install_name),
              node->lc.has_id && node->lc.id_name[0] ? node->lc.id_name
-                                                     : resolved_path);
+                                                    : resolved_path);
 
     /* Deduplicate by install name (DB2: name-only matching, no versions). */
     for (size_t i = 0; i < g_dyld.nnodes; i++) {
@@ -908,8 +983,10 @@ static int dyld_finish_missing(dyld_env_t *env) {
         if (env->err && env->errlen && env->err[0] == '\0') {
             size_t n = env->nmissing;
             if (env->ctx && env->ctx->missing_count > n) n = env->ctx->missing_count;
-            snprintf(env->err, env->errlen,
+            char msg[128];
+            snprintf(msg, sizeof(msg),
                      "%zu unresolved symbol(s); see the missing list", n);
+            dyld_cpy(env->err, env->errlen, msg);
         }
         return MB_ERR_SYMBOL;
     }
@@ -945,10 +1022,9 @@ int mb_link_image(mb_link_ctx_t *ctx, char *err, size_t errlen) {
     main_node->owned = 0;
     main_node->is_main = 1;
     main_node->state = DYLD_STATE_LOADING;
-    snprintf(main_node->load_name, sizeof(main_node->load_name), "%s", img->path);
-    snprintf(main_node->resolved, sizeof(main_node->resolved), "%s", img->path);
-    snprintf(main_node->install_name, sizeof(main_node->install_name), "%s",
-             img->path);
+    dyld_cpy(main_node->load_name, sizeof(main_node->load_name), img->path);
+    dyld_cpy(main_node->resolved, sizeof(main_node->resolved), img->path);
+    dyld_cpy(main_node->install_name, sizeof(main_node->install_name), img->path);
     main_node->slide = 0;
     main_node->base = mb_image_base(img);
     g_dyld.nodes[g_dyld.nnodes++] = main_node;
@@ -1113,11 +1189,14 @@ void *mb_dyld_lookup_flat(const char *sym) {
 void *mb_dyld_dlopen(const char *path) {
     char errbuf[1024] = {0};
     if (!path || path[0] != '/') {
-        snprintf(errbuf, sizeof(errbuf),
-                 "dlopen(\"%s\"): path must be absolute (standalone dylib path)",
-                 path ? path : "");
+        dyld_cpy(errbuf, sizeof(errbuf), "dlopen(\"");
+        size_t ep = strlen(errbuf);
+        ep = dyld_app(errbuf, sizeof(errbuf), ep, path ? path : "");
+        ep = dyld_app(errbuf, sizeof(errbuf), ep,
+                      "\"): path must be absolute (standalone dylib path)");
+        (void)ep;
         fprintf(stderr, "mb-loader: dyld: %s\n", errbuf);
-        snprintf(g_dyld.last_error, sizeof(g_dyld.last_error), "%s", errbuf);
+        dyld_cpy(g_dyld.last_error, sizeof(g_dyld.last_error), errbuf);
         return NULL;
     }
     mb_dyld_node_t *existing = dyld_find_node_by_path(path, path);
@@ -1216,6 +1295,6 @@ int mb_dyld_reset(void) {
 
 int mb_dyld_last_error(char *buf, size_t len) {
     if (!buf || !len) return -1;
-    snprintf(buf, len, "%s", g_dyld.last_error);
+    dyld_cpy(buf, len, g_dyld.last_error);
     return 0;
 }

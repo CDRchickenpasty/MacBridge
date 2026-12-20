@@ -256,7 +256,7 @@ static int dyld_process_bind_stream(dyld_env_t *env, mb_dyld_node_t *node,
                 ref.type = type;
                 ref.ordinal = ordinal;
                 ref.weak_import = weak_import;
-                snprintf(ref.sym, sizeof(ref.sym), "%s", sym);
+                dyld_cpy(ref.sym, sizeof(ref.sym), sym);
                 int rc = dyld_weak_ref_add(env, &ref);
                 if (rc != MB_OK) {
                     dyld_seterr(env, MB_ERR_MAP, "out of memory (weak binds)");
@@ -299,7 +299,7 @@ static int dyld_process_bind_stream(dyld_env_t *env, mb_dyld_node_t *node,
                 ref.node = node; ref.seg_index = (uint32_t)seg_index;
                 ref.addr_off = addr_off; ref.addend = addend; ref.type = type;
                 ref.ordinal = ordinal; ref.weak_import = weak_import;
-                snprintf(ref.sym, sizeof(ref.sym), "%s", sym);
+                dyld_cpy(ref.sym, sizeof(ref.sym), sym);
                 int rc = dyld_weak_ref_add(env, &ref);
                 if (rc != MB_OK) {
                     dyld_seterr(env, MB_ERR_MAP, "out of memory (weak binds)");
@@ -345,7 +345,7 @@ static int dyld_process_bind_stream(dyld_env_t *env, mb_dyld_node_t *node,
                 ref.node = node; ref.seg_index = (uint32_t)seg_index;
                 ref.addr_off = addr_off; ref.addend = addend; ref.type = type;
                 ref.ordinal = ordinal; ref.weak_import = weak_import;
-                snprintf(ref.sym, sizeof(ref.sym), "%s", sym);
+                dyld_cpy(ref.sym, sizeof(ref.sym), sym);
                 int rc = dyld_weak_ref_add(env, &ref);
                 if (rc != MB_OK) {
                     dyld_seterr(env, MB_ERR_MAP, "out of memory (weak binds)");
@@ -394,7 +394,7 @@ static int dyld_process_bind_stream(dyld_env_t *env, mb_dyld_node_t *node,
                     ref.node = node; ref.seg_index = (uint32_t)seg_index;
                     ref.addr_off = addr_off; ref.addend = addend; ref.type = type;
                     ref.ordinal = ordinal; ref.weak_import = weak_import;
-                    snprintf(ref.sym, sizeof(ref.sym), "%s", sym);
+                    dyld_cpy(ref.sym, sizeof(ref.sym), sym);
                     int rc = dyld_weak_ref_add(env, &ref);
                     if (rc != MB_OK) {
                         dyld_seterr(env, MB_ERR_MAP, "out of memory (weak binds)");

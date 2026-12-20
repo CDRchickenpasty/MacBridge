@@ -1,6 +1,8 @@
 name: Agent B (dyld) verification
 
 on:
+  push:
+    branches: [feat/agent-b-dyld]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -13,34 +15,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  agent-b-dyld:
-    name: dyld image graph / symbols / fixups / ObjC sections
+  agent-b-branch:
+    name: dyld image graph / symbols / fixups / ObjC sections (branch)
+    if: github.event_name == 'push' || github.head_ref == 'feat/agent-b-dyld'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
       - name: Install compiler toolchain
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y clang lld llvm gcc make python3
-          command -v clang
-          command -v ld64.lld || ls /usr/bin/ld64.lld* /usr/lib/llvm-*/bin/ld64.lld 2>/dev/null
+          sudo apt-get install -y clang lld llvm gcc make python3 >/dev/null
+          clang --version | head -1
+          ld64.lld --version
       - name: Build loader
         run: make
-      - name: Run baseline regression suite (99 checks / 32 comparisons)
+      - name: Baseline regression suite (base main has pre-existing JIT failures)
         run: |
-          set -o pipefail
-          bash tests/run.sh 2>&1 | tee baseline.log
+          set -uo pipefail
+          bash tests/run.sh > baseline.log 2>&1 || true
+          tail -n 25 baseline.log
+          grep -q '^Passed:' baseline.log
           passed=$(grep -c '^PASS:' baseline.log)
           comparisons=$(grep -c '^PASS: JIT differential' baseline.log)
-          echo "baseline-passed=$passed baseline-comparisons=$comparisons"
-      - name: Build and run agent B tests
+          echo "branch baseline: passed=$passed comparisons=$comparisons (base main JIT W^X failures are PR #6 scope)"
+      - name: Build and run agent B tests (interpreter gated; JIT gated on e401b8a)
         run: |
           set -o pipefail
-          bash tests/programs/agent-b/run-agent-b.sh 2>&1 | tee agent-b.log
+          AGENT_B_GATE_JIT=0 bash tests/programs/agent-b/run-agent-b.sh 2>&1 | tee agent-b.log
       - name: Summary
         if: always()
         run: |
-          echo "--- baseline summary ---"
+          echo "--- branch baseline summary ---"
           tail -n 3 baseline.log 2>/dev/null || true
           echo "--- agent B summary ---"
           tail -n 20 agent-b.log 2>/dev/null || true
@@ -48,11 +55,72 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: failure-agent-b
+          name: failure-agent-b-branch
           path: |
             baseline.log
             agent-b.log
             agent-b-build.log
             tests/programs/agent-b/out
+          if-no-files-found: ignore
+          retention-days: 14
+
+  agent-b-verified-base:
+    name: Agent B on verified 99/32 base (e401b8a)
+    if: github.event_name == 'push' || github.head_ref == 'feat/agent-b-dyld'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Install compiler toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang lld llvm gcc make python3 >/dev/null
+          clang --version | head -1
+          ld64.lld --version
+      - name: Overlay agent B files on the verified base
+        run: |
+          set -euo pipefail
+          base=e401b8a8da65092b504f2cde633e7fa41bd49fa6
+          rm -rf /tmp/verified
+          mkdir -p /tmp/verified
+          if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$base"
+          fi
+          git archive "$base" | tar -x -C /tmp/verified
+          cp src/dyld.c src/mb_dyld.h src/dyld_load_commands.c \
+             src/dyld_symbols.c src/dyld_rebase.c src/dyld_bind.c \
+             src/dyld_objc_sections.c /tmp/verified/src/
+          mkdir -p /tmp/verified/tests/programs
+          cp -r tests/programs/agent-b /tmp/verified/tests/programs/
+      - name: Baseline + agent B on the verified base
+        run: |
+          set -uo pipefail
+          cd /tmp/verified
+          make
+          bash tests/run.sh > full.log 2>&1 || true
+          tail -n 30 full.log
+          cp full.log "$GITHUB_WORKSPACE/verified-baseline.log"
+          awk '/^Passed:/ { if ($2 >= 99 && $4 == 0 && $6 == 0) ok = 1 } END { exit !ok }' full.log
+          diffs=$(grep -c 'PASS: JIT differential' full.log)
+          echo "verified baseline: passed=$(grep -c '^PASS:' full.log) failed=$(awk '/^Passed:/ {print $4}' full.log) comparisons=$diffs (expected 32)"
+          test "$diffs" -ge 32
+          set -o pipefail
+          AGENT_B_GATE_JIT=1 bash tests/programs/agent-b/run-agent-b.sh 2>&1 | tee "$GITHUB_WORKSPACE/verified-agent-b.log"
+      - name: Summary
+        if: always()
+        run: |
+          echo "--- verified baseline summary ---"
+          tail -n 3 verified-baseline.log 2>/dev/null || true
+          echo "--- verified agent B summary ---"
+          tail -n 20 verified-agent-b.log 2>/dev/null || true
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: failure-agent-b-verified
+          path: |
+            verified-baseline.log
+            verified-agent-b.log
           if-no-files-found: ignore
           retention-days: 14

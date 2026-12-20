@@ -114,7 +114,7 @@ static int dyld_lc_add_dep(mb_dyld_lc_t *lc, const char *name, uint32_t kind,
     }
     mb_dyld_dep_t *d = &lc->deps[lc->ndeps++];
     memset(d, 0, sizeof(*d));
-    snprintf(d->name, sizeof(d->name), "%s", name);
+    dyld_cpy(d->name, sizeof(d->name), name);
     d->kind = kind;
     d->timestamp = timestamp;
     d->cur_version = cur;
