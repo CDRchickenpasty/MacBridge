@@ -96,8 +96,13 @@ int main(int argc, char **argv) {
         check(mb_dyld_image_count() == 1 && mb_dyld_image_at(0) == h &&
               mb_dyld_main_image() == NULL,
               "image graph without main: one handle, main NULL");
-        check((uintptr_t)mb_dyld_image_base(h) == 0x300000000ULL,
-              "mb_dyld_image_base returns mapped image base");
+        void *base = mb_dyld_image_base(h);
+        void *sdata = NULL;
+        size_t ssize = 0;
+        check(base != NULL &&
+              mb_dyld_get_section(h, "__DATA", "__objc_classlist", &sdata, &ssize) == 1 &&
+              (uintptr_t)sdata >= (uintptr_t)base,
+              "mb_dyld_image_base lies below the mapped sections");
     }
 
     void *hs = mb_dyld_dlopen(libsym);

@@ -43,7 +43,7 @@ compile_obj() {
 link_dylib() {
   local out=$1 install=$2 base=$3; shift 3
   "$LD" "${LD64[@]}" -dylib -install_name "$install" -image_base "$base" \
-       -o "$out" "$OUT/agent-b-support.o" "$@" 2>"$out.log" || {
+       -o "$out" -L "$OUT" -lSystem.B "$@" 2>"$out.log" || {
     echo "--- link failed: $out ---"; sed -n '1,60p' "$out.log"; return 1; }
   return 0
 }
@@ -51,13 +51,23 @@ link_dylib() {
 link_exe() {
   local out=$1 base=$2; shift 2
   "$LD" "${LD64[@]}" -e _main -image_base "$base" \
-       -o "$out" "$OUT/agent-b-support.o" "$@" 2>"$out.log" || {
+       -o "$out" -L "$OUT" -lSystem.B "$@" 2>"$out.log" || {
     echo "--- link failed: $out ---"; sed -n '1,60p' "$out.log"; return 1; }
   return 0
 }
 
 compile_obj agent-b-support.c "$OUT/agent-b-support.o" || exit 1
-ok "build test-only dyld_stub_binder object"
+# lld wants dyld_stub_binder to be a DylibSymbol (it only emits the GOT
+# binding entry when the symbol comes from a dylib, not the same object).
+# This test-only shim has the /usr/lib install name so the loader treats it
+# as the libSystem shim, never opens the file, and resolves the binder via
+# its local fallback (eager binding means it is never called).
+"$LD" "${LD64[@]}" -dylib -install_name /usr/lib/libSystem.B.dylib \
+     -o "$OUT/libSystem.B.dylib" "$OUT/agent-b-support.o" \
+     >"$OUT/libSystem.B.log" 2>&1 || {
+  echo "--- link failed: libSystem.B.dylib ---"
+  sed -n '1,60p' "$OUT/libSystem.B.log"; exit 1; }
+ok "build test-only libSystem.B.dylib shim (dyld_stub_binder)"
 
 # ---- two-dylibs: exe -> libA -> libB cross-image calls
 compile_obj two-dylibs-libB.c "$OUT/libB.o" || exit 1

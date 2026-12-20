@@ -368,6 +368,10 @@ static int dyld_exists(const char *path) {
     return path && path[0] && access(path, R_OK) == 0;
 }
 
+/* Eager binding fills every lazy pointer, so this test/runtime fallback for
+ * ld64.lld's dyld_stub_binder GOT slot is never called. */
+static void dyld_stub_binder_fallback(void) { for (;;) {} }
+
 static void dyld_dirname(const char *path, char *dir, size_t dirsize) {
     if (!dirsize) return;
     if (!path || !path[0]) { dyld_cpy(dir, dirsize, "."); return; }

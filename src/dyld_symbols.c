@@ -349,10 +349,12 @@ static int dyld_resolve_ordinal(dyld_env_t *env, mb_dyld_node_t *req,
     }
     mb_dyld_dep_t *d = &req->lc.deps[ordinal - 1];
     if (d->kind == DYLD_DEP_SHIM) {
-        if (env && env->ctx && env->ctx->lookup_shim) {
+        if (env && env->ctx && env->ctx->lookup_shim)
             a = env->ctx->lookup_shim(name);
-            if (a) { if (value_out) *value_out = a; return 0; }
-        }
+        if (!a && (strcmp(name, "dyld_stub_binder") == 0 ||
+                   strcmp(name, "_dyld_stub_binder") == 0))
+            a = (void *)(uintptr_t)dyld_stub_binder_fallback;
+        if (a) { if (value_out) *value_out = a; return 0; }
         return (weak_import || dyld_is_objc_reserved(name)) ? 1 : 2;
     }
     if (!d->node) {
