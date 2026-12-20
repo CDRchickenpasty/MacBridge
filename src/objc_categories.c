@@ -28,6 +28,8 @@ int mb_objc_attach_categories(void) {
     if (!img) return 0;
     uint64_t addr = 0, size = 0;
     if (mb_objc_find_macho_section(img, "__DATA", "__objc_catlist",
+                                   &addr, &size) != 0 &&
+        mb_objc_find_macho_section(img, "__DATA_CONST", "__objc_catlist",
                                    &addr, &size) != 0)
         return 0;
     int seq = 0;

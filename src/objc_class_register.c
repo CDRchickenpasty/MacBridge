@@ -64,8 +64,14 @@ int mb_objc_find_macho_section(void *img_v, const char *seg, const char *sect,
 #if defined(MB_DYLD_OBJC_SECTIONS_AVAILABLE)
     void *data = NULL;
     size_t bytes = 0;
-    if (!img_v || !seg || !sect) return -1;
-    if (mb_dyld_get_section(img_v, seg, sect, &data, &bytes) != 1) return -1;
+    if (!seg || !sect) return -1;
+    /* The runtime only reads the main image: try the passed handle first,
+     * then the contract's NULL = main image form. */
+    int r = img_v ? mb_dyld_get_section(img_v, seg, sect, &data, &bytes)
+                  : mb_dyld_get_section(NULL, seg, sect, &data, &bytes);
+    if (r != 1 && img_v)
+        r = mb_dyld_get_section(NULL, seg, sect, &data, &bytes);
+    if (r != 1) return -1;
     if (!data || bytes == 0) return -1;
     if (addr) *addr = (uint64_t)(uintptr_t)data;
     if (size) *size = (uint64_t)bytes;
@@ -124,10 +130,14 @@ int mb_objc_objc_sections(void *img,
 #if defined(MB_DYLD_OBJC_SECTIONS_AVAILABLE)
     void *cl = NULL, *sr = NULL, *pl = NULL, *cs = NULL;
     size_t clc = 0, src = 0, plc = 0, csc = 0;
-    if (!img) return -1;
-    if (mb_dyld_objc_sections(img, &cl, &clc, &sr, &src,
-                              &pl, &plc, &cs, &csc) != 0)
-        return -1;
+    int rc = img ? mb_dyld_objc_sections(img, &cl, &clc, &sr, &src,
+                                         &pl, &plc, &cs, &csc)
+                 : mb_dyld_objc_sections(NULL, &cl, &clc, &sr, &src,
+                                         &pl, &plc, &cs, &csc);
+    if (rc != 0 && img)
+        rc = mb_dyld_objc_sections(NULL, &cl, &clc, &sr, &src,
+                                   &pl, &plc, &cs, &csc);
+    if (rc != 0) return -1;
     if (classlist) *classlist = (uint64_t)(uintptr_t)cl;
     if (classlist_count) *classlist_count = (uint64_t)clc;
     if (selrefs) *selrefs = (uint64_t)(uintptr_t)sr;

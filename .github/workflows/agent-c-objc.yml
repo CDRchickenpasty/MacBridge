@@ -20,8 +20,14 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y make python3 gcc clang lld llvm libc6-dev >/dev/null
-      - name: Apply agent C registration (idempotent, verifies anchors)
+      - name: Apply registrations A -> B -> C (idempotent, verifies anchors)
         run: |
+          # Integration order: each agent's script is idempotent and checks its
+          # own anchors; nothing is committed to the branch.
+          python3 tests/programs/agent-a/apply_registration.py --check .
+          python3 tests/programs/agent-a/apply_registration.py .
+          python3 tests/programs/agent-b/apply_registration.py --check .
+          python3 tests/programs/agent-b/apply_registration.py .
           python3 tests/programs/agent-c/apply_registration.py --check
           python3 tests/programs/agent-c/apply_registration.py
       - name: Build loader
