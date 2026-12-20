@@ -65,6 +65,11 @@ void *mb_tlv_bootstrap(const void *descriptor);
 void mb_tls_set_guest_call(void (*call)(void *ctx, uint64_t pc, void *arg),
                            void *ctx);
 
+/* Darwin guest ABI bridge for the TLV descriptor thunk (Mach-O symbol
+ * __tlv_bootstrap): argument is the guest address of the 24-byte TLV
+ * descriptor; returns the guest address of the per-thread variable copy. */
+uint64_t mb_darwin_tlv_bootstrap(uint64_t descriptor);
+
 /* Darwin pthread-key API used by the guest ABI bridges in thread.c.
  * Keys are 32-bit ids; destructor is a guest ARM64 function pointer (0 for
  * none).  getspecific returns 0 and stores the value (NULL when unset). */
