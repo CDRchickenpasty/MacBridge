@@ -96,13 +96,13 @@ ok "build agent-b-weak"
 
 # ---- two-level: same symbol name in two dylibs, ordinal resolution
 compile_obj two-level-libA.c "$OUT/two-level-libA.o" || exit 1
-link_dylib "$OUT/two-level-libA.dylib" "$OUT/two-level-libA.dylib" 0x220200000 \
+link_dylib "$OUT/libtwo-level-libA.dylib" "$OUT/libtwo-level-libA.dylib" 0x220200000 \
   "$OUT/two-level-libA.o" || exit 1
 compile_obj two-level-libB.c "$OUT/two-level-libB.o" || exit 1
-link_dylib "$OUT/two-level-libB.dylib" "$OUT/two-level-libB.dylib" 0x220000000 \
+link_dylib "$OUT/libtwo-level-libB.dylib" "$OUT/libtwo-level-libB.dylib" 0x220000000 \
   "$OUT/two-level-libB.o" || exit 1
 compile_obj two-level-libC.c "$OUT/two-level-libC.o" || exit 1
-link_dylib "$OUT/two-level-libC.dylib" "$OUT/two-level-libC.dylib" 0x220400000 \
+link_dylib "$OUT/libtwo-level-libC.dylib" "$OUT/libtwo-level-libC.dylib" 0x220400000 \
   "$OUT/two-level-libC.o" -L "$OUT" -ltwo-level-libB || exit 1
 compile_obj two-level.c "$OUT/two-level.o" || exit 1
 link_exe "$OUT/two-level" 0x100000000 "$OUT/two-level.o" \
@@ -111,11 +111,11 @@ ok "build agent-b-two-level"
 
 # ---- reexport: exe imports a symbol from libRe's LC_REEXPORT_DYLIB (T10 proof)
 compile_obj reexport-libBase.c "$OUT/reexport-libBase.o" || exit 1
-link_dylib "$OUT/reexport-libBase.dylib" "$OUT/reexport-libBase.dylib" 0x260000000 \
+link_dylib "$OUT/libreexport-libBase.dylib" "$OUT/libreexport-libBase.dylib" 0x260000000 \
   "$OUT/reexport-libBase.o" || exit 1
 compile_obj reexport-libRe.c "$OUT/reexport-libRe.o" || exit 1
-link_dylib "$OUT/reexport-libRe.dylib" "$OUT/reexport-libRe.dylib" 0x260200000 \
-  "$OUT/reexport-libRe.o" -reexport_library "$OUT/reexport-libBase.dylib" || exit 1
+link_dylib "$OUT/libreexport-libRe.dylib" "$OUT/libreexport-libRe.dylib" 0x260200000 \
+  "$OUT/reexport-libRe.o" -reexport_library "$OUT/libreexport-libBase.dylib" || exit 1
 compile_obj reexport.c "$OUT/reexport.o" || exit 1
 link_exe "$OUT/reexport" 0x100000000 "$OUT/reexport.o" \
   -L "$OUT" -lreexport-libRe || exit 1
