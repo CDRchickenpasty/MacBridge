@@ -42,7 +42,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resourc
 "$CC" --target=arm64-apple-macos11 -O1 -ffreestanding -fno-builtin \
       -fno-stack-protector -c "$SRC/TestApp.c" -o "$TMP/TestApp.o"
 "$LD" -arch arm64 -platform_version macos 11.0 11.0 -e _main \
-      -undefined dynamic_lookup \
+      -undefined dynamic_lookup -bind_at_load \
       -needed_library "$APP/Contents/Frameworks/libTestSupport.dylib" \
       -o "$APP/Contents/MacOS/TestApp" "$TMP/TestApp.o"
 chmod +x "$APP/Contents/MacOS/TestApp"
