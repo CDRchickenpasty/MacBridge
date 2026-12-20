@@ -107,7 +107,10 @@ static int load_dylib_fallback(mb_link_ctx_t *ctx, const char *path) {
             return rc;
         }
     }
-    snprintf(slot->name, sizeof(slot->name), "%s", path);
+    size_t nlen = strlen(path);
+    if (nlen >= sizeof(slot->name)) nlen = sizeof(slot->name) - 1;
+    memcpy(slot->name, path, nlen);
+    slot->name[nlen] = '\0';
     ctx->nloaded++;
     mb_image_t *saved = ctx->img;
     size_t saved_counts[4] = {
