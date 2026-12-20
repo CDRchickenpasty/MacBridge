@@ -459,7 +459,20 @@ static int do_scalar_ldst(a64_cpu_t *c, uint32_t insn, uint64_t addr) {
     int is_fp = (int)((insn >> 26) & 1);
 
     if (is_fp) {
-        if (!(size <= 3 && opc <= 1)) return -1;
+        if (size == 0 && (opc == 2 || opc == 3)) { /* Q: 128-bit */
+            if (opc == 2) {
+                if (store_bytes(c, addr, 8, c->v[rt][0]) != 0 ||
+                    store_bytes(c, addr + 8, 8, c->v[rt][1]) != 0) return -1;
+            } else {
+                uint64_t lo = 0, hi = 0;
+                if (load_bytes(c, addr, 8, &lo, 0) != 0 ||
+                    load_bytes(c, addr + 8, 8, &hi, 0) != 0) return -1;
+                c->v[rt][0] = lo;
+                c->v[rt][1] = hi;
+            }
+            return 0;
+        }
+        if (opc > 1) return -1;
         size_t nb = (size_t)1 << size;
         if (opc == 0) {
             return store_bytes(c, addr, nb, c->v[rt][0]);
@@ -982,7 +995,10 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
                 int option = (int)((insn >> 13) & 7);
                 int S = (int)((insn >> 12) & 1);
                 int size = (int)((insn >> 30) & 3);
-                addr = base + extend_val(xz(&c, rm), option, S ? size : 0);
+                int opc = (int)((insn >> 22) & 3);
+                int is_fp = (int)((insn >> 26) & 1);
+                int scale = (is_fp && size == 0 && opc >= 2) ? 4 : size;
+                addr = base + extend_val(xz(&c, rm), option, S ? scale : 0);
             } else {
                 int64_t off = sext((insn >> 12) & 0x1FF, 9);
                 if (kind == 0x38000000u) { addr = base + (uint64_t)off; }
