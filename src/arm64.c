@@ -998,6 +998,9 @@ static int g_jit_ncache;
 static uint8_t *g_jit_mem;
 static size_t g_jit_used, g_jit_cap;
 static int g_jit_tried;
+/* JIT execution statistics (reported with MB_JIT_STATS=1 or verbose >= 2). */
+static unsigned long g_jit_blocks_run;
+static unsigned long g_jit_fallbacks;
 
 static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out))(a64_cpu_t *) {
     for (int i = 0; i < g_jit_ncache; i++) {
@@ -1009,7 +1012,7 @@ static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out)
     if (!g_jit_tried) {
         g_jit_tried = 1;
         g_jit_cap = 1u << 20;
-        void *m = mmap(NULL, g_jit_cap, PROT_READ | PROT_WRITE | PROT_EXEC,
+        void *m = mmap(NULL, g_jit_cap, PROT_READ | PROT_WRITE,
                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (m != MAP_FAILED) g_jit_mem = (uint8_t *)m;
     }
@@ -1187,7 +1190,17 @@ static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out)
     jb8(&b, 0xC3);
 
     if (b.len > b.cap) return NULL;
-    void (*fn)(a64_cpu_t *) = (void (*)(a64_cpu_t *))(uintptr_t)(g_jit_mem + g_jit_used);
+    /* W^X: the block was emitted into RW memory; make this block executable
+     * (and non-writable) before publishing it. On x86-64 a cache flush is not
+     * required for correctness of instruction fetch, but mprotect provides the
+     * required serialisation. */
+    void *block_start = g_jit_mem + g_jit_used;
+    size_t block_len = b.len;
+    if (mprotect(block_start, (block_len + 0xfff) & ~(size_t)0xfff,
+                 PROT_READ | PROT_EXEC) != 0) {
+        return NULL;
+    }
+    void (*fn)(a64_cpu_t *) = (void (*)(a64_cpu_t *))(uintptr_t)block_start;
     g_jit_cache[g_jit_ncache].pc = start;
     g_jit_cache[g_jit_ncache].fn = fn;
     g_jit_cache[g_jit_ncache].ninsns = n;
@@ -1243,6 +1256,7 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
             int jn = 0;
             void (*jfn)(a64_cpu_t *) = jit_get_block(ctx, c.pc, &jn);
             if (jfn) {
+                g_jit_blocks_run++;
                 jfn(&c);
                 c.steps += (uint64_t)jn;
                 if (c.pc == A64_SENTINEL) {
@@ -1251,6 +1265,7 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
                 }
                 continue;
             }
+            g_jit_fallbacks++;
         }
         uint64_t pc = c.pc;
         if (!mem_ok(ctx, pc, 4) || !seg_exec(ctx, pc)) {
@@ -1807,6 +1822,25 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
                 continue;
             }
         }
+        /* Advanced SIMD scalar copy: MOV/DUP (element to scalar), e.g.
+         * `mov d2, v2.d[1]` (0x5E180442). Encoding: 01 0 11110 0000 0 imm5 0
+         * 0 0 0 0 Rn Rd; element size = lowest set bit of imm5, index =
+         * imm5 >> (size+1). */
+        if ((insn & 0xFFE0FC00u) == 0x5E000400u) {
+            int imm5 = (int)((insn >> 16) & 31);
+            int Rn = (int)((insn >> 5) & 31);
+            int Rd = (int)(insn & 31);
+            if (imm5) {
+                int lsb = 0;
+                for (int b = 0; b < 5; b++) if (imm5 & (1 << b)) { lsb = b; break; }
+                int esize = 8 << lsb;
+                int index = imm5 >> (lsb + 1);
+                uint64_t val = vget_lane(&c, Rn, esize, index);
+                c.v[Rd][0] = val;
+                c.v[Rd][1] = 0;
+                continue;
+            }
+        }
         /* Advanced SIMD EXT: 0 Q 10 1110 00 0 Rm 0 imm4 0 Rn Rd */
         if ((insn & 0xBFE08400u) == 0x2E000000u) {
             int Q = (int)((insn >> 30) & 1);
@@ -1912,11 +1946,12 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
             }
             continue;
         }
-        /* Advanced SIMD three same (integer arithmetic/logical, FP add).
-         * Bit 10 is fixed 1 in this encoding; opcode bits are 15..11. The
-         * handler below still decodes bits 15..10 (6 bits); the guard keeps
-         * the dispatch from matching neighbouring encodings. */
-        if ((insn & 0x9F240000u) == 0x0E240000u) {
+        /* Advanced SIMD three same (integer arithmetic/logical, FP).
+         * Encoding: 0 Q U 01110 size 1 Rm 1 opcode 1 Rn Rd — bit 10 is fixed 1,
+         * bit 21 fixed 1, and Rm occupies bits 20..16 (no other fixed bits).
+         * The opcode is bits 15..11; the 6-bit field kept below (bits 15..10)
+         * consequently equals (opcode << 1) | 1. */
+        if ((insn & 0x9F200400u) == 0x0E200400u) {
             int Q = (int)((insn >> 30) & 1);
             int U = (int)((insn >> 29) & 1);
             int size = (int)((insn >> 22) & 3);
@@ -1943,21 +1978,17 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
                     vset_full(&c, Rd, Q, r0, r1);
                     done = 1;
                 }
-            } else if ((opcode == 0x21 || opcode == 0x23) && !(size == 3 && !Q)) { /* ADD (10000) / SUB (10001) */
+            } else if ((opcode == 0x21 || opcode == 0x23) && !(size == 3 && !Q)) {
+                /* ADD (10000,U=0) / SUB (10001,U=0) ; CMTST (10000,U=1) /
+                 * CMEQ (10001,U=1). The 6-bit field is (opcode<<1)|1, so ADD
+                 * and CMTST share 0x21 and SUB and CMEQ share 0x23; U decides. */
                 uint64_t m = vmask_bits(esize);
                 int is_sub = (opcode == 0x23);
                 for (int e = 0; e < elements; e++) {
                     uint64_t a = vget_lane(&c, Rn, esize, e), b = vget_lane(&c, Rm, esize, e);
-                    uint64_t r = (is_sub ? (a - b) : (a + b)) & m;
-                    vset_lane(&c, Rd, esize, e, r);
-                }
-                if (!Q) c.v[Rd][1] = 0;
-                done = 1;
-            } else if (opcode == 0x23 && !(size == 3 && !Q)) { /* CMEQ (U=1) / CMTST (U=0) */
-                uint64_t m = vmask_bits(esize);
-                for (int e = 0; e < elements; e++) {
-                    uint64_t a = vget_lane(&c, Rn, esize, e), b = vget_lane(&c, Rm, esize, e);
-                    uint64_t r = U ? ((a == b) ? m : 0) : ((a & b) ? m : 0);
+                    uint64_t r;
+                    if (U) r = is_sub ? ((a == b) ? m : 0) : ((a & b) ? m : 0);
+                    else r = ((is_sub ? (a - b) : (a + b))) & m;
                     vset_lane(&c, Rd, esize, e, r);
                 }
                 if (!Q) c.v[Rd][1] = 0;
@@ -2471,6 +2502,11 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
         return MB_ERR_FORMAT;
     }
     *exit_code = c.exit_code;
+    if (use_jit && (verbose > 1 || getenv("MB_JIT_STATS")))
+        fprintf(stderr,
+                "mb-loader: jit stats: blocks_cached=%d block_invocations=%lu "
+                "interpreter_fallbacks=%lu code_bytes=%zu\n",
+                g_jit_ncache, g_jit_blocks_run, g_jit_fallbacks, g_jit_used);
     if (verbose)
         fprintf(stderr, "mb-loader: arm64 engine exit %d after %llu instructions\n",
                 c.exit_code, (unsigned long long)c.steps);

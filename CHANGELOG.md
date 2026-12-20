@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.5 (in development)
+
+- Fix the three-same dispatch mask: it required bit 18 (part of Rm) and did not
+  require bit 10. New mask `0x9F200400 == 0x0E200400`. Every vector `ADD`
+  (`0x4ea28421`, `0x4ea08420`, `0x4e218401`, `0x4eb08410`, `0x4ee08460`,
+  `0x0ea28450`) was previously rejected before reaching the handler.
+- Fix the ADD/SUB/CMTST/CMEQ collision: ADD and CMTST share 6-bit field `0x21`,
+  SUB and CMEQ share `0x23`; `U` now selects the comparison forms. CMEQ is
+  reachable again and `SUB` no longer silently became `CMTST`.
+- Implement scalar element extraction (`mov d2, v2.d[1]`, `0x5E180442`):
+  size = lowest set bit of imm5, index = imm5 >> (size+1).
+- JIT: allocate the code buffer read/write and `mprotect` each block to
+  read/execute after emission (W^X; no permanently writable+executable pages).
+- JIT: execution statistics (`blocks_cached`, `block_invocations`,
+  `interpreter_fallbacks`, `code_bytes`) printed with `MB_JIT_STATS=1` or `-vv`.
+- tests: `neon_instr` now also checks ADD/SUB with distinct and aliased
+  registers, and scalar lane extraction (checks 10–13).
+- tests: remove the unused variable flagged by ShellCheck SC2034.
+
 ## 0.3.4 (in development)
 
 - tests: fix `neon_instr.c` SCVTF check to use the `int64x1_t -> float64x1_t`
