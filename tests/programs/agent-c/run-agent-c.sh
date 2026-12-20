@@ -45,23 +45,27 @@ JITSUM="$TMP/jitsum.txt"
 # Failure diagnostics are accumulated and printed at the very end so the
 # whole per-test result set stays visible in the tail of CI logs.
 debug_dump() {
-  local name=$1 bin=$2
-  local dbg
-  dbg=$(MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$bin" 2>&1 |
-        grep -E 'objc: send|objc: super2|objc: methods|objc:  method|objc: load|objc: category|objcdbg|nslogdbg|nsstrdbg|faulting|unimplemented|mb-loader: arm64' |
-        head -10)
-  {
-    echo "--- ObjC debug ($name) ---"
-    printf '%s\n' "$dbg"
-    if [[ ${BRK_DBG_SHOWN:-0} == 0 && "$dbg" == *unimplemented* ]] &&
-       command -v llvm-objdump >/dev/null 2>&1; then
-      BRK_DBG_SHOWN=1
-      echo "--- objdump around brk ($name) ---"
-      llvm-objdump -d --no-show-raw-insn "$bin" 2>/dev/null |
-        grep -B 8 -A 2 'brk' | head -16
-      echo "--- end objdump ---"
-    fi
-  } >> "$SUMMARY"
+  local name=$1 bin=$2 show_interp=${3:-1}
+  local dbg=""
+  if [[ $show_interp == 1 ]]; then
+    dbg=$(MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$bin" 2>&1 |
+          grep -E 'objc: send|objc: super2|objc: methods|objc:  method|objc: load|objc: category|objcdbg|nslogdbg|nsstrdbg|faulting|unimplemented|mb-loader: arm64' |
+          head -8)
+  fi
+  if [[ -n "$dbg" ]]; then
+    {
+      echo "--- ObjC debug ($name) ---"
+      printf '%s\n' "$dbg"
+      if [[ ${BRK_DBG_SHOWN:-0} == 0 && "$dbg" == *unimplemented* ]] &&
+         command -v llvm-objdump >/dev/null 2>&1; then
+        BRK_DBG_SHOWN=1
+        echo "--- objdump around brk ($name) ---"
+        llvm-objdump -d --no-show-raw-insn "$bin" 2>/dev/null |
+          grep -B 8 -A 2 'brk' | head -16
+        echo "--- end objdump ---"
+      fi
+    } >> "$SUMMARY"
+  fi
   if [[ ${JIT_DBG_SHOWN:-0} == 0 ]]; then
     JIT_DBG_SHOWN=1
     local tr lastpc
@@ -72,12 +76,10 @@ debug_dump() {
       lastpc=$(printf '%s\n' "$tr" | grep -o 'pc=[0-9a-f]*' | tail -1 | cut -d= -f2)
       if [[ -n "${lastpc:-}" ]] && command -v llvm-objdump >/dev/null 2>&1; then
         local lo hi
-        lo=$(printf '0x%x' $(( 0x$lastpc - 0x40 )))
-        hi=$(printf '0x%x' $(( 0x$lastpc + 0x48 )))
+        lo=$(printf '0x%x' $(( 0x$lastpc - 0x28 )))
+        hi=$(printf '0x%x' $(( 0x$lastpc + 0x30 )))
         echo "--- JIT disasm around 0x$lastpc ($name) ---"
-        llvm-objdump -d --no-show-raw-insn --start-address="$lo" --stop-address="$hi" "$bin" 2>/dev/null | head -44
-        echo "--- text symbols ($name) ---"
-        llvm-nm -n "$bin" 2>/dev/null | grep -E ' [Tt] ' | head -24
+        llvm-objdump -d --no-show-raw-insn --start-address="$lo" --stop-address="$hi" "$bin" 2>/dev/null | head -28
         echo "--- end disasm ---"
       fi
       echo "--- end JIT trace ---"
@@ -119,9 +121,11 @@ check_test() {
   [[ "$out0" == "$out1" ]] && eq=yes
   [[ "$out0" == *"$marker"* ]] && mk=yes
   echo "RESULT $name interp=$rc0 jit=$rc1 out_equal=$eq marker=$mk" >> "$RESULTS"
+  local show=1
+  [[ $rc0 == 0 && $mk == yes ]] && show=0
   if [[ $rc0 != 0 || $rc1 != 0 ]]; then
     echo "FAIL: $name rc interp=$rc0 jit=$rc1" >&2
-    debug_dump "$name" "$bin"
+    debug_dump "$name" "$bin" "$show"
     fail=$((fail + 1))
     return
   fi
@@ -129,13 +133,13 @@ check_test() {
     echo "FAIL: $name interpreter/JIT output differs" >&2
     printf 'interp: %s\n' "$(printf '%s\n' "$out0" | tail -4)" >&2
     printf 'jit: %s\n' "$(printf '%s\n' "$out1" | tail -4)" >&2
-    debug_dump "$name" "$bin"
+    debug_dump "$name" "$bin" "$show"
     fail=$((fail + 1))
     return
   fi
   if [[ "$out0" != *"$marker"* ]]; then
     echo "FAIL: $name missing '$marker'; output: $out0" >&2
-    debug_dump "$name" "$bin"
+    debug_dump "$name" "$bin" 1
     fail=$((fail + 1))
     return
   fi
