@@ -30,10 +30,6 @@ typedef struct {
         reserved3;
 } mb_lc_sect64_t;
 
-static int mb_name16_eq(const char *a, const char *b) {
-    return strncmp(a, b, 16) == 0;
-}
-
 /* ------------------------------------------------------------------------
  * Section readout adapter for agent B's dyld contract (src/mb_dyld.h):
  *   mb_dyld_get_section(handle_or_img, seg, sect, &data, &size)
@@ -58,6 +54,12 @@ static int mb_name16_eq(const char *a, const char *b) {
 #  endif
 #endif
 /* MB-STUB: agent-b mb_dyld_objc_sections */
+
+#if !defined(MB_DYLD_OBJC_SECTIONS_AVAILABLE)
+static int mb_name16_eq(const char *a, const char *b) {
+    return strncmp(a, b, 16) == 0;
+}
+#endif
 
 int mb_objc_find_macho_section(void *img_v, const char *seg, const char *sect,
                                uint64_t *addr, uint64_t *size) {

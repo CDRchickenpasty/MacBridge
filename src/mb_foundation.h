@@ -2,8 +2,9 @@
  * mb_foundation.h — minimal Foundation class surface for MacBridge.
  *
  * Classes are returned as class_t pointers; guest ObjC code sends messages
- * through objc_msgSend.  Only the DC4 scope is implemented; see
- * docs/OBJC-FOUNDATION.md for the API matrix.
+ * through objc_msgSend.  Only the DC4 scope is implemented; see the
+ * Objective-C section of ARCHITECTURE.md / COMPATIBILITY.md and
+ * tests/programs/agent-c/REGISTRATION.md for the API matrix.
  */
 #ifndef MB_FOUNDATION_H
 #define MB_FOUNDATION_H

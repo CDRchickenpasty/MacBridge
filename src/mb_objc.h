@@ -37,7 +37,9 @@ void *objc_msgSend_stret(void *self, void *op, ...);
 void *objc_autoreleasePoolPush(void);
 void  objc_autoreleasePoolPop(void *pool);
 
-/* Weak references (single-threaded fallback) */
+/* Weak references.  The weak/ref tables and the autorelease pool are
+ * serialised with an mb_pthread_mutex_t when src/mb_thread.h is present
+ * (no-op single-threaded fallback only when the header is absent). */
 void  objc_initWeak(void **location, void *obj);
 void  objc_destroyWeak(void **location);
 void *objc_loadWeakRetained(void **location);

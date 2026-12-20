@@ -277,6 +277,25 @@ void *objc_getMetaClass(const char *name) {
 }
 mb_objc_class_t mb_objc_get_class(const char *name) { return objc_getClass(name); }
 
+void *objc_allocateClassPair(void *super, const char *name, size_t extra) {
+    if (!name || !*name) return NULL;
+    mb_objc_runtime_init();
+    if (mb_objc_info_for_name(name, 0)) return NULL; /* name already taken */
+    mb_class_t *s = (mb_class_t *)super;
+    mb_class_ro_t *sro = s ? mb_objc_class_ro(s) : NULL;
+    uint32_t ssize = sro ? sro->instanceSize : 0;
+    if (extra > (size_t)(0xffffffffu - ssize)) return NULL;
+    /* Host-created class pair; instance layout starts after the superclass
+     * (mb_objc_host_class_create keeps at least 8 extra bytes for isa). */
+    return mb_objc_host_class_create(name, s, ssize + (uint32_t)extra, NULL);
+}
+
+void objc_registerClassPair(void *cls) {
+    if (!cls) return;
+    mb_objc_runtime_init();
+    mb_objc_register_info((mb_class_t *)cls);
+}
+
 void *object_getClass(void *obj) {
     if (!obj) return NULL;
     return *(void **)obj;
