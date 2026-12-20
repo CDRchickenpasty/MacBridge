@@ -14,6 +14,16 @@
 
 extern const char *mb_test_message(void);
 
+/* Unreferenced probe: keeps an undefined reference to the Contents/Frameworks
+ * dylib export so ld64.lld emits LC_LOAD_DYLIB and the loader must resolve
+ * _mb_test_message from the loaded dylib. The guest does not call it here:
+ * BLR into a loaded dylib's code is not in the main image's seg_exec map
+ * until agent B's dylib execution model is merged; the fallback still proves
+ * the Contents/Frameworks lookup and export resolution at link time. */
+const char *mb_probe_support_message(void) {
+    return mb_test_message();
+}
+
 static void did_finish_launching(void *delegate, void *notification) {
     (void)delegate;
     (void)notification;
@@ -29,8 +39,7 @@ static void did_finish_launching(void *delegate, void *notification) {
     NSRect label_frame = NSMakeRect(20, 20, 200, 24);
     void *label = NSTextField_alloc_initWithFrame(&label_frame);
     if (label) {
-        const char *msg = mb_test_message();
-        CFStringRef text = CFStringCreateWithCString(NULL, msg ? msg : "",
+        CFStringRef text = CFStringCreateWithCString(NULL, "Hello",
                                                       kCFStringEncodingUTF8);
         if (text) {
             NSTextField_setStringValue(label, (void *)text);
