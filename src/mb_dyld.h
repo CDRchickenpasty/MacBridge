@@ -35,13 +35,12 @@ const char *mb_image_path(mb_image_t *img);
  *
  * ABI note: macho.h already declares uint64_t mb_image_base(const mb_image_t *).
  * To keep C's single symbol namespace while spelling the contract as void *,
- * sources that include mb_dyld.h see a static inline wrapper returning void *
- * (and a macro for direct calls). Define MB_DYLD_NO_BASE_ALIAS before this
- * include to keep the uint64_t declaration from macho.h. The linkable symbol
- * remains mb_image_base from macho.c; its value is the mapped base address. */
-static inline void *mb_dyld_image_base(mb_image_t *img) {
-    return img ? (void *)(uintptr_t)mb_image_base(img) : NULL;
-}
+ * this header declares mb_dyld_image_base() and maps direct calls through it.
+ * Define MB_DYLD_NO_BASE_ALIAS before this include to keep the uint64_t
+ * declaration from macho.h. The linkable mb_image_base symbol from macho.c
+ * still exists (it returns uint64_t); the graph-aware accessor is
+ * mb_dyld_image_base(). */
+void *mb_dyld_image_base(mb_image_t *img);
 #ifndef MB_DYLD_NO_BASE_ALIAS
 #define mb_image_base(img) mb_dyld_image_base(img)
 #endif

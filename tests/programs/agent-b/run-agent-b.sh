@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# Agent B (dyld) tests: image graph, cross-image calls, @rpath, weak linking,
+# two-level symbols, ObjC section exposure and minimal dlopen/dlsym/dlclose.
+# Run from anywhere: bash tests/programs/agent-b/run-agent-b.sh
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../../.." && pwd)"
+OUT="$HERE/out"
+CC="${CLANG:-clang}"
+LD="${LD64_LLD:-ld64.lld}"
+BIN="$ROOT/build/mb-loader"
+
+PASS=0 FAIL=0 COMPARISONS=0
+ok()   { echo "PASS: $*"; PASS=$((PASS+1)); }
+bad()  { echo "FAIL: $*"; FAIL=$((FAIL+1)); }
+
+if ! command -v "$CC" >/dev/null 2>&1 || ! command -v "$LD" >/dev/null 2>&1; then
+  echo "FAIL: clang/ld64.lld not available"
+  exit 1
+fi
+if ! make -C "$ROOT" >/dev/null 2>"$ROOT/agent-b-build.log"; then
+  echo "FAIL: make mb-loader (see agent-b-build.log)"
+  sed -n '1,80p' "$ROOT/agent-b-build.log" 2>/dev/null || true
+  exit 1
+fi
+ok "build mb-loader"
+
+rm -rf "$OUT"
+mkdir -p "$OUT"
+TARGET=(--target=arm64-apple-macos11)
+CFLAGS=(-O2 -ffreestanding -fno-stack-protector -fno-builtin -ffp-contract=off
+        -fno-math-errno -fPIC)
+LD64=(-arch arm64 -platform_version macos 11.0 11.0)
+
+compile_obj() {
+  local src=$1 obj=$2
+  "$CC" "${TARGET[@]}" "${CFLAGS[@]}" -c "$HERE/$src" -o "$obj" 2>"$obj.log" || {
+    echo "--- compile failed: $src ---"; sed -n '1,40p' "$obj.log"; return 1; }
+  return 0
+}
+
+link_dylib() {
+  local out=$1 install=$2 base=$3; shift 3
+  "$LD" "${LD64[@]}" -dylib -install_name "$install" -image_base "$base" \
+       -o "$out" "$OUT/agent-b-support.o" "$@" 2>"$out.log" || {
+    echo "--- link failed: $out ---"; sed -n '1,60p' "$out.log"; return 1; }
+  return 0
+}
+
+link_exe() {
+  local out=$1 base=$2; shift 2
+  "$LD" "${LD64[@]}" -e _main -image_base "$base" \
+       -o "$out" "$OUT/agent-b-support.o" "$@" 2>"$out.log" || {
+    echo "--- link failed: $out ---"; sed -n '1,60p' "$out.log"; return 1; }
+  return 0
+}
+
+compile_obj agent-b-support.c "$OUT/agent-b-support.o" || exit 1
+ok "build test-only dyld_stub_binder object"
+
+# ---- two-dylibs: exe -> libA -> libB cross-image calls
+compile_obj two-dylibs-libB.c "$OUT/libB.o" || exit 1
+link_dylib "$OUT/libB.dylib" "$OUT/libB.dylib" 0x200000000 "$OUT/libB.o" || exit 1
+compile_obj two-dylibs-libA.c "$OUT/libA.o" || exit 1
+link_dylib "$OUT/libA.dylib" "$OUT/libA.dylib" 0x200200000 "$OUT/libA.o" \
+  -L "$OUT" -lB || exit 1
+compile_obj two-dylibs.c "$OUT/two-dylibs.o" || exit 1
+link_exe "$OUT/two-dylibs" 0x100000000 "$OUT/two-dylibs.o" -L "$OUT" -lA || exit 1
+ok "build agent-b-two-dylibs"
+
+# ---- rpath: exe @rpath -> libC -> @loader_path/libD in a bundle layout
+APP="$OUT/agent-b-rpath.app"
+FW="$APP/Contents/Frameworks"
+BEX="$APP/Contents/MacOS"
+mkdir -p "$FW" "$BEX"
+compile_obj rpath-libD.c "$OUT/rpath-libD.o" || exit 1
+link_dylib "$FW/libD.dylib" "@loader_path/libD.dylib" 0x210000000 \
+  "$OUT/rpath-libD.o" || exit 1
+compile_obj rpath-libC.c "$OUT/rpath-libC.o" || exit 1
+link_dylib "$FW/libC.dylib" "@rpath/libC.dylib" 0x210200000 \
+  "$OUT/rpath-libC.o" -L "$FW" -lD || exit 1
+compile_obj rpath.c "$OUT/rpath.o" || exit 1
+link_exe "$BEX/exe" 0x100000000 "$OUT/rpath.o" -L "$FW" -lC \
+  -rpath "@executable_path/../Frameworks" || exit 1
+ok "build agent-b-rpath"
+
+# ---- weak: LC_LOAD_WEAK_DYLIB whose @rpath has no LC_RPATH entry
+compile_obj weak-lib.c "$OUT/weak-lib.o" || exit 1
+link_dylib "$OUT/libWeak.dylib" "@rpath/libWeak.dylib" 0x230000000 \
+  "$OUT/weak-lib.o" || exit 1
+compile_obj weak.c "$OUT/weak.o" || exit 1
+link_exe "$OUT/weak" 0x100000000 "$OUT/weak.o" \
+  -weak_library "$OUT/libWeak.dylib" || exit 1
+ok "build agent-b-weak"
+
+# ---- two-level: same symbol name in two dylibs, ordinal resolution
+compile_obj two-level-libA.c "$OUT/two-level-libA.o" || exit 1
+link_dylib "$OUT/two-level-libA.dylib" "$OUT/two-level-libA.dylib" 0x220200000 \
+  "$OUT/two-level-libA.o" || exit 1
+compile_obj two-level-libB.c "$OUT/two-level-libB.o" || exit 1
+link_dylib "$OUT/two-level-libB.dylib" "$OUT/two-level-libB.dylib" 0x220000000 \
+  "$OUT/two-level-libB.o" || exit 1
+compile_obj two-level-libC.c "$OUT/two-level-libC.o" || exit 1
+link_dylib "$OUT/two-level-libC.dylib" "$OUT/two-level-libC.dylib" 0x220400000 \
+  "$OUT/two-level-libC.o" -L "$OUT" -ltwo-level-libB || exit 1
+compile_obj two-level.c "$OUT/two-level.o" || exit 1
+link_exe "$OUT/two-level" 0x100000000 "$OUT/two-level.o" \
+  -L "$OUT" -ltwo-level-libA -ltwo-level-libC || exit 1
+ok "build agent-b-two-level"
+
+# ---- reexport: exe imports a symbol from libRe's LC_REEXPORT_DYLIB (T10 proof)
+compile_obj reexport-libBase.c "$OUT/reexport-libBase.o" || exit 1
+link_dylib "$OUT/reexport-libBase.dylib" "$OUT/reexport-libBase.dylib" 0x260000000 \
+  "$OUT/reexport-libBase.o" || exit 1
+compile_obj reexport-libRe.c "$OUT/reexport-libRe.o" || exit 1
+link_dylib "$OUT/reexport-libRe.dylib" "$OUT/reexport-libRe.dylib" 0x260200000 \
+  "$OUT/reexport-libRe.o" -reexport_library "$OUT/reexport-libBase.dylib" || exit 1
+compile_obj reexport.c "$OUT/reexport.o" || exit 1
+link_exe "$OUT/reexport" 0x100000000 "$OUT/reexport.o" \
+  -L "$OUT" -lreexport-libRe || exit 1
+ok "build agent-b-reexport"
+
+# ---- hard missing LC_LOAD_DYLIB: quoted path and command in the error
+compile_obj missing-hard-lib.c "$OUT/missing-hard-lib.o" || exit 1
+link_dylib "$OUT/libHard.dylib" "/nonexistent/libHard.dylib" 0x240000000 \
+  "$OUT/missing-hard-lib.o" || exit 1
+compile_obj missing-hard.c "$OUT/missing-hard.o" || exit 1
+link_exe "$OUT/missing-hard" 0x100000000 "$OUT/missing-hard.o" \
+  -L "$OUT" -lHard || exit 1
+ok "build agent-b-missing-hard"
+
+# ---- libSym for host dlopen/dlsym checks
+compile_obj libsym.c "$OUT/libSym.o" || exit 1
+link_dylib "$OUT/libSym.dylib" "$OUT/libSym.dylib" 0x250000000 \
+  "$OUT/libSym.o" || exit 1
+ok "build agent-b-libSym"
+
+# ---- ObjC stub dylib + main (hand-crafted, no ObjC compiler)
+python3 "$HERE/gen-objc-stub.py" "$OUT" || { echo "FAIL: gen-objc-stub"; exit 1; }
+ok "generate ObjC section stubs"
+
+# ---- host unit test (dlopen/dlsym/dlclose + ObjC section readout)
+gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -I "$ROOT/src" \
+    -o "$OUT/host-test" "$HERE/host-test.c" "$ROOT/src/macho.c" \
+    "$ROOT/src/dyld.c" -lm 2>"$OUT/host-test.build.log" || {
+  echo "--- host-test build failed ---"
+  sed -n '1,80p' "$OUT/host-test.build.log"
+  exit 1
+}
+ok "build host-test"
+
+run_diff() {
+  local name=$1 exp=$2; shift 2
+  local out0 rc0 out1 rc1
+  out0=$(env -u MB_JIT -u MB_NO_JIT "$BIN" "$@" 2>&1); rc0=$?
+  out1=$(env -u MB_NO_JIT MB_JIT=1 "$BIN" "$@" 2>&1); rc1=$?
+  COMPARISONS=$((COMPARISONS+1))
+  if [[ $rc0 == 0 && $rc1 == 0 && "$out0" == "$out1" && $out0 == *"$exp"* ]]; then
+    ok "$name (interp==JIT)"
+  else
+    bad "$name: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
+  fi
+}
+
+run_diff "agent-b-two-dylibs cross-image call" "OK agent-b-two-dylibs" "$OUT/two-dylibs"
+run_diff "agent-b-rpath bundle resolution" "OK agent-b-rpath" "$BEX/exe"
+run_diff "agent-b-weak missing weak dylib resolves NULL" "OK agent-b-weak" "$OUT/weak"
+run_diff "agent-b-two-level picks per-ordinal symbol" "OK agent-b-two-level" "$OUT/two-level"
+run_diff "agent-b-reexport follows LC_REEXPORT_DYLIB" "OK agent-b-reexport" "$OUT/reexport"
+
+# ---- hard missing dylib error (T7)
+for mode in interp jit; do
+  if [[ $mode == jit ]]; then
+    out=$(env -u MB_NO_JIT MB_JIT=1 "$BIN" "$OUT/missing-hard" 2>&1); rc=$?
+  else
+    out=$(env -u MB_JIT -u MB_NO_JIT "$BIN" "$OUT/missing-hard" 2>&1); rc=$?
+  fi
+  COMPARISONS=$((COMPARISONS+1))
+  if [[ $rc == 126 && $out == *"LC_LOAD_DYLIB"* &&
+        $out == *'"/nonexistent/libHard.dylib"'* ]]; then
+    ok "agent-b-missing-hard ($mode) rc=126 with quoted path + command"
+  else
+    bad "agent-b-missing-hard ($mode): rc=$rc out=$out"
+  fi
+done
+
+# ---- host checks for dlopen/dlsym/dlclose and ObjC section readout
+host_out=$("$OUT/host-test" "$OUT/stub-objc.dylib" "$OUT/stub-objc-main" \
+           "$OUT/libSym.dylib" 2>&1); host_rc=$?
+if [[ $host_rc == 0 && $host_out == *"0 failed"* && $host_out != *"FAIL:"* ]]; then
+  ok "host-test: dlopen/dlsym/dlclose + ObjC sections"
+  echo "$host_out" | tail -n 1
+else
+  bad "host-test: rc=$host_rc"
+  echo "$host_out"
+fi
+
+echo
+echo "Agent B: Passed: $PASS  Failed: $FAIL  Comparisons: $COMPARISONS"
+[[ $FAIL -eq 0 ]]

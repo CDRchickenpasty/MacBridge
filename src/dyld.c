@@ -1,15 +1,12 @@
 /*
- * dyld.c — minimalist dyld-compatible dynamic linker for MacBridge.
+ * dyld.c — image graph, symbol resolution, fixups, dlopen and ObjC section
+ * exposure for MacBridge (agent B). Eager binding (DB1 c), name-only symbol
+ * matching (DB2 a), standalone dylib files only (DB3 b), dlclose no-op.
  *
- * Implements:
- *   - LC_DYLD_INFO_ONLY rebase opcodes (slide is 0; validated/counted)
- *   - bind / weak_bind / lazy_bind opcode streams
- *   - LC_DYLD_CHAINED_FIXUPS (DYLD_CHAINED_PTR_64 / _64_OFFSET)
- *   - export trie lookup, loaded-dylib registry and in-process dylib loading
- *
- * Not implemented (reported as missing symbols or explicit errors):
- *   - thread-local variables / TLV descriptors, ObjC metadata fixups
- *   - 32-bit and arm64e chained pointer formats (unsupported arch anyway)
+ * The module files dyld_load_commands.c, dyld_symbols.c, dyld_rebase.c,
+ * dyld_bind.c and dyld_objc_sections.c are included below so the existing
+ * shared build lists (Makefile, tests/run.sh) need no edits yet. See the
+ * registration requests in the agent B handoff.
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -18,30 +15,160 @@
 #include <stdarg.h>
 #include <errno.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <sys/mman.h>
 #include <stdint.h>
 
 #include "dyld.h"
+#define MB_DYLD_NO_BASE_ALIAS 1
+#include "mb_dyld.h"
+
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
+
+#define MB_MH_DYLIB 6U
+#define MB_MH_BUNDLE 8U
+#define MB_DYLD_MAX_IMAGES 64
+#define MB_DYLD_MAX_RPATHS 16
+#define MB_DYLD_MAX_SECTIONS 1024
+#define MB_DYLD_MAX_UNHANDLED 16
+
+#define DYLD_DEP_LOAD 0
+#define DYLD_DEP_WEAK 1
+#define DYLD_DEP_REEXPORT 2
+#define DYLD_DEP_UPWARD 3
+#define DYLD_DEP_SHIM 4
+#define DYLD_DEP_LAZY 5
+
+#define DYLD_STATE_LOADING 1
+#define DYLD_STATE_LOADED 2
+#define DYLD_STATE_LINKED 3
+
+typedef struct mb_dyld_node mb_dyld_node_t;
+
+typedef struct {
+    char name[512];
+    uint32_t kind;
+    uint32_t timestamp, cur_version, compat_version;
+    mb_dyld_node_t *node;
+} mb_dyld_dep_t;
+
+typedef struct {
+    char segname[17];
+    char sectname[17];
+    uint64_t addr, size;
+    uint32_t offset, align, flags;
+} mb_dyld_section_t;
+
+typedef struct {
+    int is_dylib;
+    char id_name[512];
+    uint32_t id_timestamp, id_cur_version, id_compat_version;
+    int has_id;
+    char rpaths[MB_DYLD_MAX_RPATHS][512];
+    size_t nrpaths;
+    mb_dyld_dep_t deps[MB_MAX_DYLIBS];
+    size_t ndeps;
+    int has_build_version;
+    uint32_t platform, minos, sdk, ntools;
+    int has_version_min;
+    uint32_t vmin_version, vmin_sdk, vmin_platform;
+    int has_dyld_info;
+    uint32_t rebase_off, rebase_size, bind_off, bind_size;
+    uint32_t weak_bind_off, weak_bind_size;
+    uint32_t lazy_bind_off, lazy_bind_size;
+    uint32_t export_off, export_size;
+    int has_chained_fixups;
+    uint32_t chained_off, chained_size;
+    int has_exports_trie;
+    uint32_t exports_trie_off, exports_trie_size;
+    int has_symtab;
+    uint32_t symoff, nsyms, stroff, strsize;
+    int has_dysymtab;
+    uint32_t ilocalsym, nlocalsym, iextdefsym, nextdefsym;
+    uint32_t iundefsym, nundefsym;
+    uint32_t tocoff, ntoc, modtaboff, nmodtab;
+    uint32_t extrefsymoff, nextrefsyms;
+    uint32_t indirectsymoff, nindirectsyms;
+    uint32_t extreloff, nextrel, locreloff, nlocrel;
+    mb_dyld_section_t *sections;
+    size_t nsections, capsections;
+    uint32_t unhandled[MB_DYLD_MAX_UNHANDLED];
+    size_t nunhandled;
+    uint32_t unhandled_overflow;
+    int has_main, has_unixthread;
+} mb_dyld_lc_t;
+
+struct mb_dyld_node {
+    mb_image_t *img;
+    int owned;
+    int is_main;
+    int appended;
+    int state;
+    int topo_state;
+    char load_name[512];
+    char install_name[512];
+    char resolved[4096];
+    uint64_t slide;
+    uint64_t base;          /* runtime base of this image's own segment range */
+    mb_dyld_lc_t lc;
+};
+
+typedef struct {
+    mb_dyld_node_t *node;
+    uint32_t seg_index;
+    uint64_t addr_off;
+    uint64_t addend;
+    int type;
+    int ordinal;
+    int weak_import;
+    char sym[512];
+} dyld_weak_ref_t;
+
+typedef struct {
+    mb_link_ctx_t *ctx;
+    char *err;
+    size_t errlen;
+    int verbose;
+    int failed;
+    int copy_missing_to_ctx;
+    char missing[MB_MAX_MISSING][256];
+    size_t nmissing;
+    dyld_weak_ref_t *weak_refs;
+    size_t nweak, capweak;
+} dyld_env_t;
+
+static struct {
+    mb_dyld_node_t *nodes[MB_DYLD_MAX_IMAGES];
+    size_t nnodes;
+    mb_dyld_node_t *main_node;
+    mb_dyld_node_t **order;
+    size_t norder, caporder;
+    mb_link_ctx_t *ctx;
+    int verbose;
+    char last_error[1024];
+    size_t main_nsegs_orig;
+    int main_nsegs_saved;
+} g_dyld;
 
 /* ---------------------------------------------------------------- helpers */
 
-static uint64_t rd64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
-static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
-static uint16_t rd16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
-
 static void seterr(char *err, size_t n, const char *fmt, ...) {
     if (!err || !n) return;
-    va_list ap; va_start(ap, fmt);
+    va_list ap;
+    va_start(ap, fmt);
     vsnprintf(err, n, fmt, ap);
     va_end(ap);
 }
 
 static int read_uleb(const uint8_t *buf, size_t size, size_t *pos, uint64_t *out) {
-    uint64_t r = 0; int shift = 0;
+    uint64_t r = 0;
+    int shift = 0;
     for (;;) {
-        if (*pos >= size) return -1;
+        if (*pos >= size || shift >= 64) return -1;
         uint8_t b = buf[(*pos)++];
-        if (shift >= 64) return -1;
         r |= (uint64_t)(b & 0x7f) << shift;
         if (!(b & 0x80)) break;
         shift += 7;
@@ -51,11 +178,12 @@ static int read_uleb(const uint8_t *buf, size_t size, size_t *pos, uint64_t *out
 }
 
 static int read_sleb(const uint8_t *buf, size_t size, size_t *pos, int64_t *out) {
-    uint64_t r = 0; int shift = 0; uint8_t b = 0;
+    uint64_t r = 0;
+    int shift = 0;
+    uint8_t b = 0;
     for (;;) {
-        if (*pos >= size) return -1;
+        if (*pos >= size || shift >= 64) return -1;
         b = buf[(*pos)++];
-        if (shift >= 64) return -1;
         r |= (uint64_t)(b & 0x7f) << shift;
         shift += 7;
         if (!(b & 0x80)) break;
@@ -65,576 +193,1011 @@ static int read_sleb(const uint8_t *buf, size_t size, size_t *pos, int64_t *out)
     return 0;
 }
 
-static int seg_prot_linux(const mb_seg_map_t *s) {
-    int p = 0;
-    if (s->initprot & 1) p |= PROT_READ;
-    if (s->initprot & 2) p |= PROT_WRITE;
-    if (s->initprot & 4) p |= PROT_EXEC;
-    return p;
+static void dyld_logf(int verbose, const char *fmt, ...) {
+    if (verbose <= 0) return;
+    va_list ap;
+    fprintf(stderr, "mb-loader: dyld: ");
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fputc('\n', stderr);
 }
 
-/* Write an 8-byte pointer into a mapped guest segment, temporarily adding
- * write permission for the pages involved if needed. */
-static int write_ptr(mb_link_ctx_t *ctx, uint64_t addr, uint64_t value,
-                     char *err, size_t errlen) {
-    mb_image_t *img = ctx->img;
-    mb_seg_map_t *s = mb_segment_for_vmaddr(img, addr);
-    if (!s || !s->mapped) {
-        seterr(err, errlen, "bind/rebase target 0x%llx is outside mapped segments", (unsigned long long)addr);
+static void dyld_seterr(dyld_env_t *env, int rc, const char *fmt, ...) {
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (env && env->err && env->errlen) {
+        snprintf(env->err, env->errlen, "%s", buf);
+        env->failed = 1;
+    }
+    snprintf(g_dyld.last_error, sizeof(g_dyld.last_error), "%s", buf);
+    (void)rc;
+}
+
+static void dyld_env_init(dyld_env_t *env, mb_link_ctx_t *ctx, char *err,
+                           size_t errlen, int copy_missing) {
+    memset(env, 0, sizeof(*env));
+    env->ctx = ctx;
+    env->err = err;
+    env->errlen = errlen;
+    env->verbose = ctx ? ctx->verbose : g_dyld.verbose;
+    env->copy_missing_to_ctx = copy_missing;
+}
+
+static void dyld_env_cleanup(dyld_env_t *env) {
+    free(env->weak_refs);
+    env->weak_refs = NULL;
+    env->nweak = env->capweak = 0;
+}
+
+static void dyld_missing_add(dyld_env_t *env, const char *name) {
+    if (!env || !name || !name[0]) return;
+    for (size_t i = 0; i < env->nmissing; i++)
+        if (strcmp(env->missing[i], name) == 0) return;
+    if (env->nmissing >= MB_MAX_MISSING) {
+        dyld_logf(env->verbose, "too many unresolved symbols; %s not listed", name);
+        return;
+    }
+    snprintf(env->missing[env->nmissing], sizeof(env->missing[0]), "%s", name);
+    env->nmissing++;
+}
+
+static void dyld_commit_missing(dyld_env_t *env) {
+    if (!env || !env->ctx || !env->copy_missing_to_ctx) return;
+    for (size_t i = 0; i < env->nmissing; i++) {
+        int dup = 0;
+        for (size_t j = 0; j < env->ctx->missing_count; j++)
+            if (strcmp(env->ctx->missing[j], env->missing[i]) == 0) { dup = 1; break; }
+        if (dup) continue;
+        if (env->ctx->missing_count >= MB_MAX_MISSING) break;
+        snprintf(env->ctx->missing[env->ctx->missing_count],
+                 sizeof(env->ctx->missing[0]), "%s", env->missing[i]);
+        env->ctx->missing_count++;
+    }
+}
+
+static void dyld_print_missing(dyld_env_t *env) {
+    if (!env || env->nmissing == 0) return;
+    char buf[1024];
+    int n = snprintf(buf, sizeof(buf), "%zu unresolved symbol(s):", env->nmissing);
+    for (size_t i = 0; i < env->nmissing && i < 4; i++) {
+        if (n < (int)sizeof(buf) - 2)
+            n += snprintf(buf + n, sizeof(buf) - (size_t)n, " %s", env->missing[i]);
+    }
+    if (env->nmissing > 4 && n < (int)sizeof(buf) - 6)
+        snprintf(buf + n, sizeof(buf) - (size_t)n, " ...");
+    fprintf(stderr, "mb-loader: dyld: %s\n", buf);
+    snprintf(g_dyld.last_error, sizeof(g_dyld.last_error), "%s", buf);
+}
+
+static int dyld_exists(const char *path) {
+    return path && path[0] && access(path, R_OK) == 0;
+}
+
+static void dyld_dirname(const char *path, char *dir, size_t dirsize) {
+    if (!dirsize) return;
+    if (!path || !path[0]) { snprintf(dir, dirsize, "."); return; }
+    const char *slash = strrchr(path, '/');
+    if (!slash) { snprintf(dir, dirsize, "."); return; }
+    if (slash == path) { snprintf(dir, dirsize, "/"); return; }
+    size_t n = (size_t)(slash - path);
+    if (n >= dirsize) n = dirsize - 1;
+    memcpy(dir, path, n);
+    dir[n] = 0;
+}
+
+static int dyld_expand_prefix(const char *pattern, mb_dyld_node_t *requester,
+                               char *out, size_t outn) {
+    const char *load = "@loader_path";
+    const char *exe = "@executable_path";
+    char dir[4096];
+    if (strncmp(pattern, load, strlen(load)) == 0) {
+        dyld_dirname(requester ? requester->resolved : "", dir, sizeof(dir));
+        snprintf(out, outn, "%s%s", dir, pattern + strlen(load));
+        return 1;
+    }
+    if (strncmp(pattern, exe, strlen(exe)) == 0) {
+        const char *base = g_dyld.main_node ? g_dyld.main_node->resolved
+                                            : (requester ? requester->resolved : "");
+        dyld_dirname(base, dir, sizeof(dir));
+        snprintf(out, outn, "%s%s", dir, pattern + strlen(exe));
+        return 1;
+    }
+    snprintf(out, outn, "%s", pattern);
+    return 0;
+}
+
+/* Resolve a dependency name to a path candidate.
+ * Returns 1 with `out` set when a candidate was found/constructed; returns 0
+ * for an @rpath name when no LC_RPATH candidate exists (hard error unless
+ * the dependency is weak). */
+static int dyld_resolve_dep_path(mb_dyld_node_t *requester, const char *name,
+                                  char *out, size_t outn) {
+    if (!name || !name[0]) return 0;
+    const char *rpath_prefix = "@rpath/";
+    if (strncmp(name, rpath_prefix, strlen(rpath_prefix)) == 0) {
+        const char *rest = name + strlen(rpath_prefix);
+        for (size_t i = 0; i < requester->lc.nrpaths; i++) {
+            char expanded[4096];
+            char cand[8192];
+            dyld_expand_prefix(requester->lc.rpaths[i], requester,
+                               expanded, sizeof(expanded));
+            snprintf(cand, sizeof(cand), "%s/%s", expanded, rest);
+            if (dyld_exists(cand)) { snprintf(out, outn, "%s", cand); return 1; }
+        }
+        return 0;
+    }
+    char expanded[4096];
+    if (strncmp(name, "@loader_path", 12) == 0 ||
+        strncmp(name, "@executable_path", 16) == 0) {
+        dyld_expand_prefix(name, requester, expanded, sizeof(expanded));
+        snprintf(out, outn, "%s", expanded);
+        return 1;
+    }
+    if (strchr(name, '/')) {
+        snprintf(out, outn, "%s", name);
+        return 1;
+    }
+    const char *dlp = getenv("DYLD_LIBRARY_PATH");
+    if (dlp && dlp[0]) {
+        const char *p = dlp;
+        while (*p) {
+            const char *colon = strchr(p, ':');
+            size_t len = colon ? (size_t)(colon - p) : strlen(p);
+            if (len) {
+                char cand[4096];
+                snprintf(cand, sizeof(cand), "%.*s/%s", (int)len, p, name);
+                if (dyld_exists(cand)) { snprintf(out, outn, "%s", cand); return 1; }
+            }
+            if (!colon) break;
+            p = colon + 1;
+        }
+    }
+    snprintf(out, outn, "%s", name);
+    return 1;
+}
+
+static mb_dyld_node_t *dyld_find_node_by_path(const char *name,
+                                              const char *resolved) {
+    for (size_t i = 0; i < g_dyld.nnodes; i++) {
+        mb_dyld_node_t *n = g_dyld.nodes[i];
+        if (!n) continue;
+        if (resolved && resolved[0] && strcmp(n->resolved, resolved) == 0) return n;
+        if (name && name[0]) {
+            if (strcmp(n->load_name, name) == 0 ||
+                (n->install_name[0] && strcmp(n->install_name, name) == 0))
+                return n;
+        }
+    }
+    return NULL;
+}
+
+static uint64_t dyld_round_page(uint64_t v) { return (v + 0xfffULL) & ~0xfffULL; }
+
+static const char *dyld_dep_cmd_name(const mb_dyld_dep_t *d) {
+    switch (d->kind) {
+    case DYLD_DEP_WEAK: return "LC_LOAD_WEAK_DYLIB";
+    case DYLD_DEP_REEXPORT: return "LC_REEXPORT_DYLIB";
+    case DYLD_DEP_UPWARD: return "LC_LOAD_UPWARD_DYLIB";
+    case DYLD_DEP_LAZY: return "LC_LAZY_LOAD_DYLIB";
+    default: return "LC_LOAD_DYLIB";
+    }
+}
+
+/* #include the owned modules (unity build; see registration requests).
+ * They must follow the shared helpers/types above and precede the mapper,
+ * which calls their segment-protection helpers. */
+#include "dyld_load_commands.c"
+#include "dyld_symbols.c"
+#include "dyld_rebase.c"
+#include "dyld_bind.c"
+#include "dyld_objc_sections.c"
+
+static int dyld_map_dylib(dyld_env_t *env, mb_dyld_node_t *node) {
+    mb_image_t *img = node->img;
+    if (img->filetype != MB_MH_DYLIB && img->filetype != MB_MH_BUNDLE) {
+        dyld_seterr(env, MB_ERR_FORMAT, "\"%s\": not a dylib (filetype %u)",
+                    node->resolved, img->filetype);
         return MB_ERR_FORMAT;
     }
-    if (addr - s->vmaddr + 8 > s->vmsize) {
-        seterr(err, errlen, "bind/rebase target 0x%llx crosses end of segment %s",
-               (unsigned long long)addr, s->segname);
+    uint64_t lo = UINT64_MAX, hi = 0;
+    for (size_t i = 0; i < img->nsegs; i++) {
+        mb_seg_map_t *s = &img->segs[i];
+        if (dyld_seg_is_pagezero(s) || s->vmsize == 0) continue;
+        if (s->vmaddr < lo) lo = s->vmaddr;
+        if (s->vmaddr + s->vmsize > hi) hi = s->vmaddr + s->vmsize;
+    }
+    if (lo == UINT64_MAX || lo >= hi) {
+        dyld_seterr(env, MB_ERR_FORMAT, "\"%s\": no mappable dylib segments",
+                    node->resolved);
         return MB_ERR_FORMAT;
     }
-    void *page = (void *)(uintptr_t)(addr & ~0xfffULL);
-    size_t plen = (size_t)(((addr + 8) - (uint64_t)(uintptr_t)page + 0xfff) & ~0xfffULL);
-    int prot = seg_prot_linux(s);
-    int changed = 0;
-    if (!(prot & PROT_WRITE)) {
-        if (mprotect(page, plen, prot | PROT_WRITE) != 0) {
-            seterr(err, errlen, "mprotect(0x%llx, RW) failed: %s", (unsigned long long)addr, strerror(errno));
+    for (size_t i = 0; i < img->nsegs; i++) {
+        mb_seg_map_t *a = &img->segs[i];
+        if (dyld_seg_is_pagezero(a) || a->vmsize == 0) continue;
+        for (size_t j = i + 1; j < img->nsegs; j++) {
+            mb_seg_map_t *b = &img->segs[j];
+            if (dyld_seg_is_pagezero(b) || b->vmsize == 0) continue;
+            if (a->vmaddr < b->vmaddr + b->vmsize &&
+                b->vmaddr < a->vmaddr + a->vmsize) {
+                dyld_seterr(env, MB_ERR_FORMAT,
+                            "\"%s\": dylib segments %s and %s overlap",
+                            node->resolved, a->segname, b->segname);
+                return MB_ERR_FORMAT;
+            }
+        }
+    }
+    uint64_t span = dyld_round_page(hi - lo);
+    uint64_t slide = 0;
+    int reserved = 0;
+    if (lo != 0) {
+        void *res = mmap((void *)(uintptr_t)lo, (size_t)span, PROT_NONE,
+                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+        if (res == (void *)(uintptr_t)lo) {
+            reserved = 1;
+        } else {
+            if (res != MAP_FAILED) munmap(res, (size_t)span);
+        }
+    }
+    if (!reserved) {
+        for (int attempt = 0; attempt < 32 && !reserved; attempt++) {
+            void *hint = mmap(NULL, (size_t)span, PROT_NONE,
+                              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (hint == MAP_FAILED) {
+                dyld_seterr(env, MB_ERR_MAP, "\"%s\": reserve dylib: %s",
+                            node->resolved, strerror(errno));
+                return MB_ERR_MAP;
+            }
+            uintptr_t cand = (uintptr_t)hint;
+            munmap(hint, (size_t)span);
+            void *r = mmap((void *)cand, (size_t)span, PROT_NONE,
+                           MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+            if (r == (void *)cand) {
+                reserved = 1;
+                slide = cand - lo;
+                break;
+            }
+            if (r != MAP_FAILED) munmap(r, (size_t)span);
+        }
+        if (!reserved) {
+            dyld_seterr(env, MB_ERR_MAP,
+                        "\"%s\": could not reserve 0x%llx bytes for dylib",
+                        node->resolved, (unsigned long long)span);
             return MB_ERR_MAP;
         }
-        changed = 1;
     }
-    memcpy((void *)(uintptr_t)addr, &value, 8);
-    if (changed) mprotect(page, plen, prot);
+    node->slide = slide;
+
+    uint64_t reserve_base = lo + slide;
+    for (size_t i = 0; i < img->nsegs; i++) {
+        mb_seg_map_t *s = &img->segs[i];
+        if (dyld_seg_is_pagezero(s) || s->vmsize == 0) continue;
+        uint64_t runtime = s->vmaddr + slide;
+        int prot = dyld_prot_of_initprot(s->initprot);
+        if (s->filesize > 0) {
+            uint64_t maplen = dyld_round_page(s->filesize);
+            uint64_t maxlen = dyld_round_page(s->vmsize);
+            if (maplen > maxlen) maplen = maxlen;
+            void *p = mmap((void *)(uintptr_t)runtime, (size_t)maplen, prot,
+                           MAP_PRIVATE | MAP_FIXED, img->fd, (off_t)s->fileoff);
+            if (p == MAP_FAILED) {
+                dyld_seterr(env, MB_ERR_MAP,
+                            "\"%s\": map segment %s at 0x%llx: %s",
+                            node->resolved, s->segname,
+                            (unsigned long long)runtime, strerror(errno));
+                goto fail;
+            }
+            uint64_t data_end = runtime + s->filesize;
+            uint64_t page_end = dyld_round_page(data_end);
+            if (page_end > data_end && page_end <= runtime + maplen &&
+                s->vmsize > s->filesize) {
+                int added = 0;
+                if (!(prot & PROT_WRITE)) {
+                    mprotect((void *)(uintptr_t)runtime, (size_t)maplen,
+                             prot | PROT_WRITE);
+                    added = 1;
+                }
+                memset((void *)(uintptr_t)data_end, 0, (size_t)(page_end - data_end));
+                if (added) mprotect((void *)(uintptr_t)runtime, (size_t)maplen, prot);
+            }
+        }
+        if (s->vmsize > s->filesize) {
+            uint64_t zstart = dyld_round_page(runtime + s->filesize);
+            uint64_t zend = dyld_round_page(runtime + s->vmsize);
+            if (zend > zstart) {
+                void *z = mmap((void *)(uintptr_t)zstart, (size_t)(zend - zstart),
+                               prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+                if (z == MAP_FAILED) {
+                    dyld_seterr(env, MB_ERR_MAP,
+                                "\"%s\": map segment %s zero-fill at 0x%llx: %s",
+                                node->resolved, s->segname,
+                                (unsigned long long)zstart, strerror(errno));
+                    goto fail;
+                }
+            }
+        }
+        s->mapped = 1;
+    }
+    /* Mutate preferred vmaddrs to their mapped runtime addresses. macho.c's
+     * close and the ARM64 engine then use runtime addresses consistently. */
+    uint64_t own_base = UINT64_MAX;
+    for (size_t i = 0; i < img->nsegs; i++) {
+        mb_seg_map_t *s = &img->segs[i];
+        if (dyld_seg_is_pagezero(s)) continue;
+        s->vmaddr += slide;
+        if (s->vmaddr < own_base) own_base = s->vmaddr;
+    }
+    node->base = own_base == UINT64_MAX ? reserve_base : own_base;
+    if (slide)
+        dyld_logf(env->verbose, "\"%s\": slid by 0x%llx to 0x%llx",
+                  node->resolved, (unsigned long long)slide,
+                  (unsigned long long)reserve_base);
+    return MB_OK;
+
+fail:
+    for (size_t i = 0; i < img->nsegs; i++) {
+        mb_seg_map_t *s = &img->segs[i];
+        if (s->mapped && s->vmsize > 0)
+            munmap((void *)(uintptr_t)s->vmaddr, (size_t)dyld_round_page(s->vmsize));
+        s->mapped = 0;
+    }
+    munmap((void *)(uintptr_t)reserve_base, (size_t)span);
+    return MB_ERR_MAP;
+}
+
+/* Append a loaded dylib's segments to the main image so the existing ARM64
+ * engine (seg_exec, mem_ok, mb_addr_in_image) can execute and read it. */
+static int dyld_append_to_main(dyld_env_t *env, mb_dyld_node_t *node) {
+    if (!g_dyld.main_node || node == g_dyld.main_node) return MB_OK;
+    mb_image_t *mimg = g_dyld.main_node->img;
+    if (!mimg || !mimg->segs || mimg->nsegs == 0 || !mimg->buf) return MB_OK;
+    if (node->appended) return MB_OK;
+    size_t add = 0;
+    for (size_t i = 0; i < node->img->nsegs; i++) {
+        mb_seg_map_t *s = &node->img->segs[i];
+        if (dyld_seg_is_pagezero(s) || s->vmsize == 0) continue;
+        add++;
+    }
+    if (add == 0) return MB_OK;
+    mb_seg_map_t *n = realloc(mimg->segs,
+                               (mimg->nsegs + add) * sizeof(*mimg->segs));
+    if (!n) {
+        dyld_seterr(env, MB_ERR_MAP, "out of memory appending dylib segments");
+        return MB_ERR_MAP;
+    }
+    mimg->segs = n;
+    size_t k = mimg->nsegs;
+    for (size_t i = 0; i < node->img->nsegs; i++) {
+        mb_seg_map_t *s = &node->img->segs[i];
+        if (dyld_seg_is_pagezero(s) || s->vmsize == 0) continue;
+        mimg->segs[k] = *s;
+        mimg->segs[k].mapped = 1;
+        k++;
+    }
+    mimg->nsegs = k;
+    node->appended = 1;
+    /* main's close owns these mappings now; avoid a double munmap in
+     * mb_macho_close of this dylib. */
+    for (size_t i = 0; i < node->img->nsegs; i++)
+        node->img->segs[i].mapped = 0;
+    if (env->verbose > 1)
+        dyld_logf(env->verbose, "\"%s\": %zu segments registered with main image",
+                  node->resolved, add);
     return MB_OK;
 }
 
-static void record_missing(mb_link_ctx_t *ctx, const char *name) {
-    if (ctx->missing_count >= MB_MAX_MISSING) return;
-    for (size_t i = 0; i < ctx->missing_count; i++)
-        if (strcmp(ctx->missing[i], name) == 0) return;
-    snprintf(ctx->missing[ctx->missing_count], sizeof(ctx->missing[0]), "%s", name);
-    ctx->missing_count++;
+static void dyld_reset_state(void) {
+    if (g_dyld.order) {
+        free(g_dyld.order);
+        g_dyld.order = NULL;
+        g_dyld.norder = g_dyld.caporder = 0;
+    }
+    int main_open = g_dyld.main_node && g_dyld.main_node->img &&
+                    g_dyld.main_node->img->segs && g_dyld.main_node->img->buf;
+    for (size_t i = g_dyld.nnodes; i > 0; i--) {
+        mb_dyld_node_t *node = g_dyld.nodes[i - 1];
+        if (!node) continue;
+        if (!node->owned) {
+            dyld_lc_free(&node->lc);
+            free(node);
+            continue;
+        }
+        mb_image_t *img = node->img;
+        if (img) {
+            if (node->appended) {
+                if (main_open) {
+                    for (size_t j = 0; j < img->nsegs; j++) {
+                        mb_seg_map_t *s = &img->segs[j];
+                        if (dyld_seg_is_pagezero(s) || s->vmsize == 0) continue;
+                        munmap((void *)(uintptr_t)s->vmaddr,
+                               (size_t)dyld_round_page(s->vmsize));
+                    }
+                }
+                if (main_open && g_dyld.main_nsegs_saved)
+                    g_dyld.main_node->img->nsegs = g_dyld.main_nsegs_orig;
+            }
+            mb_macho_close(img);
+            free(img);
+        }
+        dyld_lc_free(&node->lc);
+        free(node);
+    }
+    g_dyld.nnodes = 0;
+    g_dyld.main_node = NULL;
+    g_dyld.ctx = NULL;
+    g_dyld.verbose = 0;
+    g_dyld.main_nsegs_saved = 0;
+    g_dyld.main_nsegs_orig = 0;
 }
 
-/* Resolve a Mach-O symbol name: libSystem shim first, then loaded dylibs. */
-static void *resolve_symbol(mb_link_ctx_t *ctx, const char *name, int *from_dylib) {
-    if (from_dylib) *from_dylib = 0;
-    if (ctx->lookup_shim) {
-        void *p = ctx->lookup_shim(name);
-        if (p) return p;
+/* ---------------------------------------------------------------- loading */
+
+static int dyld_load_node(dyld_env_t *env, const char *requested,
+                          const char *resolved_path,
+                          mb_dyld_node_t **out_node);
+
+static int dyld_load_deps(dyld_env_t *env, mb_dyld_node_t *node) {
+    for (size_t i = 0; i < node->lc.ndeps; i++) {
+        mb_dyld_dep_t *d = &node->lc.deps[i];
+        if (strstr(d->name, "libSystem.B.dylib") ||
+            strstr(d->name, "libSystem.dylib")) {
+            d->kind = DYLD_DEP_SHIM;
+            d->node = NULL;
+            continue;
+        }
+        char path[4096];
+        int found = dyld_resolve_dep_path(node, d->name, path, sizeof(path));
+        int weak_edge = (d->kind == DYLD_DEP_WEAK || d->kind == DYLD_DEP_LAZY);
+        if (!found) {
+            if (weak_edge) {
+                dyld_logf(env->verbose,
+                          "\"%s\": weak %s \"%s\" not found in LC_RPATH; resolving to NULL",
+                          node->resolved, dyld_dep_cmd_name(d), d->name);
+                d->node = NULL;
+                continue;
+            }
+            dyld_seterr(env, MB_ERR_IO,
+                        "\"%s\": %s \"%s\": not found in any LC_RPATH",
+                        node->resolved, dyld_dep_cmd_name(d), d->name);
+            return MB_ERR_IO;
+        }
+        mb_dyld_node_t *existing = dyld_find_node_by_path(d->name, path);
+        if (existing) { d->node = existing; continue; }
+        mb_dyld_node_t *child = NULL;
+        if (weak_edge) {
+            dyld_env_t tenv = *env;
+            char tmperr[512] = {0};
+            tenv.err = tmperr;
+            tenv.errlen = sizeof(tmperr);
+            tenv.failed = 0;
+            tenv.weak_refs = NULL;
+            tenv.nweak = tenv.capweak = 0;
+            tenv.nmissing = 0;
+            int rc = dyld_load_node(&tenv, d->name, path, &child);
+            dyld_env_cleanup(&tenv);
+            if (rc != MB_OK || !child) {
+                dyld_logf(env->verbose,
+                          "\"%s\": weak %s \"%s\" (%s) not loaded: %s; resolving to NULL",
+                          node->resolved, dyld_dep_cmd_name(d), d->name, path,
+                          tmperr[0] ? tmperr : "unavailable");
+                d->node = NULL;
+                continue;
+            }
+        } else {
+            int rc = dyld_load_node(env, d->name, path, &child);
+            if (rc != MB_OK) {
+                char sub[1024];
+                snprintf(sub, sizeof(sub), "%s",
+                         env->err && env->err[0] ? env->err : path);
+                dyld_seterr(env, rc, "\"%s\": %s \"%s\": %s",
+                            node->resolved, dyld_dep_cmd_name(d), d->name, sub);
+                return rc;
+            }
+        }
+        d->node = child;
     }
-    void *d = mb_link_lookup_loaded(ctx, name);
-    if (d) { if (from_dylib) *from_dylib = 1; return d; }
-    return NULL;
+    return MB_OK;
 }
 
-/* ---------------------------------------------------------------- symbol lookup */
-
-static void *lookup_symtab_defined(const mb_image_t *img, const char *name) {
-    if (!img->has_symtab || img->nsyms == 0) return NULL;
-    if ((uint64_t)img->symoff + (uint64_t)img->nsyms * 16 > img->size) return NULL;
-    if ((uint64_t)img->stroff + img->strsize > img->size) return NULL;
-    const uint8_t *nl = img->buf + img->symoff;
-    const char *str = (const char *)img->buf + img->stroff;
-    for (uint32_t i = 0; i < img->nsyms; i++) {
-        const uint8_t *e = nl + (size_t)i * 16;
-        uint32_t strx = rd32(e);
-        uint8_t type = e[4];
-        uint64_t value = rd64(e + 8);
-        if ((type & 0x0e) != 0x0e) continue;   /* N_SECT */
-        if ((type & 0x01) == 0) continue;      /* N_EXT */
-        if (strx >= img->strsize) continue;
-        if (strcmp(str + strx, name) == 0) return (void *)(uintptr_t)value;
+static int dyld_load_node(dyld_env_t *env, const char *requested,
+                          const char *resolved_path,
+                          mb_dyld_node_t **out_node) {
+    if (out_node) *out_node = NULL;
+    mb_dyld_node_t *existing = dyld_find_node_by_path(requested, resolved_path);
+    if (existing) {
+        if (existing->state == DYLD_STATE_LOADING) {
+            dyld_logf(env->verbose, "\"%s\": dependency cycle detected at \"%s\"",
+                      resolved_path, existing->load_name);
+        }
+        if (out_node) *out_node = existing;
+        return MB_OK;
     }
-    return NULL;
+    if (g_dyld.nnodes >= MB_DYLD_MAX_IMAGES) {
+        dyld_seterr(env, MB_ERR_MAP, "too many images loaded (%u max)",
+                    (unsigned)MB_DYLD_MAX_IMAGES);
+        return MB_ERR_MAP;
+    }
+    mb_dyld_node_t *node = calloc(1, sizeof(*node));
+    mb_image_t *img = calloc(1, sizeof(*img));
+    if (!node || !img) {
+        free(node); free(img);
+        dyld_seterr(env, MB_ERR_MAP, "out of memory (dylib node)");
+        return MB_ERR_MAP;
+    }
+    node->img = img;
+    node->owned = 1;
+    node->state = DYLD_STATE_LOADING;
+    snprintf(node->load_name, sizeof(node->load_name), "%s",
+             requested ? requested : resolved_path);
+    snprintf(node->resolved, sizeof(node->resolved), "%s", resolved_path);
+
+    char tmperr[512] = {0};
+    int rc = mb_macho_open(resolved_path, img, tmperr, sizeof(tmperr));
+    if (rc != MB_OK) {
+        dyld_seterr(env, rc, "\"%s\": %s", resolved_path, tmperr);
+        dyld_lc_free(&node->lc);
+        free(img); free(node);
+        return rc;
+    }
+    if (img->filetype != MB_MH_DYLIB && img->filetype != MB_MH_BUNDLE) {
+        dyld_seterr(env, MB_ERR_FORMAT, "\"%s\": not a dylib (filetype %u)",
+                    resolved_path, img->filetype);
+        mb_macho_close(img);
+        dyld_lc_free(&node->lc);
+        free(img); free(node);
+        return MB_ERR_FORMAT;
+    }
+    rc = dyld_parse_load_commands(img, &node->lc, env->verbose,
+                                   tmperr, sizeof(tmperr));
+    if (rc != MB_OK) {
+        dyld_seterr(env, rc, "%s", tmperr);
+        mb_macho_close(img);
+        dyld_lc_free(&node->lc);
+        free(img); free(node);
+        return rc;
+    }
+    snprintf(node->install_name, sizeof(node->install_name), "%s",
+             node->lc.has_id && node->lc.id_name[0] ? node->lc.id_name
+                                                     : resolved_path);
+
+    /* Deduplicate by install name (DB2: name-only matching, no versions). */
+    for (size_t i = 0; i < g_dyld.nnodes; i++) {
+        mb_dyld_node_t *n = g_dyld.nodes[i];
+        if (!n || n == node) continue;
+        if (node->install_name[0] && n->install_name[0] &&
+            strcmp(n->install_name, node->install_name) == 0) {
+            dyld_logf(env->verbose, "\"%s\": already loaded as \"%s\" (%s)",
+                      resolved_path, n->install_name, n->resolved);
+            mb_macho_close(img);
+            dyld_lc_free(&node->lc);
+            free(img); free(node);
+            if (out_node) *out_node = n;
+            return MB_OK;
+        }
+    }
+
+    g_dyld.nodes[g_dyld.nnodes++] = node;
+    rc = dyld_map_dylib(env, node);
+    if (rc != MB_OK) {
+        g_dyld.nodes[--g_dyld.nnodes] = NULL;
+        mb_macho_close(img);
+        dyld_lc_free(&node->lc);
+        free(img); free(node);
+        return rc;
+    }
+    rc = dyld_append_to_main(env, node);
+    if (rc != MB_OK) {
+        g_dyld.nodes[--g_dyld.nnodes] = NULL;
+        mb_macho_close(img);
+        dyld_lc_free(&node->lc);
+        free(img); free(node);
+        return rc;
+    }
+    rc = dyld_load_deps(env, node);
+    if (rc != MB_OK) {
+        /* Leave the graph for dyld_reset_state() (mb_link_ctx_free), which
+         * owns unmapping; callers close the main image afterwards. */
+        return rc;
+    }
+    node->state = DYLD_STATE_LOADED;
+    dyld_logf(env->verbose, "loaded \"%s\" from \"%s\"%s",
+              node->load_name, node->resolved,
+              node->install_name[0] && strcmp(node->install_name, node->resolved) != 0
+                  ? " (install name differs)" : "");
+    if (out_node) *out_node = node;
+    return MB_OK;
+}
+
+static int dyld_order_visit(mb_dyld_node_t *node) {
+    if (node->topo_state == 2) return MB_OK;
+    if (node->topo_state == 1) {
+        dyld_logf(g_dyld.verbose,
+                  "\"%s\": dependency cycle detected; using discovery order",
+                  node->resolved);
+        return MB_OK;
+    }
+    node->topo_state = 1;
+    for (size_t i = 0; i < node->lc.ndeps; i++) {
+        mb_dyld_node_t *d = node->lc.deps[i].node;
+        if (!d || d == node) continue;
+        int rc = dyld_order_visit(d);
+        if (rc != MB_OK) return rc;
+    }
+    if (g_dyld.norder == g_dyld.caporder) {
+        size_t cap = g_dyld.caporder ? g_dyld.caporder * 2
+                                     : MB_DYLD_MAX_IMAGES;
+        mb_dyld_node_t **n = realloc(g_dyld.order, cap * sizeof(*n));
+        if (!n) return MB_ERR_MAP;
+        g_dyld.order = n;
+        g_dyld.caporder = cap;
+    }
+    g_dyld.order[g_dyld.norder++] = node;
+    node->topo_state = 2;
+    return MB_OK;
+}
+
+static int dyld_build_order(void) {
+    for (size_t i = 0; i < g_dyld.nnodes; i++)
+        g_dyld.nodes[i]->topo_state = 0;
+    for (size_t i = 0; i < g_dyld.nnodes; i++) {
+        int rc = dyld_order_visit(g_dyld.nodes[i]);
+        if (rc != MB_OK) return rc;
+    }
+    return MB_OK;
+}
+
+static int dyld_link_node_fixups(dyld_env_t *env, mb_dyld_node_t *node) {
+    int rc = dyld_apply_rebase_stream(env, node);
+    if (rc != MB_OK) return rc;
+    rc = dyld_process_bind_stream(env, node, node->lc.bind_off,
+                                   node->lc.bind_size, 0);
+    if (rc != MB_OK) return rc;
+    rc = dyld_process_bind_stream(env, node, node->lc.weak_bind_off,
+                                   node->lc.weak_bind_size, 1);
+    if (rc != MB_OK) return rc;
+    rc = dyld_process_bind_stream(env, node, node->lc.lazy_bind_off,
+                                   node->lc.lazy_bind_size, 2);
+    if (rc != MB_OK) return rc;
+    rc = dyld_apply_chained_fixups(env, node);
+    if (rc != MB_OK) return rc;
+    return dyld_selfcheck_chained_pointers(env, node);
+}
+
+static int dyld_link_pending(dyld_env_t *env) {
+    int rc = dyld_build_order();
+    if (rc != MB_OK) {
+        dyld_seterr(env, rc, "out of memory building image graph order");
+        return rc;
+    }
+    for (size_t i = 0; i < g_dyld.norder; i++) {
+        mb_dyld_node_t *node = g_dyld.order[i];
+        if (node->state == DYLD_STATE_LINKED) continue;
+        rc = dyld_link_node_fixups(env, node);
+        if (rc != MB_OK) return rc;
+        node->state = DYLD_STATE_LINKED;
+    }
+    rc = dyld_apply_weak_binds(env);
+    if (rc != MB_OK) return rc;
+    return MB_OK;
+}
+
+static int dyld_finish_missing(dyld_env_t *env) {
+    dyld_commit_missing(env);
+    if (env->failed || env->nmissing || (env->ctx && env->ctx->missing_count)) {
+        if (env->err && env->errlen && env->err[0] == '\0') {
+            size_t n = env->nmissing;
+            if (env->ctx && env->ctx->missing_count > n) n = env->ctx->missing_count;
+            snprintf(env->err, env->errlen,
+                     "%zu unresolved symbol(s); see the missing list", n);
+        }
+        return MB_ERR_SYMBOL;
+    }
+    return MB_OK;
+}
+
+/* ---------------------------------------------------------------- public API */
+
+int mb_link_image(mb_link_ctx_t *ctx, char *err, size_t errlen) {
+    if (!ctx || !ctx->img) {
+        seterr(err, errlen, "no main image to link");
+        return MB_ERR_FORMAT;
+    }
+    mb_image_t *img = ctx->img;
+    if (g_dyld.main_node && g_dyld.ctx == ctx && g_dyld.main_node->img == img &&
+        g_dyld.main_node->state == DYLD_STATE_LINKED)
+        return MB_OK;
+    if (g_dyld.nnodes) dyld_reset_state();
+    g_dyld.last_error[0] = 0;
+    g_dyld.ctx = ctx;
+    g_dyld.verbose = ctx->verbose;
+
+    dyld_env_t env;
+    dyld_env_init(&env, ctx, err, errlen, 1);
+    if (err && errlen) err[0] = 0;
+
+    mb_dyld_node_t *main_node = calloc(1, sizeof(*main_node));
+    if (!main_node) {
+        dyld_seterr(&env, MB_ERR_MAP, "out of memory (main node)");
+        return MB_ERR_MAP;
+    }
+    main_node->img = img;
+    main_node->owned = 0;
+    main_node->is_main = 1;
+    main_node->state = DYLD_STATE_LOADING;
+    snprintf(main_node->load_name, sizeof(main_node->load_name), "%s", img->path);
+    snprintf(main_node->resolved, sizeof(main_node->resolved), "%s", img->path);
+    snprintf(main_node->install_name, sizeof(main_node->install_name), "%s",
+             img->path);
+    main_node->slide = 0;
+    main_node->base = mb_image_base(img);
+    g_dyld.nodes[g_dyld.nnodes++] = main_node;
+    g_dyld.main_node = main_node;
+    g_dyld.main_nsegs_orig = img->nsegs;
+    g_dyld.main_nsegs_saved = 1;
+
+    char tmperr[1024] = {0};
+    int rc = dyld_parse_load_commands(img, &main_node->lc, env.verbose,
+                                       tmperr, sizeof(tmperr));
+    if (rc != MB_OK) {
+        dyld_seterr(&env, rc, "%s", tmperr);
+        dyld_env_cleanup(&env);
+        return rc;
+    }
+    rc = dyld_load_deps(&env, main_node);
+    if (rc != MB_OK) {
+        dyld_env_cleanup(&env);
+        return rc;
+    }
+    main_node->state = DYLD_STATE_LOADED;
+    rc = dyld_link_pending(&env);
+    if (rc != MB_OK) {
+        dyld_finish_missing(&env);
+        dyld_env_cleanup(&env);
+        return rc;
+    }
+    rc = dyld_finish_missing(&env);
+    dyld_env_cleanup(&env);
+    if (rc != MB_OK) return rc;
+    dyld_logf(env.verbose,
+              "linked %zu image(s), %zu order entries, %zu rebase, %zu bind, %zu lazy, %zu weak, %zu chained",
+              g_dyld.nnodes, g_dyld.norder, ctx->rebase_count, ctx->bind_count,
+              ctx->lazy_bind_count, ctx->weak_bind_count,
+              ctx->chained_fixups_count);
+    return MB_OK;
+}
+
+int mb_link_add_dylib_file(mb_link_ctx_t *ctx, const char *path,
+                            mb_image_t **out, char *err, size_t errlen) {
+    if (out) *out = NULL;
+    if (!ctx) {
+        seterr(err, errlen, "mb_link_add_dylib_file: no link context");
+        return MB_ERR_FORMAT;
+    }
+    if (!path || !path[0]) {
+        seterr(err, errlen, "mb_link_add_dylib_file: empty path");
+        return MB_ERR_IO;
+    }
+    if (g_dyld.ctx && g_dyld.ctx != ctx && g_dyld.nnodes) dyld_reset_state();
+    g_dyld.ctx = ctx;
+    g_dyld.verbose = ctx->verbose;
+
+    mb_dyld_node_t *existing = dyld_find_node_by_path(path, path);
+    if (existing && existing->state == DYLD_STATE_LINKED) {
+        if (out) *out = existing->img;
+        return MB_OK;
+    }
+
+    dyld_env_t env;
+    dyld_env_init(&env, ctx, err, errlen, 1);
+    mb_dyld_node_t *node = NULL;
+    int rc = dyld_load_node(&env, path, path, &node);
+    if (rc != MB_OK) { dyld_env_cleanup(&env); return rc; }
+    rc = dyld_link_pending(&env);
+    if (rc != MB_OK) {
+        dyld_commit_missing(&env);
+        dyld_env_cleanup(&env);
+        return rc;
+    }
+    rc = dyld_finish_missing(&env);
+    dyld_env_cleanup(&env);
+    if (out) *out = node ? node->img : NULL;
+    return rc;
+}
+
+void *mb_link_lookup_loaded(const mb_link_ctx_t *ctx, const char *name) {
+    (void)ctx;
+    if (!name) return NULL;
+    dyld_env_t env;
+    dyld_env_init(&env, g_dyld.ctx, NULL, 0, 0);
+    void *result = NULL;
+    for (size_t i = g_dyld.nnodes; i > 0; i--) {
+        mb_dyld_node_t *n = g_dyld.nodes[i - 1];
+        if (!n || !n->img || n->is_main) continue;
+        void *a = NULL;
+        int wd = 0;
+        if (dyld_node_lookup_export(&env, n, name, 0, &a, &wd)) {
+            result = wd ? dyld_coalesce_weak(&env, name, a) : a;
+            break;
+        }
+    }
+    dyld_env_cleanup(&env);
+    return result;
+}
+
+void mb_link_ctx_free(mb_link_ctx_t *ctx) {
+    if (g_dyld.ctx == ctx || g_dyld.nnodes || g_dyld.main_node)
+        dyld_reset_state();
+    if (ctx) {
+        ctx->missing_count = 0;
+        ctx->bind_count = 0;
+        ctx->lazy_bind_count = 0;
+        ctx->weak_bind_count = 0;
+        ctx->chained_fixups_count = 0;
+        ctx->rebase_count = 0;
+        ctx->nloaded = 0;
+    }
 }
 
 int mb_trie_lookup(const uint8_t *trie, size_t size, const char *name,
                    uint64_t *addr_out, uint64_t *flags_out) {
-    if (!trie || size == 0) return 0;
-    size_t pos = 0;
-    const char *p = name;
-    for (;;) {
-        if (pos >= size) return 0;
-        uint64_t term_size = 0;
-        if (read_uleb(trie, size, &pos, &term_size) != 0) return 0;
-        uint64_t term_pos = pos;
-        if (pos > size || term_size > size - pos) return 0;
-        if (term_size > 0 && *p == '\0') {
-            /* Terminal info: flags, then address or reexport. */
-            size_t tp = term_pos;
-            uint64_t flags = 0;
-            if (read_uleb(trie, term_pos + (size_t)term_size, &tp, &flags) != 0) return 0;
-            if (flags & 0x08) { /* EXPORT_SYMBOL_FLAGS_REEXPORT */
-                if (flags_out) *flags_out = flags;
-                return 0; /* re-exports require dylib lookup; not handled */
-            }
-            uint64_t addr = 0;
-            if (read_uleb(trie, term_pos + (size_t)term_size, &tp, &addr) != 0) return 0;
-            if (addr_out) *addr_out = addr;
-            if (flags_out) *flags_out = flags;
-            return 1;
-        }
-        pos = term_pos + (size_t)term_size;
-        if (pos >= size) return 0;
-        uint8_t nchild = trie[pos++];
-        int found = 0;
-        uint64_t next_off = 0;
-        for (uint8_t c = 0; c < nchild; c++) {
-            if (pos >= size) return 0;
-            uint8_t elen = trie[pos++];
-            if (pos + elen > size) return 0;
-            const uint8_t *edge = trie + pos;
-            uint64_t child = 0;
-            pos += elen;
-            if (read_uleb(trie, size, &pos, &child) != 0) return 0;
-            if (!found && elen == 1 && edge[0] == (uint8_t)*p) {
-                found = 1; next_off = child;
-            }
-        }
-        if (!found) return 0;
-        if (next_off >= size) return 0;
-        pos = (size_t)next_off;
-        p++;
-    }
+    return dyld_trie_lookup(trie, size, name, addr_out, flags_out);
 }
 
-void *mb_link_lookup_loaded(const mb_link_ctx_t *ctx, const char *name) {
-    for (size_t i = ctx->nloaded; i > 0; i--) {
-        const mb_image_t *im = &ctx->loaded[i - 1].img;
-        if (im->exports_size && im->exports_off &&
-            (uint64_t)im->exports_off + im->exports_size <= im->size) {
-            uint64_t addr = 0, flags = 0;
-            if (mb_trie_lookup(im->buf + im->exports_off, im->exports_size, name, &addr, &flags))
-                return (void *)(uintptr_t)(mb_image_base(im) + addr);
-        }
-        void *p = lookup_symtab_defined(im, name);
-        if (p) return p;
-    }
-    return NULL;
+mb_image_t *mb_dyld_main_image(void) {
+    return g_dyld.main_node ? g_dyld.main_node->img : NULL;
 }
 
-/* ---------------------------------------------------------------- dyld info opcodes */
+size_t mb_dyld_image_count(void) { return g_dyld.nnodes; }
 
-static int do_bind_one(mb_link_ctx_t *ctx, const char *sym, uint64_t addr,
-                       uint64_t addend, int weak, int type, int *failed,
-                       char *err, size_t errlen) {
-    uint64_t value = 0;
-    if (!sym || !*sym) {
-        if (!weak) { seterr(err, errlen, "bind at 0x%llx has no symbol", (unsigned long long)addr); *failed = 1; return MB_ERR_FORMAT; }
-        value = 0;
-    } else {
-        void *p = resolve_symbol(ctx, sym, NULL);
-        if (!p) {
-            if (weak) {
-                value = 0;
-            } else {
-                record_missing(ctx, sym);
-                value = 0;
-                *failed = 1;
-            }
-        } else {
-            value = (uint64_t)(uintptr_t)p;
-            if (type == 1) value += addend;
-        }
-    }
-    if (type == 1) {
-        int rc = write_ptr(ctx, addr, value, err, errlen);
-        if (rc != MB_OK) return rc;
-        if (weak) ctx->weak_bind_count++; else ctx->bind_count++;
-    } else if (type == 2) { /* TEXT_ABSOLUTE32 */
-        mb_seg_map_t *s = mb_segment_for_vmaddr(ctx->img, addr);
-        if (!s || !s->mapped) { seterr(err, errlen, "bind32 target 0x%llx unmapped", (unsigned long long)addr); return MB_ERR_FORMAT; }
-        uint32_t v32 = (uint32_t)value;
-        int prot = seg_prot_linux(s);
-        void *page = (void *)(uintptr_t)(addr & ~0xfffULL);
-        int changed = 0;
-        if (!(prot & PROT_WRITE)) { mprotect(page, 0x1000, prot | PROT_WRITE); changed = 1; }
-        memcpy((void *)(uintptr_t)addr, &v32, 4);
-        if (changed) mprotect(page, 0x1000, prot);
-        ctx->bind_count++;
-    } else {
-        seterr(err, errlen, "unsupported bind type %d at 0x%llx (only pointer/absolute32)", type, (unsigned long long)addr);
-        return MB_ERR_FORMAT;
-    }
-    return MB_OK;
+mb_image_t *mb_dyld_image_at(size_t i) {
+    if (i >= g_dyld.nnodes) return NULL;
+    return g_dyld.nodes[i] ? g_dyld.nodes[i]->img : NULL;
 }
 
-static int process_bind_stream(mb_link_ctx_t *ctx, uint32_t off, uint32_t size,
-                               int kind, int *failed, char *err, size_t errlen) {
-    /* kind: 0 = normal, 1 = weak, 2 = lazy */
-    if (size == 0) return MB_OK;
-    if ((uint64_t)off + size > ctx->img->size) {
-        seterr(err, errlen, "dyld bind stream out of file bounds"); return MB_ERR_FORMAT;
-    }
-    const uint8_t *b = ctx->img->buf + off;
-    size_t pos = 0;
-    uint64_t seg_index = 0, addr_off = 0, addend = 0;
-    int type = 1; /* pointer */
-    int seg_valid = 0;
-    char sym[512] = {0};
-    int have_sym = 0;
-    int stop = 0;
-    while (pos < size && !stop) {
-        uint8_t byte = b[pos++];
-        uint8_t op = byte & 0xF0, imm = byte & 0x0F;
-        switch (op) {
-        case 0x00: /* DONE */
-            if (kind == 2) {
-                /* lazy: each entry is its own sequence; reset and continue */
-                seg_valid = 0; have_sym = 0; addr_off = 0; addend = 0; type = 1;
-                if (pos >= size) stop = 1;
-                break;
-            }
-            stop = 1;
-            break;
-        case 0x10: /* SET_DYLIB_ORDINAL_IMM */ break;
-        case 0x20: { uint64_t v; if (read_uleb(b, size, &pos, &v)) { seterr(err, errlen, "bad uleb in bind"); return MB_ERR_FORMAT; } break; }
-        case 0x30: break; /* SET_DYLIB_SPECIAL_IMM */
-        case 0x40: { /* SET_SYMBOL_TRAILING_FLAGS_IMM */
-            size_t start = pos;
-            while (pos < size && b[pos] != 0) pos++;
-            if (pos >= size) { seterr(err, errlen, "unterminated symbol in bind stream"); return MB_ERR_FORMAT; }
-            size_t n = pos - start;
-            if (n >= sizeof(sym)) n = sizeof(sym) - 1;
-            memcpy(sym, b + start, n); sym[n] = 0;
-            pos++;
-            have_sym = 1;
-            break;
-        }
-        case 0x50: type = imm; break; /* SET_TYPE_IMM */
-        case 0x60: { int64_t v; if (read_sleb(b, size, &pos, &v)) { seterr(err, errlen, "bad sleb in bind"); return MB_ERR_FORMAT; } addend = (uint64_t)v; break; }
-        case 0x70: { /* SET_SEGMENT_AND_OFFSET_ULEB */
-            seg_index = imm;
-            uint64_t v;
-            if (read_uleb(b, size, &pos, &v)) { seterr(err, errlen, "bad uleb in bind"); return MB_ERR_FORMAT; }
-            addr_off = v;
-            seg_valid = (seg_index < ctx->img->nsegs);
-            if (!seg_valid) { seterr(err, errlen, "bind segment index %llu out of range", (unsigned long long)seg_index); return MB_ERR_FORMAT; }
-            break;
-        }
-        case 0x80: { uint64_t v; if (read_uleb(b, size, &pos, &v)) { seterr(err, errlen, "bad uleb in bind"); return MB_ERR_FORMAT; } addr_off += v; break; }
-        case 0x90: { /* DO_BIND */
-            if (!seg_valid || !have_sym) { seterr(err, errlen, "DO_BIND without segment/symbol"); return MB_ERR_FORMAT; }
-            mb_seg_map_t *s = &ctx->img->segs[seg_index];
-            if (s->vmaddr == 0 && strcmp(s->segname, "__PAGEZERO") == 0) {
-                seterr(err, errlen, "bind targets __PAGEZERO"); return MB_ERR_FORMAT;
-            }
-            uint64_t addr = s->vmaddr + addr_off;
-            int rc = do_bind_one(ctx, sym, addr, addend, kind == 1, type, failed, err, errlen);
-            if (rc != MB_OK) return rc;
-            if (kind == 2) ctx->lazy_bind_count++;
-            addr_off += 8;
-            break;
-        }
-        case 0xA0: { /* DO_BIND_ADD_ADDR_ULEB */
-            if (!seg_valid || !have_sym) { seterr(err, errlen, "DO_BIND_ADD_ADDR without segment/symbol"); return MB_ERR_FORMAT; }
-            mb_seg_map_t *s = &ctx->img->segs[seg_index];
-            uint64_t addr = s->vmaddr + addr_off;
-            int rc = do_bind_one(ctx, sym, addr, addend, kind == 1, type, failed, err, errlen);
-            if (rc != MB_OK) return rc;
-            if (kind == 2) ctx->lazy_bind_count++;
-            uint64_t v;
-            if (read_uleb(b, size, &pos, &v)) { seterr(err, errlen, "bad uleb after DO_BIND_ADD_ADDR"); return MB_ERR_FORMAT; }
-            addr_off += 8 + v;
-            break;
-        }
-        case 0xB0: { /* DO_BIND_ADD_ADDR_IMM_SCALED */
-            if (!seg_valid || !have_sym) { seterr(err, errlen, "DO_BIND_ADD_ADDR_IMM_SCALED without segment/symbol"); return MB_ERR_FORMAT; }
-            mb_seg_map_t *s = &ctx->img->segs[seg_index];
-            uint64_t addr = s->vmaddr + addr_off;
-            int rc = do_bind_one(ctx, sym, addr, addend, kind == 1, type, failed, err, errlen);
-            if (rc != MB_OK) return rc;
-            if (kind == 2) ctx->lazy_bind_count++;
-            addr_off += 8 + (uint64_t)imm * 8;
-            break;
-        }
-        case 0xC0: { /* DO_BIND_ULEB_TIMES_SKIPPING_ULEB */
-            if (!seg_valid || !have_sym) { seterr(err, errlen, "DO_BIND_ULEB_TIMES without segment/symbol"); return MB_ERR_FORMAT; }
-            uint64_t count, skip;
-            if (read_uleb(b, size, &pos, &count) || read_uleb(b, size, &pos, &skip)) {
-                seterr(err, errlen, "bad uleb in DO_BIND_ULEB_TIMES"); return MB_ERR_FORMAT;
-            }
-            mb_seg_map_t *s = &ctx->img->segs[seg_index];
-            for (uint64_t i = 0; i < count; i++) {
-                int rc = do_bind_one(ctx, sym, s->vmaddr + addr_off, addend, kind == 1, type, failed, err, errlen);
-                if (rc != MB_OK) return rc;
-                if (kind == 2) ctx->lazy_bind_count++;
-                addr_off += 8 + skip;
-            }
-            break;
-        }
-        default:
-            seterr(err, errlen, "unknown bind opcode 0x%02x at offset %zu", op, pos - 1);
-            return MB_ERR_FORMAT;
-        }
-    }
-    return MB_OK;
+const char *mb_image_path(mb_image_t *img) {
+    if (!img) return NULL;
+    mb_dyld_node_t *node = dyld_node_for_image_ptr(img);
+    if (node) return node->resolved[0] ? node->resolved : img->path;
+    return img->path[0] ? img->path : NULL;
 }
 
-static int process_rebase_stream(mb_link_ctx_t *ctx, uint32_t off, uint32_t size,
-                                 char *err, size_t errlen) {
-    if (size == 0) return MB_OK;
-    if ((uint64_t)off + size > ctx->img->size) { seterr(err, errlen, "rebase stream out of bounds"); return MB_ERR_FORMAT; }
-    const uint8_t *b = ctx->img->buf + off;
-    size_t pos = 0;
-    uint64_t seg_index = 0, addr_off = 0;
-    int seg_valid = 0;
-    int type = 1;
-    while (pos < size) {
-        uint8_t byte = b[pos++];
-        uint8_t op = byte & 0xF0, imm = byte & 0x0F;
-        switch (op) {
-        case 0x00: return MB_OK; /* DONE */
-        case 0x10: type = imm; (void)type; break;
-        case 0x20: { seg_index = imm; uint64_t v; if (read_uleb(b, size, &pos, &v)) { seterr(err, errlen, "bad rebase uleb"); return MB_ERR_FORMAT; } addr_off = v;
-            if (seg_index >= ctx->img->nsegs) { seterr(err, errlen, "rebase segment %llu out of range", (unsigned long long)seg_index); return MB_ERR_FORMAT; }
-            seg_valid = 1; break; }
-        case 0x30: { uint64_t v; if (read_uleb(b, size, &pos, &v) || !seg_valid) { seterr(err, errlen, "bad rebase ADD_ADDR"); return MB_ERR_FORMAT; } addr_off += v; break; }
-        case 0x40: if (!seg_valid) { seterr(err, errlen, "bad rebase ADD_ADDR_IMM"); return MB_ERR_FORMAT; } addr_off += (uint64_t)imm * 8; break;
-        case 0x50: /* DO_REBASE_IMM_TIMES */
-            for (uint8_t i = 0; i < imm; i++) { ctx->rebase_count++; addr_off += 8; }
-            break;
-        case 0x60: { /* DO_REBASE_ULEB_TIMES */
-            uint64_t count; if (read_uleb(b, size, &pos, &count)) { seterr(err, errlen, "bad rebase count"); return MB_ERR_FORMAT; }
-            if (count > 0x10000000ULL || addr_off > 0x10000000000ULL) { seterr(err, errlen, "rebase count unreasonable"); return MB_ERR_FORMAT; }
-            ctx->rebase_count += (size_t)count; addr_off += count * 8; break;
-        }
-        case 0x70: { /* DO_REBASE_ADD_ADDR_ULEB */
-            uint64_t v; if (read_uleb(b, size, &pos, &v)) { seterr(err, errlen, "bad rebase add"); return MB_ERR_FORMAT; }
-            ctx->rebase_count++; addr_off += 8 + v; break;
-        }
-        case 0x80: { /* DO_REBASE_ULEB_TIMES_SKIPPING_ULEB */
-            uint64_t count, skip;
-            if (read_uleb(b, size, &pos, &count) || read_uleb(b, size, &pos, &skip)) { seterr(err, errlen, "bad rebase skip"); return MB_ERR_FORMAT; }
-            ctx->rebase_count += (size_t)count; addr_off += count * (8 + skip); break;
-        }
-        default:
-            seterr(err, errlen, "unknown rebase opcode 0x%02x", op); return MB_ERR_FORMAT;
-        }
-    }
-    return MB_OK;
+void *mb_dyld_image_base(mb_image_t *img) {
+    if (!img) return NULL;
+    mb_dyld_node_t *node = dyld_node_for_image_ptr(img);
+    if (node && node->base) return (void *)(uintptr_t)node->base;
+    return (void *)(uintptr_t)mb_image_base(img);
 }
 
-/* ---------------------------------------------------------------- chained fixups */
+void *mb_dyld_lookup(mb_image_t *img, const char *sym) {
+    if (!sym) return NULL;
+    mb_dyld_node_t *node = img ? dyld_node_for_image_ptr(img) : g_dyld.main_node;
+    if (!node) return NULL;
+    dyld_env_t env;
+    dyld_env_init(&env, g_dyld.ctx, NULL, 0, 0);
+    void *result = NULL;
+    (void)dyld_lookup_exports_only(&env, node, sym, &result);
+    dyld_env_cleanup(&env);
+    return result;
+}
 
-typedef struct {
-    char name[512];
-    uint8_t weak;
-} mb_chained_import_t;
+void *mb_dyld_lookup_flat(const char *sym) {
+    if (!sym) return NULL;
+    dyld_env_t env;
+    dyld_env_init(&env, g_dyld.ctx, NULL, 0, 0);
+    void *result = dyld_lookup_flat_env(&env, sym);
+    dyld_env_cleanup(&env);
+    return result;
+}
 
-static int process_chained_fixups(mb_link_ctx_t *ctx, char *err, size_t errlen) {
-    const mb_image_t *img = ctx->img;
-    if (!img->has_chained_fixups || img->chained_size == 0) return MB_OK;
-    if ((uint64_t)img->chained_off + img->chained_size > img->size) {
-        seterr(err, errlen, "chained fixups header out of file bounds"); return MB_ERR_FORMAT;
+void *mb_dyld_dlopen(const char *path) {
+    char errbuf[1024] = {0};
+    if (!path || path[0] != '/') {
+        snprintf(errbuf, sizeof(errbuf),
+                 "dlopen(\"%s\"): path must be absolute (standalone dylib path)",
+                 path ? path : "");
+        fprintf(stderr, "mb-loader: dyld: %s\n", errbuf);
+        snprintf(g_dyld.last_error, sizeof(g_dyld.last_error), "%s", errbuf);
+        return NULL;
     }
-    const uint8_t *fix = img->buf + img->chained_off;
-    size_t fix_size = img->chained_size;
-    if (fix_size < 28) { seterr(err, errlen, "chained fixups header too small"); return MB_ERR_FORMAT; }
-    uint32_t starts_off = rd32(fix + 4);
-    uint32_t imports_off = rd32(fix + 8);
-    uint32_t symbols_off = rd32(fix + 12);
-    uint32_t imports_count = rd32(fix + 16);
-    uint32_t imports_format = rd32(fix + 20);
-    uint32_t symbols_format = rd32(fix + 24);
-    if (symbols_format != 0) {
-        seterr(err, errlen, "chained fixups: compressed symbol pool (format %u) unsupported", symbols_format);
-        return MB_ERR_FORMAT;
-    }
-    if (imports_count > 1000000) { seterr(err, errlen, "chained fixups: unreasonable import count"); return MB_ERR_FORMAT; }
-    if ((uint64_t)imports_off >= fix_size || (uint64_t)symbols_off >= fix_size || (uint64_t)starts_off >= fix_size) {
-        seterr(err, errlen, "chained fixups: offsets outside header"); return MB_ERR_FORMAT;
-    }
-    const char *strpool = (const char *)(fix + symbols_off);
-    size_t strpool_size = fix_size - symbols_off;
+    mb_dyld_node_t *existing = dyld_find_node_by_path(path, path);
+    if (existing && existing->state == DYLD_STATE_LINKED) return existing->img;
 
-    mb_chained_import_t *imports = calloc(imports_count ? imports_count : 1, sizeof(*imports));
-    if (!imports) { seterr(err, errlen, "out of memory"); return MB_ERR_MAP; }
-    size_t io = imports_off;
-    for (uint32_t i = 0; i < imports_count; i++) {
-        uint32_t name_off = 0;
-        if (imports_format == 1 || imports_format == 2) {
-            if (io + 4 > fix_size) { free(imports); seterr(err, errlen, "chained imports truncated"); return MB_ERR_FORMAT; }
-            uint32_t v = rd32(fix + io); io += 4;
-            name_off = v >> 9;
-            imports[i].weak = (v >> 8) & 1;
-            if (imports_format == 2) io += 4; /* addend */
-        } else if (imports_format == 3) {
-            if (io + 8 > fix_size) { free(imports); seterr(err, errlen, "chained imports truncated"); return MB_ERR_FORMAT; }
-            uint64_t v = rd64(fix + io); io += 8;
-            name_off = (uint32_t)(v >> 32);
-            imports[i].weak = (v >> 16) & 1;
-            io += 8; /* addend */
-        } else {
-            free(imports);
-            seterr(err, errlen, "chained fixups: unsupported imports format %u", imports_format);
-            return MB_ERR_FORMAT;
-        }
-        if (name_off >= strpool_size) {
-            free(imports);
-            seterr(err, errlen, "chained import %u name offset out of range", i);
-            return MB_ERR_FORMAT;
-        }
-        size_t n = strnlen(strpool + name_off, strpool_size - name_off);
-        if (n >= sizeof(imports[i].name)) n = sizeof(imports[i].name) - 1;
-        memcpy(imports[i].name, strpool + name_off, n);
-        imports[i].name[n] = 0;
+    mb_link_ctx_t *ctx = g_dyld.ctx;
+    dyld_env_t env;
+    dyld_env_init(&env, ctx, errbuf, sizeof(errbuf), 0);
+    mb_dyld_node_t *node = NULL;
+    int rc = dyld_load_node(&env, path, path, &node);
+    if (rc != MB_OK) {
+        if (errbuf[0]) fprintf(stderr, "mb-loader: dyld: %s\n", errbuf);
+        dyld_env_cleanup(&env);
+        return NULL;
     }
+    rc = dyld_link_pending(&env);
+    if (rc != MB_OK) {
+        dyld_print_missing(&env);
+        if (errbuf[0] && rc != MB_ERR_SYMBOL)
+            fprintf(stderr, "mb-loader: dyld: %s\n", errbuf);
+        dyld_env_cleanup(&env);
+        return NULL;
+    }
+    if (env.failed || env.nmissing) {
+        dyld_print_missing(&env);
+        dyld_env_cleanup(&env);
+        return NULL;
+    }
+    dyld_env_cleanup(&env);
+    return node ? node->img : NULL;
+}
 
-    int rc = MB_OK;
-    uint64_t image_base = mb_image_base(img);
-    const uint8_t *starts = fix + starts_off;
-    size_t starts_size = fix_size - starts_off;
-    if (starts_size < 4) { rc = MB_ERR_FORMAT; seterr(err, errlen, "starts_in_image truncated"); goto out; }
-    uint32_t seg_count = rd32(starts);
-    if (seg_count > img->nsegs) {
-        seterr(err, errlen, "chained fixups: seg_count %u exceeds image segments %zu", seg_count, img->nsegs);
-        rc = MB_ERR_FORMAT; goto out;
-    }
-    if (4 + (size_t)seg_count * 4 > starts_size) { rc = MB_ERR_FORMAT; seterr(err, errlen, "starts_in_image truncated"); goto out; }
-    for (uint32_t si = 0; si < seg_count; si++) {
-        uint32_t so = rd32(starts + 4 + (size_t)si * 4);
-        if (so == 0) continue;
-        if (so >= starts_size || so + 22 > starts_size) { rc = MB_ERR_FORMAT; seterr(err, errlen, "starts_in_segment %u truncated", si); goto out; }
-        const uint8_t *ss = starts + so;
-        uint16_t page_size = rd16(ss + 4);
-        uint16_t ptr_format = rd16(ss + 6);
-        uint64_t segment_offset = rd64(ss + 8);
-        uint16_t page_count = rd16(ss + 20);
-        if (page_size != 0x1000 && page_size != 0x4000) {
-            seterr(err, errlen, "chained fixups: unsupported page size 0x%x", page_size);
-            rc = MB_ERR_FORMAT; goto out;
-        }
-        if (ptr_format != 1 && ptr_format != 6) {
-            seterr(err, errlen, "chained fixups: pointer format %u not supported (only DYLD_CHAINED_PTR_64/_64_OFFSET)", ptr_format);
-            rc = MB_ERR_FORMAT; goto out;
-        }
-        if (22u + (size_t)page_count * 2 > starts_size - so) {
-            seterr(err, errlen, "chained fixups: page_start table of segment %u out of bounds", si);
-            rc = MB_ERR_FORMAT; goto out;
-        }
-        mb_seg_map_t *seg = &img->segs[si];
-        for (uint16_t pg = 0; pg < page_count; pg++) {
-            uint16_t ps = rd16(ss + 22 + (size_t)pg * 2);
-            if (ps == 0xFFFF) continue;            /* DYLD_CHAINED_PTR_START_NONE */
-            if (ps & 0x8000) {
-                seterr(err, errlen, "chained fixups: multi-start chains (page_offset 0x%x) unsupported", ps);
-                rc = MB_ERR_FORMAT; goto out;
-            }
-            uint64_t off = (uint64_t)pg * page_size + ps;
-            uint64_t seg_base = seg->mapped ? seg->vmaddr : image_base + segment_offset;
-            int guard = 0;
-            for (;;) {
-                uint64_t addr = seg_base + off;
-                if (off >= seg->vmsize) {
-                    seterr(err, errlen, "chained fixup at 0x%llx outside segment %s", (unsigned long long)addr, seg->segname);
-                    rc = MB_ERR_FORMAT; goto out;
-                }
-                if (!mb_addr_in_image(img, addr, 8)) {
-                    seterr(err, errlen, "chained fixup at 0x%llx outside mapped image", (unsigned long long)addr);
-                    rc = MB_ERR_FORMAT; goto out;
-                }
-                uint64_t raw = rd64((const uint8_t *)(uintptr_t)addr);
-                int is_bind = (int)(raw >> 63);
-                uint64_t next = (raw >> 51) & 0xFFF;
-                if (is_bind) {
-                    uint32_t ordinal = (uint32_t)(raw & 0xFFFFFF);
-                    if (ordinal >= imports_count) {
-                        seterr(err, errlen, "chained bind ordinal %u >= imports_count %u", ordinal, imports_count);
-                        rc = MB_ERR_FORMAT; goto out;
-                    }
-                    void *p = resolve_symbol(ctx, imports[ordinal].name, NULL);
-                    if (!p) {
-                        if (imports[ordinal].weak) p = NULL;
-                        else { record_missing(ctx, imports[ordinal].name); rc = MB_ERR_SYMBOL; }
-                    }
-                    uint64_t v = (uint64_t)(uintptr_t)p;
-                    rc = write_ptr(ctx, addr, v, err, errlen);
-                    if (rc != MB_OK) goto out;
-                    ctx->chained_fixups_count++;
-                    if (!p && imports[ordinal].weak) ctx->weak_bind_count++;
-                } else {
-                    uint64_t target = raw & 0xFFFFFFFFFULL;      /* 36 bits */
-                    uint64_t high8 = (raw >> 36) & 0xFFULL;
-                    uint64_t v = target | (high8 << 56);
-                    if (ptr_format == 6) v += image_base;         /* target is image-relative */
-                    rc = write_ptr(ctx, addr, v, err, errlen);
-                    if (rc != MB_OK) goto out;
-                    ctx->rebase_count++;
-                }
-                if (next == 0) break;
-                off += next * 4; /* stride is in 4-byte units for 64-bit formats */
-                if (++guard > 1000000) {
-                    seterr(err, errlen, "chained fixup chain too long (loop?)"); rc = MB_ERR_FORMAT; goto out;
-                }
-            }
-        }
-    }
-    if (rc == MB_OK && ctx->missing_count > 0) rc = MB_ERR_SYMBOL;
+void *mb_dyld_dlsym(void *handle, const char *sym) {
+    if (!sym) return NULL;
+    mb_dyld_node_t *node = dyld_node_for_handle(handle);
+    if (!node) return NULL;
+    dyld_env_t env;
+    dyld_env_init(&env, g_dyld.ctx, NULL, 0, 0);
+    void *result = NULL;
+    if (!dyld_lookup_exports_only(&env, node, sym, &result)) result = NULL;
+    dyld_env_cleanup(&env);
+    return result;
+}
 
-out:
-    free(imports);
+int mb_dyld_dlclose(void *handle) {
+    /* No-op by owner decision: images stay mapped and in the graph for the
+     * process lifetime. The handle remains valid after dlclose. */
+    if (!handle) return MB_OK;
+    return dyld_node_for_handle(handle) ? MB_OK : MB_ERR_FORMAT;
+}
+
+int mb_dyld_objc_sections(void *handle_or_img,
+                          void **classlist_out, size_t *classlist_count,
+                          void **selrefs_out, size_t *selrefs_count,
+                          void **protolist_out, size_t *protolist_count,
+                          void **cstring_out, size_t *cstring_count) {
+    mb_dyld_node_t *node = dyld_node_for_handle(handle_or_img);
+    if (!node || !node->img) return MB_ERR_FORMAT;
+    dyld_env_t env;
+    dyld_env_init(&env, g_dyld.ctx, NULL, 0, 0);
+    int rc = dyld_objc_sections_common(&env, node, classlist_out,
+                                        classlist_count, selrefs_out,
+                                        selrefs_count, protolist_out,
+                                        protolist_count, cstring_out,
+                                        cstring_count);
+    dyld_env_cleanup(&env);
     return rc;
 }
 
-/* ---------------------------------------------------------------- dylib loading */
-
-int mb_link_add_dylib_file(mb_link_ctx_t *ctx, const char *path,
-                           mb_image_t **out, char *err, size_t errlen) {
-    if (ctx->nloaded >= MB_MAX_LOADED_DYLIBS) {
-        seterr(err, errlen, "too many loaded dylibs (%d max)", MB_MAX_LOADED_DYLIBS);
-        return MB_ERR_MAP;
+int mb_dyld_get_section(void *handle_or_img, const char *seg, const char *sect,
+                        void **data, size_t *size) {
+    if (data) *data = NULL;
+    if (size) *size = 0;
+    if (!seg || !sect) return MB_ERR_FORMAT;
+    mb_dyld_node_t *node = dyld_node_for_handle(handle_or_img);
+    if (!node || !node->img) return MB_ERR_FORMAT;
+    for (size_t i = 0; i < node->lc.nsections; i++) {
+        mb_dyld_section_t *s = &node->lc.sections[i];
+        if (strcmp(s->segname, seg) != 0 || strcmp(s->sectname, sect) != 0)
+            continue;
+        dyld_env_t env;
+        dyld_env_init(&env, g_dyld.ctx, NULL, 0, 0);
+        int rc = dyld_section_runtime(&env, node, s, data, size);
+        dyld_env_cleanup(&env);
+        if (rc != MB_OK) return rc;
+        return 1;
     }
-    mb_loaded_dylib_t *slot = &ctx->loaded[ctx->nloaded];
-    memset(slot, 0, sizeof(*slot));
-    int rc = mb_macho_open(path, &slot->img, err, errlen);
-    if (rc != MB_OK) return rc;
-    rc = mb_macho_map(&slot->img, err, errlen);
-    if (rc != MB_OK) { mb_macho_close(&slot->img); return rc; }
-    snprintf(slot->name, sizeof(slot->name), "%s", path);
-    ctx->nloaded++;
+    return 0;
+}
 
-    /* Link the dylib's own fixups with the current ctx, temporarily swapping img. */
-    mb_image_t *saved = ctx->img;
-    size_t saved_counts[4] = { ctx->bind_count, ctx->lazy_bind_count, ctx->weak_bind_count, ctx->chained_fixups_count };
-    ctx->img = &slot->img;
-    rc = mb_link_image(ctx, err, errlen);
-    ctx->img = saved;
-    ctx->bind_count = saved_counts[0]; ctx->lazy_bind_count = saved_counts[1];
-    ctx->weak_bind_count = saved_counts[2]; ctx->chained_fixups_count = saved_counts[3];
-    if (rc != MB_OK) {
-        ctx->nloaded--;
-        mb_macho_close(&slot->img);
-        return rc;
-    }
-    if (out) *out = &slot->img;
+int mb_dyld_reset(void) {
+    dyld_reset_state();
+    g_dyld.last_error[0] = 0;
     return MB_OK;
 }
 
-int mb_link_image(mb_link_ctx_t *ctx, char *err, size_t errlen) {
-    mb_image_t *img = ctx->img;
-    int failed = 0;
-    int rc = MB_OK;
-
-    if (img->has_dyld_info) {
-        if ((rc = process_rebase_stream(ctx, img->rebase_off, img->rebase_size, err, errlen)) != MB_OK)
-            return rc;
-        if ((rc = process_bind_stream(ctx, img->bind_off, img->bind_size, 0, &failed, err, errlen)) != MB_OK)
-            return rc;
-        if ((rc = process_bind_stream(ctx, img->weak_bind_off, img->weak_bind_size, 1, &failed, err, errlen)) != MB_OK)
-            return rc;
-        if ((rc = process_bind_stream(ctx, img->lazy_bind_off, img->lazy_bind_size, 2, &failed, err, errlen)) != MB_OK)
-            return rc;
-    }
-    if (img->has_chained_fixups) {
-        rc = process_chained_fixups(ctx, err, errlen);
-        if (rc != MB_OK && rc != MB_ERR_SYMBOL) return rc;
-        if (rc == MB_ERR_SYMBOL) failed = 1;
-    }
-    if (failed || ctx->missing_count > 0) return MB_ERR_SYMBOL;
-    return MB_OK;
-}
-
-void mb_link_ctx_free(mb_link_ctx_t *ctx) {
-    if (!ctx) return;
-    for (size_t i = 0; i < ctx->nloaded; i++)
-        mb_macho_close(&ctx->loaded[i].img);
-    ctx->nloaded = 0;
+int mb_dyld_last_error(char *buf, size_t len) {
+    if (!buf || !len) return -1;
+    snprintf(buf, len, "%s", g_dyld.last_error);
+    return 0;
 }

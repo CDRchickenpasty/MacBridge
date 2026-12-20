@@ -1,0 +1,58 @@
+name: Agent B (dyld) verification
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-b-dyld-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  agent-b-dyld:
+    name: dyld image graph / symbols / fixups / ObjC sections
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install compiler toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang lld llvm gcc make python3
+          command -v clang
+          command -v ld64.lld || ls /usr/bin/ld64.lld* /usr/lib/llvm-*/bin/ld64.lld 2>/dev/null
+      - name: Build loader
+        run: make
+      - name: Run baseline regression suite (99 checks / 32 comparisons)
+        run: |
+          set -o pipefail
+          bash tests/run.sh 2>&1 | tee baseline.log
+          passed=$(grep -c '^PASS:' baseline.log)
+          comparisons=$(grep -c '^PASS: JIT differential' baseline.log)
+          echo "baseline-passed=$passed baseline-comparisons=$comparisons"
+      - name: Build and run agent B tests
+        run: |
+          set -o pipefail
+          bash tests/programs/agent-b/run-agent-b.sh 2>&1 | tee agent-b.log
+      - name: Summary
+        if: always()
+        run: |
+          echo "--- baseline summary ---"
+          tail -n 3 baseline.log 2>/dev/null || true
+          echo "--- agent B summary ---"
+          tail -n 20 agent-b.log 2>/dev/null || true
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: failure-agent-b
+          path: |
+            baseline.log
+            agent-b.log
+            agent-b-build.log
+            tests/programs/agent-b/out
+          if-no-files-found: ignore
+          retention-days: 14
