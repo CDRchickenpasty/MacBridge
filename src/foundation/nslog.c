@@ -22,6 +22,10 @@ uint64_t mb_nslog_shim(uint64_t fmt_u, uint64_t a1, uint64_t a2, uint64_t a3,
         cfmt = (const char *)fmt;
 
     uint64_t iregs[8] = { a1, a2, a3, a4, a5, 0, 0, 0 };
+    if (getenv("MB_OBJC_DEBUG"))
+        fprintf(stderr, "nslogdbg fmt=%llx a1=%llx a2=%llx a3=%llx\n",
+                (unsigned long long)fmt_u, (unsigned long long)a1,
+                (unsigned long long)a2, (unsigned long long)a3);
     size_t len = 0;
     char *out = mb_format_build(cfmt, iregs, 8, mb_objc_fp_snapshot(), &len);
     if (!out) return 0;

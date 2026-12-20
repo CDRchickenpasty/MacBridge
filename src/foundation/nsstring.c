@@ -39,8 +39,13 @@ void *mb_nsstring_new_owned(char *buf, size_t len, size_t cap) {
     mb_class_t *cls = mb_foundation_nsstring_class();
     void *obj = mb_objc_alloc_raw(cls, 0);
     if (!obj) { free(buf); return NULL; }
+    char *g = (char *)mb_objc_guest_alloc(len + 1);
+    if (!g) { free(buf); objc_release(obj); return NULL; }
+    if (buf && len) memcpy(g, buf, len);
+    g[len] = '\0';
+    free(buf);
     mb_string_t *s = (mb_string_t *)obj;
-    s->utf8 = buf;
+    s->utf8 = g;
     s->length = (uint32_t)len;
     return obj;
 }
@@ -68,13 +73,9 @@ void mb_nsstring_cleanup(void *obj) {
                         cls->superclass == mb_foundation_nsstring_class() ||
                         cls->superclass == NULL)) {
         mb_string_t *s = (mb_string_t *)obj;
-        /* NSConstantString instances come from clang metadata and are not
-         * tracked by the refcount table, so cleanup only sees our own
-         * allocations. */
-        if (s->utf8 && mb_objc_refcount(obj) >= 0) {
-            free(s->utf8);
-            s->utf8 = NULL;
-        }
+        /* Buffers are allocated from the guest stack arena; nothing to free
+         * from the host heap. NSConstantString instances are untracked. */
+        s->utf8 = NULL;
         s->length = 0;
     }
 }

@@ -206,6 +206,8 @@ uint64_t mb_objc_host_call_u64(void *imp, void *self, void *sel, uint64_t a2, ui
 void mb_objc_host_call_void(void *imp, void *self, void *sel);
 void *mb_objc_get_args_snapshot(void);
 long mb_objc_refcount(void *obj);
+void *mb_objc_guest_alloc(size_t n);
+void mb_objc_debug_dump(void);
 
 /* Cross-file Foundation helpers */
 int mb_nsstring_is_obj(void *obj);

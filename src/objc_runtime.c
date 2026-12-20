@@ -419,6 +419,45 @@ long mb_objc_refcount(void *obj) {
     return s ? (long)s->rc : -1;
 }
 
+/* Guest-visible bump arena at the bottom of the guest stack. The interpreter's
+ * mem_ok only accepts image and stack addresses, so C strings and NSData
+ * bytes returned to guest code must live here rather than in host malloc. */
+void *mb_objc_guest_alloc(size_t n) {
+    static uint64_t heap, limit;
+    if (!heap) {
+        uint64_t lo = 0, hi = 0;
+        mb_stack_bounds(&lo, &hi);
+        if (lo && hi > lo + 0x2000) {
+            heap = (lo + 0x400 + 15) & ~(uint64_t)15;
+            limit = hi - 0x1000;
+        }
+    }
+    n = (n + 15) & ~(size_t)15;
+    if (!n) n = 16;
+    if (heap && heap + n <= limit) {
+        void *p = (void *)(uintptr_t)heap;
+        heap += n;
+        memset(p, 0, n);
+        return p;
+    }
+    return calloc(1, n);
+}
+
+void mb_objc_debug_dump(void) {
+    for (size_t i = 0; i < g_ninfos; i++) {
+        mb_class_info_t *info = g_infos[i];
+        if (info->host) continue;
+        fprintf(stderr, "objcdbg %s%s methods:", info->name ? info->name : "?",
+                info->is_meta ? "*" : "");
+        int count = 0;
+        for (mb_method_entry_t *e = info->methods; e; e = e->next) {
+            if (count < 16) fprintf(stderr, " %s(%d)", e->name, e->imp_kind);
+            count++;
+        }
+        fprintf(stderr, " [%d]\n", count);
+    }
+}
+
 long mb_objc_live_object_count(void) { return g_live; }
 long mb_objc_total_alloc_count(void) { return g_allocs; }
 long mb_objc_total_free_count(void) { return g_frees; }

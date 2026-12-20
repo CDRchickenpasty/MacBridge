@@ -24,7 +24,7 @@ typedef struct {
 void mb_nsdata_cleanup(void *obj) {
     if (!obj) return;
     mb_data_t *d = (mb_data_t *)obj;
-    free(d->bytes);
+    /* bytes live in the guest stack arena */
     d->bytes = NULL;
     d->length = 0;
 }
@@ -51,9 +51,10 @@ static u64 nd_class_withBytes(ARGS6) {
     void *obj = mb_objc_alloc_raw(cls, 0);
     if (!obj) return 0;
     mb_data_t *d = (mb_data_t *)obj;
-    d->bytes = (uint8_t *)calloc(1, (size_t)len + 1);
-    if (!d->bytes) { objc_release(obj); return 0; }
-    if (src && len) memcpy(d->bytes, src, (size_t)len);
+    uint8_t *g = (uint8_t *)mb_objc_guest_alloc((size_t)len + 1);
+    if (!g) { objc_release(obj); return 0; }
+    if (src && len) memcpy(g, src, (size_t)len);
+    d->bytes = g;
     d->length = len;
     return U(objc_autorelease(obj));
 }

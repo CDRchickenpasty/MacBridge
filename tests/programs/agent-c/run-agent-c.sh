@@ -33,6 +33,16 @@ LDFLAGS=(-arch arm64 -platform_version macos 11.0 11.0 -e _main
 fail=0
 pass=0
 skip=0
+DBG_SHOWN=0
+
+debug_dump() {
+  if [[ $DBG_SHOWN == 0 ]]; then
+    DBG_SHOWN=1
+    echo "--- ObjC class/method debug ($1) ---"
+    MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$2" 2>&1 | head -80
+    echo "--- end debug ---"
+  fi
+}
 
 if ! "$CLANG" "${TARGET[@]}" -O1 -ffreestanding -fno-builtin -fno-stack-protector \
       -c "$ROOT/tests/programs/support.c" -o "$TMP/support.o"; then
@@ -67,6 +77,7 @@ check_test() {
     echo "FAIL: $name rc interp=$rc0 jit=$rc1" >&2
     echo "--- interpreter ---"; printf '%s\n' "$out0" | tail -30 >&2
     echo "--- jit ---"; printf '%s\n' "$out1" | tail -30 >&2
+    debug_dump "$name" "$bin" >&2
     fail=$((fail + 1))
     return
   fi
@@ -78,6 +89,7 @@ check_test() {
   fi
   if [[ "$out0" != *"$marker"* ]]; then
     echo "FAIL: $name missing '$marker'; output: $out0" >&2
+    debug_dump "$name" "$bin" >&2
     fail=$((fail + 1))
     return
   fi

@@ -275,5 +275,6 @@ int mb_objc_bootstrap(void *img) {
     mb_objc_install_class_registration(img);
     mb_objc_attach_categories();
     mb_objc_collect_loads();
+    if (getenv("MB_OBJC_DEBUG")) mb_objc_debug_dump();
     return MB_OK;
 }
