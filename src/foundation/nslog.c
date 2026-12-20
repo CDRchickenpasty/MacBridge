@@ -10,7 +10,7 @@
 #include <string.h>
 #include <stdint.h>
 
-#include "objc_internal.h"
+#include "../objc_internal.h"
 
 void NSLog(void *fmt, ...) {
     const char *cfmt = "";

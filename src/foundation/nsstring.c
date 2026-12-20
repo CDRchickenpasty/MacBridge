@@ -12,7 +12,7 @@
 #include <stdarg.h>
 #include <stdint.h>
 
-#include "objc_internal.h"
+#include "../objc_internal.h"
 
 typedef uint64_t u64;
 #define U(x) ((u64)(uintptr_t)(x))
