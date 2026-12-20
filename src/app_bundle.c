@@ -56,7 +56,17 @@ static void *app_bundle_lookup(const char *name) {
     if (p) return p;
     p = mb_cf_shim_lookup(name);
     if (p) return p;
-    return mb_appkit_shim_lookup(name);
+    p = mb_appkit_shim_lookup(name);
+    if (p) return p;
+#if MB_HAVE_DYLD_API
+    /* Agent B's image graph (dlopen handles + dependencies): the main bind
+     * pass resolves imports from dlopen'd Contents/Frameworks images through
+     * this lookup, so no image is duplicated into ctx.loaded and B owns the
+     * dylib mapping exclusively (single free). */
+    p = mb_dyld_lookup_flat(name);
+    if (p) return p;
+#endif
+    return NULL;
 }
 
 static void set_err(const char *fmt, ...) {
@@ -335,11 +345,12 @@ int mb_app_bundle_launch_ex(const char *app_path, int argc, char **argv,
         }
 #if MB_HAVE_DYLD_API
         /* Agent B contract: mb_dyld_dlopen takes an absolute path and returns
-         * the mapped mb_image_t (or NULL). mb_dyld_dlclose is a documented
-         * no-op and the handle stays valid; the image is duplicated into
-         * ctx.loaded so the existing mb_link_image bind step can resolve the
-         * main image's imports against it. */
-        mb_image_t *dim = mb_dyld_dlopen(abspath);
+         * an opaque handle (mb_image_t * / NULL). mb_dyld_dlclose is a
+         * documented no-op and the handle stays valid. B owns the image's
+         * mapping; the main bind pass resolves its symbols through
+         * app_bundle_lookup -> mb_dyld_lookup_flat(), so the image is NOT
+         * copied into ctx.loaded (no double free). */
+        void *dim = mb_dyld_dlopen(abspath);
         if (!dim) {
             set_err("mb_dyld_dlopen failed for %s", abspath);
             mb_link_ctx_free(&ctx);
@@ -347,23 +358,6 @@ int mb_app_bundle_launch_ex(const char *app_path, int argc, char **argv,
             CFRelease(bundle);
             return MB_ERR_SYMBOL;
         }
-        if (ctx.nloaded >= MB_MAX_LOADED_DYLIBS) {
-            set_err("too many loaded dylibs (%d max)", MB_MAX_LOADED_DYLIBS);
-            mb_link_ctx_free(&ctx);
-            mb_macho_close(&image);
-            CFRelease(bundle);
-            return MB_ERR_MAP;
-        }
-        mb_loaded_dylib_t *slot = &ctx.loaded[ctx.nloaded];
-        memset(slot, 0, sizeof(*slot));
-        slot->img = *dim;
-        {
-            size_t nlen = strlen(abspath);
-            if (nlen >= sizeof(slot->name)) nlen = sizeof(slot->name) - 1;
-            memcpy(slot->name, abspath, nlen);
-            slot->name[nlen] = '\0';
-        }
-        ctx.nloaded++;
 #else
         /* MB-STUB: agent-b mb_dyld_dlopen */
         /* Fallback until agent B's resolver is merged: map/register the

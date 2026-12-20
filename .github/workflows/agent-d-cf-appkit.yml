@@ -1,25 +1,15 @@
-name: Agent D CF + AppKit validation
+name: Agent D registration validation (temporary)
 
 on:
   pull_request:
     branches: [main]
-    paths:
-      - 'src/mb_cf.h'
-      - 'src/mb_appkit.h'
-      - 'src/mb_app_bundle.h'
-      - 'src/cf/**'
-      - 'src/appkit/**'
-      - 'src/app_bundle.c'
-      - 'tests/programs/agent-d/**'
-      - 'tests/programs/cf_core.c'
-      - '.github/workflows/agent-d-cf-appkit.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  validate:
+  validate-registration:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -27,140 +17,67 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y gcc clang lld llvm libx11-dev xvfb x11-utils python3 make ca-certificates
-          ls /usr/bin/ld64.lld /usr/bin/llvm-mc* 2>/dev/null || { echo "error: lld/llvm tools missing"; exit 1; }
-      - name: Prepare PR #7 verified baseline with the D overlay
+          ls /usr/bin/ld64.lld 2>/dev/null || { echo "error: ld64.lld missing"; exit 1; }
+      - name: Registration --check, apply, --check, apply twice
         run: |
           set -euo pipefail
-          git fetch --no-tags origin agents/pr7-verified-base
-          git worktree add --detach "$RUNNER_TEMP/mb-base" FETCH_HEAD
-          BASE="$RUNNER_TEMP/mb-base"
-          cp src/mb_cf.h src/mb_appkit.h src/mb_app_bundle.h "$BASE/src/"
-          mkdir -p "$BASE/src/cf" "$BASE/src/appkit"
-          cp src/cf/*.c "$BASE/src/cf/"
-          cp src/appkit/* "$BASE/src/appkit/"
-          cp src/app_bundle.c "$BASE/src/"
-          cp tests/programs/cf_core.c "$BASE/tests/programs/"
-          rm -rf "$BASE/tests/programs/agent-d"
-          cp -R tests/programs/agent-d "$BASE/tests/programs/agent-d"
-          echo "BASE=$BASE" >> "$GITHUB_ENV"
-          echo "validator baseline: $(git -C "$BASE" rev-parse --short HEAD)"
-      - name: Build AppKit TestApp.app bundle
+          TREE="$RUNNER_TEMP/dtree"
+          rm -rf "$TREE"
+          cp -a "$GITHUB_WORKSPACE" "$TREE"
+          echo "TREE=$TREE" >> "$GITHUB_ENV"
+          cd "$TREE"
+          echo "=== --check before apply ==="
+          python3 tests/programs/agent-d/apply_registration.py --check .
+          echo "=== apply #1 ==="
+          python3 tests/programs/agent-d/apply_registration.py .
+          echo "=== --check after apply ==="
+          python3 tests/programs/agent-d/apply_registration.py --check .
+          echo "=== apply #2 (idempotent) ==="
+          python3 tests/programs/agent-d/apply_registration.py .
+          echo "=== manifest entry ==="
+          grep -n '^cf_core' tests/programs.manifest
+          echo "=== build-clang-programs flags ==="
+          grep -n 'LD64_FLAGS' scripts/build-clang-programs.sh
+          echo "=== changed shared files (diff stat) ==="
+          git diff --stat
+      - name: Build with -Werror (gcc) and Build TestApp
         run: |
           set -euo pipefail
-          cd "$BASE"
+          cd "$TREE"
+          make clean >/dev/null 2>&1 || true
+          make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"
           bash tests/programs/agent-d/build-test-app.sh
-      - name: Build host smoke driver (query dispatch wrapper for D shims)
+      - name: Run registered tests/run.sh with AppKit under Xvfb
         run: |
           set -euo pipefail
-          cd "$BASE"
-          mkdir -p build
-          gcc -std=gnu11 -O1 -g -w \
-              -Wl,--wrap=mb_shim_call \
-              -o build/mb-agent-d-smoke \
-              src/macho.c src/dyld.c src/shims.c src/darwin_syscall.c src/arm64.c \
-              src/cf/cf_string.c src/cf/cf_array.c src/cf/cf_dictionary.c \
-              src/cf/cf_runloop.c src/cf/cf_bundle.c src/cf/cf_bplist.c \
-              src/appkit/ns_application.c src/appkit/ns_window.c \
-              src/appkit/ns_view.c src/appkit/ns_responder.c \
-              src/appkit/ns_event.c src/appkit/ns_object_stub.c \
-              src/appkit/x11_backend.c src/app_bundle.c \
-              tests/programs/agent-d/smoke_main.c -lm -lX11
-      - name: Build and run host CoreFoundation tests
-        run: |
-          set -euo pipefail
-          cd "$BASE"
-          gcc -std=gnu11 -O1 -g -w \
-              -o build/cf-host-test \
-              src/cf/cf_string.c src/cf/cf_array.c src/cf/cf_dictionary.c \
-              src/cf/cf_runloop.c src/cf/cf_bundle.c src/cf/cf_bplist.c \
-              tests/programs/agent-d/cf_host_test.c
-          ./build/cf-host-test tests/programs/agent-d/TestApp.app
-      - name: Build cf_core ARM64 program
-        run: |
-          set -euo pipefail
-          cd "$BASE"
-          mkdir -p build/agent-d
-          clang --target=arm64-apple-macos11 -O1 -ffreestanding -fno-builtin \
-                -fno-stack-protector -c tests/programs/support.c \
-                -o build/agent-d/support.o
-          clang --target=arm64-apple-macos11 -O2 -ffreestanding -fno-builtin \
-                -fno-stack-protector -c tests/programs/cf_core.c \
-                -o build/agent-d/cf_core.o
-          ld64.lld -arch arm64 -platform_version macos 11.0 11.0 -e _main \
-                   -undefined dynamic_lookup \
-                   -o build/agent-d/cf_core \
-                   build/agent-d/cf_core.o build/agent-d/support.o
-      - name: Run cf_core under interpreter and JIT
-        run: |
-          set -euo pipefail
-          cd "$BASE"
+          cd "$TREE"
           set +e
-          timeout 5 ./build/mb-agent-d-smoke build/agent-d/cf_core >build/cf-interp.log 2>&1; rc0=$?
-          timeout 5 env MB_JIT=1 ./build/mb-agent-d-smoke build/agent-d/cf_core >build/cf-jit.log 2>&1; rc1=$?
+          MB_APPKIT_TESTS=1 timeout 240 bash tests/run.sh > agent-d-run.log 2>&1
+          rc=$?
           set -e
-          echo "rc0=$rc0 rc1=$rc1"
-          cat build/cf-interp.log
-          cat build/cf-jit.log
-          test "$rc0" -eq 0
-          test "$rc1" -eq 0
-          grep -q '^OK cf_core$' build/cf-interp.log
-          diff -u build/cf-interp.log build/cf-jit.log
-      - name: Run AppKit TestApp under Xvfb (interpreter and JIT)
+          echo "run.sh rc=$rc"
+          tail -60 agent-d-run.log
+          passed=$(awk '/^Passed:/ {print $2}' agent-d-run.log | tail -1)
+          failed=$(awk '/^Passed:/ {print $4}' agent-d-run.log | tail -1)
+          skipped=$(awk '/^Passed:/ {print $6}' agent-d-run.log | tail -1)
+          comps=$(grep -c '^PASS: JIT differential' agent-d-run.log || true)
+          echo "GATE passed=$passed failed=$failed skipped=$skipped comparisons=$comps"
+          test "$rc" -eq 0
+          test "$failed" = "0"
+          test "$skipped" = "0"
+          test "$passed" -ge 103
+          test "$comps" -ge 34
+      - name: C3 compile-verify with agent B mb_dyld.h
         run: |
           set -euo pipefail
-          cd "$BASE"
-          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >build/xvfb.log 2>&1 &
-          XVFB_PID=$!
-          trap 'kill "$XVFB_PID" 2>/dev/null || true' EXIT
-          export DISPLAY=:99
-          for i in $(seq 1 50); do
-            xdpyinfo >/dev/null 2>&1 && break
-            sleep 0.1
-          done
-          xdpyinfo >/dev/null
-          run_app() {
-            timeout 5 env MB_APPKIT_REQUIRE_X11=1 MB_APPKIT_AUTOTERMINATE_MS=500 \
-              MB_APPKIT_TRACE=1 "$@" \
-              ./build/mb-agent-d-smoke tests/programs/agent-d/TestApp.app 2>&1
-          }
-          set +e
-          run_app >build/app-interp.log; rc0=$?
-          run_app MB_JIT=1 >build/app-jit.log; rc1=$?
-          set -e
-          echo "app rc0=$rc0 rc1=$rc1"
-          cat build/app-interp.log
-          cat build/app-jit.log
-          test "$rc0" -eq 0
-          test "$rc1" -eq 0
-          grep -q 'mb-appkit: window .* mapped title=TestApp' build/app-interp.log
-          grep -q 'mb-appkit: text .* "Hello"' build/app-interp.log
-          grep -q 'mb-appkit: terminate source=timer' build/app-interp.log
-          diff -u build/app-interp.log build/app-jit.log
-      - name: Verify the X11 window title exists while TestApp runs
-        run: |
-          set -euo pipefail
-          cd "$BASE"
-          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >build/xvfb-window.log 2>&1 &
-          XVFB_PID=$!
-          trap 'kill "$XVFB_PID" 2>/dev/null || true' EXIT
-          export DISPLAY=:99
-          for i in $(seq 1 50); do
-            xdpyinfo >/dev/null 2>&1 && break
-            sleep 0.1
-          done
-          xdpyinfo >/dev/null
-          env MB_APPKIT_REQUIRE_X11=1 MB_APPKIT_AUTOTERMINATE_MS=2000 \
-              timeout 5 ./build/mb-agent-d-smoke tests/programs/agent-d/TestApp.app \
-              >build/app-window.log 2>&1 &
-          APP_PID=$!
-          found=0
-          for i in $(seq 1 20); do
-            if xwininfo -root -tree -display :99 2>/dev/null | grep -q '"TestApp"'; then
-              found=1
-              break
-            fi
-            sleep 0.1
-          done
-          wait "$APP_PID" || true
-          cat build/app-window.log
-          test "$found" -eq 1
+          cd "$TREE"
+          git -C "$GITHUB_WORKSPACE" fetch --no-tags origin feat/agent-b-dyld
+          git -C "$GITHUB_WORKSPACE" show origin/feat/agent-b-dyld:src/mb_dyld.h \
+            > src/mb_dyld.h
+          gcc -std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter \
+              -c src/app_bundle.c -o build/app_bundle-with-b.o
+          gcc -std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter \
+              -fsyntax-only src/macho.c src/dyld.c
+          echo "=== dyld_stub_binder symbols in mb-loader ==="
+          nm build/mb-loader | grep -E 'dyld_stub_binder|mb_dyld_stub_binder' || true
+          echo "C3 compile-verify with mb_dyld.h: OK"
