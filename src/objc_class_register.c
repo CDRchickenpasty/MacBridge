@@ -10,8 +10,6 @@
 
 #include "objc_internal.h"
 
-#define LC_SEGMENT_64 0x19u
-
 typedef struct {
     uint32_t magic, cputype, cpusubtype, filetype, ncmds, sizeofcmds, flags,
         reserved;

@@ -17,6 +17,11 @@
 
 static mb_fp_snapshot_t g_fp_snapshot;
 
+typedef struct {
+    void *self;
+    mb_class_t *cls;
+} mb_objc_super_t;
+
 mb_fp_snapshot_t *mb_objc_fp_snapshot(void) { return &g_fp_snapshot; }
 
 static uint64_t mb_dispatch_at(mb_class_t *start, uint64_t self,
@@ -68,8 +73,7 @@ uint64_t mb_objc_lookup_super2_imp(uint64_t super_addr, uint64_t sel,
     mb_lookup_out_t *out = (mb_lookup_out_t *)(uintptr_t)out_addr;
     if (out) memset(out, 0, sizeof(*out));
     mb_objc_runtime_init();
-    struct { void *self; mb_class_t *cls; } *sup =
-        (struct { void *self; mb_class_t *cls; } *)(uintptr_t)super_addr;
+    mb_objc_super_t *sup = (mb_objc_super_t *)(uintptr_t)super_addr;
     if (!sup || !sel) {
         if (out) { out->kind = MB_IMP_NONE; out->fp_ptr = (uint64_t)(uintptr_t)&g_fp_snapshot; }
         return 0;
@@ -87,8 +91,7 @@ uint64_t mb_objc_lookup_super_imp(uint64_t super_addr, uint64_t sel,
     mb_lookup_out_t *out = (mb_lookup_out_t *)(uintptr_t)out_addr;
     if (out) memset(out, 0, sizeof(*out));
     mb_objc_runtime_init();
-    struct { void *self; mb_class_t *cls; } *sup =
-        (struct { void *self; mb_class_t *cls; } *)(uintptr_t)super_addr;
+    mb_objc_super_t *sup = (mb_objc_super_t *)(uintptr_t)super_addr;
     if (!sup || !sel) {
         if (out) { out->kind = MB_IMP_NONE; out->fp_ptr = (uint64_t)(uintptr_t)&g_fp_snapshot; }
         return 0;
