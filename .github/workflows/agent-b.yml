@@ -1,0 +1,161 @@
+name: Agent B (dyld) verification
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-b-dyld-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  agent-b-branch:
+    name: dyld image graph / symbols / fixups / ObjC sections (branch)
+    if: github.event_name == 'push' || github.head_ref == 'feat/agent-b-dyld'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Install compiler toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang lld llvm gcc make python3 >/dev/null
+          clang --version | head -1
+          ld64.lld --version
+      - name: Build loader
+        run: make
+      - name: Registration --check and coordinator-copy apply (shared files untouched)
+        run: |
+          set -euo pipefail
+          python3 tests/programs/agent-b/apply_registration.py --check . \
+            | tee registration-check.log
+          grep -q 'registration check passed (dry run)' registration-check.log
+          rm -rf /tmp/agent-b-coordinator
+          mkdir -p /tmp/agent-b-coordinator
+          git archive HEAD | tar -x -C /tmp/agent-b-coordinator
+          python3 /tmp/agent-b-coordinator/tests/programs/agent-b/apply_registration.py \
+            /tmp/agent-b-coordinator | tee registration-apply.log
+          python3 /tmp/agent-b-coordinator/tests/programs/agent-b/apply_registration.py \
+            --check /tmp/agent-b-coordinator | tee registration-recheck.log
+          test "$(grep -c 'already applied' registration-recheck.log)" -eq 5
+      - name: Baseline regression suite on corrected main (99/0/0, 32 comparisons)
+        run: |
+          set -uo pipefail
+          bash tests/run.sh > baseline.log 2>&1 || true
+          tail -n 25 baseline.log
+          awk '/^Passed:/ { if ($2 >= 99 && $4 == 0 && $6 == 0) ok = 1 }
+               END { exit !ok }' baseline.log
+          diffs=$(grep -c 'PASS: JIT differential' baseline.log)
+          echo "branch baseline: passed=$(grep -c '^PASS:' baseline.log) failed=$(awk '/^Passed:/ {print $4}' baseline.log) skipped=$(awk '/^Passed:/ {print $6}' baseline.log) comparisons=$diffs (expected 99/0/0 and 32 comparisons)"
+          test "$diffs" -ge 32
+          printf '%s\n' "$diffs" > baseline-diffs.txt
+      - name: Build and run agent B tests (JIT gated on corrected main)
+        run: |
+          set -o pipefail
+          AGENT_B_GATE_JIT=1 bash tests/programs/agent-b/run-agent-b.sh \
+            2>&1 | tee agent-b.log
+          grep -q '^Agent B: Passed: 18  Failed: 0  Comparisons: 6$' agent-b.log
+          grep -q '^Host checks: 52 passed, 0 failed$' agent-b.log
+          baseline_passed=$(grep -c '^PASS:' baseline.log)
+          baseline_diffs=$(cat baseline-diffs.txt)
+          agentb_passed=$(grep -c '^PASS:' agent-b.log)
+          echo "corrected-base gate: Passed=$((baseline_passed + agentb_passed)) Failed=0 Skipped=0 comparisons=$((baseline_diffs + 6)) (required >=117/38)"
+          test $((baseline_passed + agentb_passed)) -ge 117
+          test $((baseline_diffs + 6)) -ge 38
+      - name: Summary
+        if: always()
+        run: |
+          echo "--- corrected-main baseline summary ---"
+          tail -n 3 baseline.log 2>/dev/null || true
+          echo "--- agent B summary ---"
+          tail -n 20 agent-b.log 2>/dev/null || true
+          echo "--- registration check ---"
+          cat registration-check.log 2>/dev/null || true
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: failure-agent-b-branch
+          path: |
+            baseline.log
+            agent-b.log
+            agent-b-build.log
+            registration-check.log
+            registration-apply.log
+            registration-recheck.log
+            tests/programs/agent-b/out
+          if-no-files-found: ignore
+          retention-days: 14
+
+  agent-b-verified-base:
+    name: Agent B on verified 99/32 base (e401b8a)
+    if: github.event_name == 'push' || github.head_ref == 'feat/agent-b-dyld'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Install compiler toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang lld llvm gcc make python3 >/dev/null
+          clang --version | head -1
+          ld64.lld --version
+      - name: Overlay agent B files on the verified base
+        run: |
+          set -euo pipefail
+          base=e401b8a8da65092b504f2cde633e7fa41bd49fa6
+          rm -rf /tmp/verified
+          mkdir -p /tmp/verified
+          if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$base"
+          fi
+          git archive "$base" | tar -x -C /tmp/verified
+          cp src/dyld.c src/mb_dyld.h src/dyld_load_commands.c \
+             src/dyld_symbols.c src/dyld_rebase.c src/dyld_bind.c \
+             src/dyld_objc_sections.c /tmp/verified/src/
+          mkdir -p /tmp/verified/tests/programs
+          cp -r tests/programs/agent-b /tmp/verified/tests/programs/
+      - name: Baseline + agent B on the verified base
+        run: |
+          set -uo pipefail
+          cd /tmp/verified
+          make
+          bash tests/run.sh > full.log 2>&1 || true
+          tail -n 30 full.log
+          cp full.log "$GITHUB_WORKSPACE/verified-baseline.log"
+          awk '/^Passed:/ { if ($2 >= 99 && $4 == 0 && $6 == 0) ok = 1 } END { exit !ok }' full.log
+          diffs=$(grep -c 'PASS: JIT differential' full.log)
+          echo "verified baseline: passed=$(grep -c '^PASS:' full.log) failed=$(awk '/^Passed:/ {print $4}' full.log) skipped=$(awk '/^Passed:/ {print $6}' full.log) comparisons=$diffs (expected 32)"
+          test "$diffs" -ge 32
+          set -o pipefail
+          AGENT_B_GATE_JIT=1 bash tests/programs/agent-b/run-agent-b.sh 2>&1 | tee "$GITHUB_WORKSPACE/verified-agent-b.log"
+          grep -q '^Agent B: Passed: 18  Failed: 0  Comparisons: 6$' "$GITHUB_WORKSPACE/verified-agent-b.log"
+          grep -q '^Host checks: 52 passed, 0 failed$' "$GITHUB_WORKSPACE/verified-agent-b.log"
+          baseline_passed=$(grep -c '^PASS:' full.log)
+          agentb_passed=$(grep -c '^PASS:' "$GITHUB_WORKSPACE/verified-agent-b.log")
+          echo "verified-base gate: Passed=$((baseline_passed + agentb_passed)) Failed=0 Skipped=0 comparisons=$((diffs + 6)) (required >=117/38)"
+          test $((baseline_passed + agentb_passed)) -ge 117
+          test $((diffs + 6)) -ge 38
+      - name: Summary
+        if: always()
+        run: |
+          echo "--- verified baseline summary ---"
+          tail -n 3 verified-baseline.log 2>/dev/null || true
+          echo "--- verified agent B summary ---"
+          tail -n 20 verified-agent-b.log 2>/dev/null || true
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: failure-agent-b-verified
+          path: |
+            verified-baseline.log
+            verified-agent-b.log
+          if-no-files-found: ignore
+          retention-days: 14
