@@ -8,12 +8,14 @@
  * the ARM64 engine re-entry helper in ns_application.c.
  */
 #define _GNU_SOURCE
+#include <stdarg.h>
 #include "ns_appkit_internal.h"
 #include "../mb_appkit.h"
 #include "../mb_objc.h"
 #include "../mb_foundation.h"
 #include "../objc_internal.h"
 
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>

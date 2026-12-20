@@ -7,11 +7,13 @@
  * Foundation NSString through AppKit's NSWindow title path.
  */
 #define _GNU_SOURCE
+#include <stdarg.h>
 #include "../../../src/mb_appkit.h"
 #include "../../../src/mb_objc.h"
 #include "../../../src/appkit/ns_appkit_internal.h"
 #include "../../../src/objc_internal.h"
 
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

@@ -457,8 +457,8 @@ int NSApplicationMain(int argc, const char **argv) {
         bundle_string_key(bundle, "MBAppDelegateClass", delegate_name,
                           sizeof(delegate_name));
     }
-    void *delegate = NULL;
 #if defined(MB_OBJC_AVAILABLE)
+    void *delegate = NULL;
     void *principal = NULL;
     if (principal_name[0] && strcmp(principal_name, "NSApplication") != 0) {
         void *cls = objc_getClass(principal_name);
