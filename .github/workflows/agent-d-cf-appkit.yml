@@ -68,10 +68,15 @@ jobs:
       - name: Run cf_core under interpreter and JIT
         run: |
           set -euo pipefail
-          ./build/mb-agent-d-smoke build/agent-d/cf_core >build/cf-interp.log 2>&1
-          MB_JIT=1 ./build/mb-agent-d-smoke build/agent-d/cf_core >build/cf-jit.log 2>&1
+          set +e
+          ./build/mb-agent-d-smoke build/agent-d/cf_core >build/cf-interp.log 2>&1; rc0=$?
+          MB_JIT=1 ./build/mb-agent-d-smoke build/agent-d/cf_core >build/cf-jit.log 2>&1; rc1=$?
+          set -e
+          echo "rc0=$rc0 rc1=$rc1"
           cat build/cf-interp.log
           cat build/cf-jit.log
+          test "$rc0" -eq 0
+          test "$rc1" -eq 0
           grep -q '^OK cf_core$' build/cf-interp.log
           diff -u build/cf-interp.log build/cf-jit.log
       - name: Run AppKit TestApp under Xvfb (interpreter and JIT)
