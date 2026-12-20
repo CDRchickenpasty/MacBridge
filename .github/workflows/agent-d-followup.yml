@@ -121,11 +121,14 @@ jobs:
       - name: C->D and D->C registration anchor compatibility
         run: |
           set -euo pipefail
+          git fetch --no-tags --depth=1 origin feat/agent-c-objc-foundation
+          git show FETCH_HEAD:tests/programs/agent-c/apply_registration.py \
+            > /tmp/agent-c-apply_registration.py
           echo "=== C then D (C script anchors first) ==="
           cd /tmp/c-d
-          python3 tests/programs/agent-c/apply_registration.py --check . > c-check-before.log
-          python3 tests/programs/agent-c/apply_registration.py . > c-apply.log
-          python3 tests/programs/agent-c/apply_registration.py --check . > c-check-after.log
+          python3 /tmp/agent-c-apply_registration.py --check . > c-check-before.log
+          python3 /tmp/agent-c-apply_registration.py . > c-apply.log
+          python3 /tmp/agent-c-apply_registration.py --check . > c-check-after.log
           python3 tests/programs/agent-d/apply_registration.py --check . | tee cd-d-check-before.log
           test "$(grep -c 'would patch' cd-d-check-before.log)" -eq 29
           test "$(grep -c 'already applied' cd-d-check-before.log)" -eq 1
@@ -140,9 +143,9 @@ jobs:
           cd /tmp/d-c
           python3 tests/programs/agent-d/apply_registration.py --check . > dc-d-check-before.log
           python3 tests/programs/agent-d/apply_registration.py . > dc-d-apply.log
-          python3 tests/programs/agent-c/apply_registration.py --check . | tee dc-c-check-before.log
-          python3 tests/programs/agent-c/apply_registration.py . > dc-c-apply.log
-          python3 tests/programs/agent-c/apply_registration.py --check . > dc-c-check-after.log
+          python3 /tmp/agent-c-apply_registration.py --check . | tee dc-c-check-before.log
+          python3 /tmp/agent-c-apply_registration.py . > dc-c-apply.log
+          python3 /tmp/agent-c-apply_registration.py --check . > dc-c-check-after.log
           echo "--- main.c includes after D then C ---"
           grep -n '#include "mb_app_bundle.h"\|#include "arm64.h"\|#include "mb_objc.h"' src/main.c
           make -n build/mb-loader >/dev/null
@@ -197,6 +200,7 @@ jobs:
             sleep 0.1
           done
           xdpyinfo >/dev/null || { cat /tmp/xvfb.log; exit 1; }
+          gate_fail=0
           for d in /tmp/d-only /tmp/d-ab; do
             cd "$d"
             log="$d/agent-d-run.log"
@@ -212,13 +216,17 @@ jobs:
             grep -E '^PASS: (clang-compiled cf_core|JIT differential cf_core|AppKit TestApp|JIT differential TestApp)' "$log" || true
             echo "SKIP lines: $(grep -c '^SKIP:' "$log" || true)"
             grep '^SKIP:' "$log" || true
-            test "$rc" -eq 0
-            test "$failed" = "0"
-            test "$skipped" = "0"
-            test "$passed" -ge 103
-            test "$comps" -ge 34
+            if [ "$rc" -ne 0 ] || [ "$failed" != "0" ] || \
+               [ "$skipped" != "0" ] || [ "$passed" -lt 103 ] || \
+               [ "$comps" -lt 34 ]; then
+              echo "GATE FAIL $d"
+              gate_fail=1
+            else
+              echo "GATE PASS $d"
+            fi
           done
           kill "$(cat /tmp/xvfb.pid)" 2>/dev/null || true
+          test "$gate_fail" = "0"
           echo "ALL GATES PASS (D-only and A+B+D)"
       - name: Extract logs (intentional sentinel failure)
         if: always()
