@@ -283,10 +283,11 @@ enum {
 };
 
 /* Parse a bplist00 payload and return the newly created root object (ordinary
- * CF object, +1 reference). Supported object types: false/true, fill, int
- * (1/2/4/8 bytes, unsigned/signed), real (Float32/Float64), date, data,
- * ASCII string, UTF-16BE string (converted to UTF-8 internally), array, set
- * (treated as array), dictionary, UID (reported as CFNumber of the UID
+ * CF object, +1 reference). Supported object types: false/true, fill padding
+ * between objects (a fill marker referenced as an object is an error), int
+ * (1/2/4/8 bytes), real (Float32/Float64), date, data, ASCII string, UTF-16BE
+ * string (converted to UTF-8 internally), array, ordered set and set (both
+ * returned as CFArray), dictionary, UID (reported as CFNumber of the UID
  * integer). bplist null and unknown marker nibbles are rejected with a parse
  * error (there is no CFNull in this subset).
  *
@@ -328,6 +329,11 @@ CFStringRef CFBundleGetValueForInfoDictionaryKey(CFBundleRef bundle,
                                                  CFStringRef key);
 CFStringRef CFBundleGetIdentifier(CFBundleRef bundle);
 CFTypeID CFBundleGetTypeID(void);
+
+/* MacBridge extension: app-bundle launch records its bundle as the main
+ * bundle (retained) so CFBundleGetMainBundle()/NSApplicationMain can find
+ * it. Passing NULL clears it. */
+void mb_cf_bundle_set_main(CFBundleRef bundle);
 
 /* ---------------------------------------------------------------- run loop */
 
@@ -448,6 +454,121 @@ void mb_cf_runloop_remove_fd(CFRunLoopRef rl, int fd);
  */
 void *mb_cf_shim_lookup(const char *name);
 int mb_cf_shim_call(void *fn, const uint64_t args[6], uint64_t *ret);
+
+/* ---------------------------------------------------------------- implementation details (agent D only) */
+/* Implementation files define MB_CF_IMPL before including this header. The
+ * public ABI is never affected; these declarations are not installed as a
+ * separate header and are not part of the guest contract. */
+#ifdef MB_CF_IMPL
+#include <stdarg.h>
+
+#define MB_CF_MAGIC 0x4d424346U /* 'MBCF' */
+#define MB_CF_FLAG_IMMORTAL 1U
+
+typedef struct {
+    uint32_t magic;
+    uint32_t kind;
+    uint32_t refcount;
+    uint32_t flags;
+} mb_cf_header_t;
+
+enum {
+    MB_CF_KIND_STRING = 1,
+    MB_CF_KIND_ARRAY,
+    MB_CF_KIND_DICTIONARY,
+    MB_CF_KIND_NUMBER,
+    MB_CF_KIND_BOOLEAN,
+    MB_CF_KIND_DATA,
+    MB_CF_KIND_URL,
+    MB_CF_KIND_DATE,
+    MB_CF_KIND_BUNDLE,
+    MB_CF_KIND_RUNLOOP,
+    MB_CF_KIND_SOURCE,
+    MB_CF_KIND_TIMER
+};
+
+struct __CFString {
+    mb_cf_header_t hdr;
+    char *utf8;
+    size_t utf8_len;
+    size_t utf16_len;
+};
+
+struct __CFArray {
+    mb_cf_header_t hdr;
+    const void **values;
+    CFIndex count;
+    CFArrayCallBacks callbacks;
+    int has_callbacks;
+};
+
+struct __CFDictionary {
+    mb_cf_header_t hdr;
+    void **keys;
+    void **values;
+    CFIndex count;
+    CFDictionaryKeyCallBacks key_callbacks;
+    int has_key_callbacks;
+    CFDictionaryValueCallBacks value_callbacks;
+    int has_value_callbacks;
+};
+
+struct __CFNumber {
+    mb_cf_header_t hdr;
+    int is_float;
+    int64_t i;
+    double d;
+};
+
+struct __CFBoolean {
+    mb_cf_header_t hdr;
+    int value;
+};
+
+struct __CFData {
+    mb_cf_header_t hdr;
+    uint8_t *bytes;
+    size_t len;
+};
+
+struct __CFURL {
+    mb_cf_header_t hdr;
+    char *path;
+    size_t path_len;
+    int is_dir;
+};
+
+struct __CFDate {
+    mb_cf_header_t hdr;
+    double at;
+};
+
+struct __CFBundle {
+    mb_cf_header_t hdr;
+    char *path;
+    const void *info;          /* CFDictionaryRef */
+    CFStringRef executable;    /* borrowed from info, or NULL */
+};
+
+void mb_cf_set_error(const char *fmt, ...);
+void *mb_cf_alloc(uint32_t kind, size_t size);
+void mb_cf_array_free(struct __CFArray *a);
+void mb_cf_dictionary_free(struct __CFDictionary *d);
+void mb_cf_runloop_free(void *rl);
+void mb_cf_source_free(void *src);
+void mb_cf_timer_free(void *timer);
+void mb_cf_bundle_free(struct __CFBundle *b);
+void mb_cf_runloop_init(void);
+
+/* bplist00 parser: returns a +1 root object or NULL and fills err (when
+ * err != NULL). Used by CFBinaryPListCreate and CFBundleCreate. */
+CFTypeRef mb_cf_bplist_parse(const uint8_t *bytes, size_t len,
+                            char *err, size_t errlen);
+
+/* String helper shared by AppKit/CFBundle: borrowed UTF-8 bytes plus length
+ * (not NUL-safe use for embedded NUL; callers copy). Returns NULL on error. */
+const char *mb_cf_string_utf8(CFStringRef s, size_t *len_out);
+#endif /* MB_CF_IMPL */
 
 #ifdef __cplusplus
 }

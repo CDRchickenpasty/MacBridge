@@ -1,0 +1,132 @@
+name: Agent D CF + AppKit validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/mb_cf.h'
+      - 'src/mb_appkit.h'
+      - 'src/mb_app_bundle.h'
+      - 'src/cf/**'
+      - 'src/appkit/**'
+      - 'src/app_bundle.c'
+      - 'tests/programs/agent-d/**'
+      - 'tests/programs/cf_core.c'
+      - '.github/workflows/agent-d-cf-appkit.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install build tools and X11/Xvfb
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y gcc clang lld llvm libx11-dev xvfb x11-utils python3 make ca-certificates
+          ls /usr/bin/ld64.lld /usr/bin/llvm-mc* 2>/dev/null || { echo "error: lld/llvm tools missing"; exit 1; }
+      - name: Build AppKit TestApp.app bundle
+        run: bash tests/programs/agent-d/build-test-app.sh
+      - name: Build host smoke driver (query dispatch wrapper for D shims)
+        run: |
+          mkdir -p build
+          gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
+              -Wl,--wrap=mb_shim_call \
+              -o build/mb-agent-d-smoke \
+              src/macho.c src/dyld.c src/shims.c src/darwin_syscall.c src/arm64.c \
+              src/cf/cf_string.c src/cf/cf_array.c src/cf/cf_dictionary.c \
+              src/cf/cf_runloop.c src/cf/cf_bundle.c src/cf/cf_bplist.c \
+              src/appkit/ns_application.c src/appkit/ns_window.c \
+              src/appkit/ns_view.c src/appkit/ns_responder.c \
+              src/appkit/ns_event.c src/appkit/ns_object_stub.c \
+              src/appkit/x11_backend.c src/app_bundle.c \
+              tests/programs/agent-d/smoke_main.c -lm -lX11
+      - name: Build and run host CoreFoundation tests
+        run: |
+          gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
+              -o build/cf-host-test \
+              src/cf/cf_string.c src/cf/cf_array.c src/cf/cf_dictionary.c \
+              src/cf/cf_runloop.c src/cf/cf_bundle.c src/cf/cf_bplist.c \
+              tests/programs/agent-d/cf_host_test.c
+          ./build/cf-host-test tests/programs/agent-d/TestApp.app
+      - name: Build cf_core ARM64 program
+        run: |
+          mkdir -p build/agent-d
+          clang --target=arm64-apple-macos11 -O1 -ffreestanding -fno-builtin \
+                -fno-stack-protector -c tests/programs/support.c \
+                -o build/agent-d/support.o
+          clang --target=arm64-apple-macos11 -O1 -ffreestanding -fno-builtin \
+                -fno-stack-protector -c tests/programs/cf_core.c \
+                -o build/agent-d/cf_core.o
+          ld64.lld -arch arm64 -platform_version macos 11.0 11.0 -e _main \
+                   -undefined dynamic_lookup \
+                   -o build/agent-d/cf_core \
+                   build/agent-d/cf_core.o build/agent-d/support.o
+      - name: Run cf_core under interpreter and JIT
+        run: |
+          set -euo pipefail
+          ./build/mb-agent-d-smoke build/agent-d/cf_core >build/cf-interp.log 2>&1
+          MB_JIT=1 ./build/mb-agent-d-smoke build/agent-d/cf_core >build/cf-jit.log 2>&1
+          cat build/cf-interp.log
+          cat build/cf-jit.log
+          grep -q '^OK cf_core$' build/cf-interp.log
+          diff -u build/cf-interp.log build/cf-jit.log
+      - name: Run AppKit TestApp under Xvfb (interpreter and JIT)
+        run: |
+          set -euo pipefail
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >build/xvfb.log 2>&1 &
+          XVFB_PID=$!
+          trap 'kill "$XVFB_PID" 2>/dev/null || true' EXIT
+          export DISPLAY=:99
+          for i in $(seq 1 50); do
+            xdpyinfo >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          xdpyinfo >/dev/null
+          run_app() {
+            timeout 5 env MB_APPKIT_REQUIRE_X11=1 MB_APPKIT_AUTOTERMINATE_MS=500 \
+              MB_APPKIT_TRACE=1 "$@" \
+              ./build/mb-agent-d-smoke tests/programs/agent-d/TestApp.app 2>&1
+          }
+          set +e
+          run_app >build/app-interp.log; rc0=$?
+          run_app MB_JIT=1 >build/app-jit.log; rc1=$?
+          set -e
+          cat build/app-interp.log
+          cat build/app-jit.log
+          test "$rc0" -eq 0
+          test "$rc1" -eq 0
+          grep -q 'mb-appkit: window .* mapped title=TestApp' build/app-interp.log
+          grep -q 'mb-appkit: text .* "Hello"' build/app-interp.log
+          grep -q 'mb-appkit: terminate source=timer' build/app-interp.log
+          diff -u build/app-interp.log build/app-jit.log
+      - name: Verify the X11 window title exists while TestApp runs
+        run: |
+          set -euo pipefail
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >build/xvfb-window.log 2>&1 &
+          XVFB_PID=$!
+          trap 'kill "$XVFB_PID" 2>/dev/null || true' EXIT
+          export DISPLAY=:99
+          for i in $(seq 1 50); do
+            xdpyinfo >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          xdpyinfo >/dev/null
+          env MB_APPKIT_REQUIRE_X11=1 MB_APPKIT_AUTOTERMINATE_MS=2000 \
+              ./build/mb-agent-d-smoke tests/programs/agent-d/TestApp.app \
+              >build/app-window.log 2>&1 &
+          APP_PID=$!
+          found=0
+          for i in $(seq 1 20); do
+            if xwininfo -root -tree -display :99 2>/dev/null | grep -q '"TestApp"'; then
+              found=1
+              break
+            fi
+            sleep 0.1
+          done
+          wait "$APP_PID" || true
+          cat build/app-window.log
+          test "$found" -eq 1

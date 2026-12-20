@@ -211,17 +211,37 @@ typedef struct mb_appkit_objc_bridge {
 void mb_appkit_set_objc_bridge(const mb_appkit_objc_bridge_t *bridge);
 const mb_appkit_objc_bridge_t *mb_appkit_get_objc_bridge(void);
 
+/* MacBridge extension (agent D wiring): app_bundle_launch records the
+ * current mb_link_ctx_t here so the C-shim delegate re-entry helper can run
+ * guest callback functions (guest stack/code mapping). NULL disables guest
+ * callbacks (a C-shim delegate without a context is treated as absent). */
+void mb_appkit_set_link_ctx(void *link_ctx);
+
+/* NSApp: the shared application pointer, exposed as a data symbol for
+ * post-merge ObjC code. Named without a leading underscore in C; the Mach-O
+ * import is `_NSApp`. Set by NSApplication_sharedApplication(). */
+extern void *NSApp;
+
 /* ---------------------------------------------------------------- delegate (C-shim path) */
 
 #define MB_APPKIT_DELEGATE_MAGIC 0x4d424447U /* 'MBDG' */
 #define MB_APPKIT_DELEGATE_VERSION 1U
 
 /* Used only while no ObjC bridge is installed. A C-shim delegate is a pointer
- * to this struct; NSApplication_setDelegate records it without taking
- * ownership (the caller keeps it alive, mirroring AppKit's weak delegate).
+ * to this struct in guest/host memory; NSApplication_setDelegate records it
+ * without taking ownership (the caller keeps it alive, mirroring AppKit's
+ * weak delegate). The callbacks are guest ARM64 function pointers when the
+ * struct lives in guest memory and a link context was set by
+ * mb_app_bundle_launch: AppKit re-enters the ARM64 engine at the callback
+ * address with x0=delegate, x1=argument, LR = the exit sentinel and reads the
+ * low byte of x0 as the integer return. With no link context the delegate is
+ * ignored (callbacks are not silently treated as host functions).
+ *
  * Return values:
  *   applicationShouldTerminate: an NSTerminate* value (int)
- *   applicationShouldTerminateAfterLastWindowClosed: nonzero == YES */
+ *   applicationShouldTerminateAfterLastWindowClosed: nonzero == YES;
+ *     when no delegate implements it, the milestone default is YES so the
+ *     close button terminates (T7 convention; Apple's default is NO). */
 typedef struct mb_appkit_delegate_shim {
     uint32_t magic;            /* MB_APPKIT_DELEGATE_MAGIC */
     uint32_t version;          /* MB_APPKIT_DELEGATE_VERSION */
