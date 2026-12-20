@@ -164,3 +164,14 @@ void *mb_objc_lookup_symbol(const char *name) {
 void *mb_foundation_lookup_symbol(const char *name) {
     return mb_objc_lookup_symbol(name);
 }
+
+int mb_objc_shim_call(void *fn, const uint64_t args[6], uint64_t *ret) {
+    if (!fn) return 0;
+    typedef uint64_t (*fn6_t)(uint64_t, uint64_t, uint64_t, uint64_t,
+                              uint64_t, uint64_t);
+    fn6_t f;
+    memcpy(&f, &fn, sizeof(f));
+    uint64_t r = f(args[0], args[1], args[2], args[3], args[4], args[5]);
+    if (ret) *ret = r;
+    return 1;
+}

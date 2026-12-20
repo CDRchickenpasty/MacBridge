@@ -398,6 +398,9 @@ int mb_shim_call(void *fn, const uint64_t args[6], uint64_t *ret) {
             return 1;
         }
     }
+    extern int mb_objc_shim_call(void *fn, const uint64_t args[6],
+                                 uint64_t *ret);
+    if (mb_objc_shim_call(fn, args, ret)) return 1;
     return 0;
 }
 

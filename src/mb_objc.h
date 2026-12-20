@@ -87,6 +87,8 @@ uint64_t mb_objc_lookup_super2_imp(uint64_t super_obj, uint64_t sel, uint64_t ou
 uint64_t mb_objc_lookup_super_imp(uint64_t super_obj, uint64_t sel, uint64_t out);
 /* Resolve an ObjC-related Mach-O symbol (via ctx.lookup_shim). */
 void *mb_objc_lookup_symbol(const char *name);
+/* Fallback dispatch for mb_shim_call when fn is not a libSystem shim. */
+int mb_objc_shim_call(void *fn, const uint64_t args[6], uint64_t *ret);
 
 /* Internal counters for the ARC balance / leak proof tests. */
 long mb_objc_live_object_count(void);
