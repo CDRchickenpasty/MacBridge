@@ -132,6 +132,38 @@ def gen_exit_main(outdir, name, ret):
     return write(os.path.join(outdir, name), body_for_simple(lcs, code))
 
 
+def gen_engine_regressions(outdir):
+    """Force specific ARM64 encodings independently of Clang's optimiser."""
+    lcs = [lc_segment("__TEXT", VM_TEXT, PAGE * 2, 0, PAGE * 2, 7, 5),
+           lc_main(PAGE)]
+
+    def emit(name, words):
+        code = struct.pack(f"<{len(words)}I", *words)
+        write(os.path.join(outdir, name), body_for_simple(lcs, code))
+
+    emit("word_roundtrip", [
+        0xD10043FF, 0x5297DDE0, 0x72BBD5A0,  # sub sp, sp, #16; w0 = 0xdeadbeef
+        0xB90003E0, 0xB94003E0,              # str w0, [sp]; ldr w0, [sp]
+        0x910043FF, 0x53187C00, 0xD65F03C0,  # restore sp; lsr w0, w0, #24; ret
+    ])
+    for name, insn in (("add", 0x4EA18400), ("sub", 0x6EA18400),
+                       ("cmtst", 0x4EA18C00), ("cmeq", 0x6EA18C00)):
+        emit("vec_" + name, [
+            0x528000E0, 0x52800061,  # mov w0, #7; mov w1, #3
+            0x4E040C00, 0x4E040C21,  # dup v0.4s, w0; dup v1.4s, w1
+            insn,                    # op v0.4s, v0.4s, v1.4s
+            0x0E043C00, 0xD65F03C0,  # umov w0, v0.s[0]; ret
+        ])
+    emit("jit_fallback_loop", [
+        0x52800000, 0x52800141,  # mov w0, #0; mov w1, #10
+        0x11000400, 0x51000421,  # loop: add w0, w0, #1; sub w1, w1, #1
+        0x4A020042,              # eor w2, w2, w2 (interpreter fallback)
+        0x35FFFFA1, 0xD65F03C0,  # cbnz w1, loop; ret
+    ])
+    # Cross page boundaries and exhaust the 1 MiB arena on 4 KiB-page hosts.
+    emit("jit_pages", [0x14000001] * 301 + [0x52800540, 0xD65F03C0])
+
+
 def gen_syscall_unixthread(outdir, name, code_num):
     """LC_UNIXTHREAD ARM64 executable: mov x0, code; mov x16, 0x2000001; svc #0."""
     code = struct.pack("<IIIIII",
@@ -343,6 +375,7 @@ def main():
     outdir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "fixtures")
     os.makedirs(outdir, exist_ok=True)
+    gen_engine_regressions(outdir)
     gen_exit_main(outdir, "exit0_main", 0)
     gen_exit_main(outdir, "exit42_main", 42)
     gen_exit_main(outdir, "exit123_main", 123)
