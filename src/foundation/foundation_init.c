@@ -297,7 +297,7 @@ void mb_foundation_init(void) {
         mb_objc_host_add_methods(g_NSRunLoop, 1, mb_nsrunloop_class_methods());
 }
 
-mb_class_t *mb_foundation_class_named(const char *name) {
+void *mb_foundation_class_named(const char *name) {
     mb_foundation_init();
     if (!name) return NULL;
     if (strcmp(name, "NSObject") == 0) return g_NSObject;
