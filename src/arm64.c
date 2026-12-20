@@ -559,7 +559,7 @@ static int do_pair_ldst(a64_cpu_t *c, uint32_t insn, uint64_t addr, int64_t off,
             }
         }
     }
-    if (mode == 1 || mode == 3) wr_reg(c, (int)((insn >> 5) & 31), a, 1);
+    if (mode == 1 || mode == 3) wr_reg(c, (int)((insn >> 5) & 31), base + (uint64_t)off, 1);
     return 0;
 }
 
@@ -957,7 +957,7 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
             int scale = size;
             if (is_fp && opc >= 2) scale = 4; /* Q: 128-bit */
             uint64_t off = (uint64_t)((insn >> 10) & 0xFFF) << scale;
-            int rn = (int)((insn >> 5) & 31), rt = (int)(insn & 31);
+            int rn = (int)((insn >> 5) & 31);
             uint64_t addr = rd_reg(&c, rn) + off;
             if (do_scalar_ldst(&c, insn, addr) != 0) {
                 a64_error(&c, "faulting load/store 0x%08x at pc 0x%llx", insn, (unsigned long long)pc);

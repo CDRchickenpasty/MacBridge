@@ -9,6 +9,7 @@ static int add8(int a, int b, int c, int d, int e, int f, int g, int h) {
     return a + b + c + d + e + f + g + h;
 }
 
+static int add2(int a, int b) { return a + b; }
 static int sub2(int a, int b) { return a - b; }
 static int mul2(int a, int b) { return a * b; }
 
@@ -39,7 +40,7 @@ int main(void) {
     int (*fn)(int, int);
     int sel = g_sel;
     if (sel == 0) fn = sub2;
-    else if (sel == 1) fn = add8;
+    else if (sel == 1) fn = add2;
     else fn = mul2;
     int r = fn(7, 5);
     if (r != 35) mb_fail("calls", 2);
