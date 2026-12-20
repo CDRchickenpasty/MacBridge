@@ -55,29 +55,29 @@ jobs:
             MB_JIT=1 ./build/mb-loader "tests/fixtures/agent-a/$t" > "$t.jit.log" 2>&1 || rc1=$?
             echo "== $t interpreter rc=$rc0: $(cat "$t.interp.log")"
             echo "== $t JIT         rc=$rc1: $(cat "$t.jit.log")"
-            # Interpreter is gated on this branch.  JIT on base main still has
-            # the pre-existing W^X page fault fixed by PR #6 (e401b8a); the
-            # verified-base job gates both interpreter and JIT differentials.
             test "$rc0" -eq 0
+            test "$rc1" -eq 0
+            cmp -s "$t.interp.log" "$t.jit.log"
             grep -qx "OK $t" "$t.interp.log"
-            if [[ $rc1 == 0 ]]; then
-              cmp -s "$t.interp.log" "$t.jit.log"
-            else
-              echo "   (JIT rc=$rc1 is the base-main W^X baseline, PR #6 scope)"
-            fi
           done
-          echo "agent-a binaries: 4 interpreter runs passed (JIT gated on e401b8a job)"
-      - name: Full suite with registration (baseline main failures reported)
+          echo "agent-a binaries: 4 interpreter + 4 JIT runs passed (4 comparisons)"
+      - name: Full suite with registration (gate >= 115 / 0 / 0, >= 36 comparisons)
         run: |
           set -uo pipefail
           bash tests/run.sh > full.log 2>&1 || true
           tail -n 25 full.log
+          awk '/^Passed:/ { if ($2 >= 115 && $4 == 0 && $6 == 0) ok = 1 }
+               END { exit !ok }' full.log
+          diffs=$(grep -c 'PASS.*JIT differential' full.log)
+          echo "JIT differential checks: $diffs (expected >= 36 = 32 base + 4 new)"
+          test "$diffs" -ge 36
           for t in agent-a-pthread-basic agent-a-tls agent-a-mach-port agent-a-mach-errors; do
             grep -q "^PASS: clang-compiled $t-O2 prints OK" full.log
+            grep -q "^PASS: JIT differential $t-O2 == interpreter" full.log
             grep -q "^PASS: $t-O2 interpreter exits 0" full.log
+            grep -q "^PASS: $t-O2 JIT alone prints OK $t" full.log
           done
-          echo "agent-a interpreter checks passed inside tests/run.sh"
-          echo "(base main JIT failures are PR #6 scope; gated on the verified-base job)"
+          echo "Agent A: Passed >= 115, Failed 0, Skipped 0, comparisons >= 36"
       - name: Upload logs
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
