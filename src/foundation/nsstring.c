@@ -265,6 +265,12 @@ void *mb_nsstring_format_owned(const char *fmt, uint64_t *iregs, int niregs,
 void *mb_nsstring_format_from_regs(const char *fmt, uint64_t *iregs, int niregs,
                                    const mb_fp_snapshot_t *fp) {
     void *s = mb_nsstring_format_owned(fmt, iregs, niregs, fp);
+    if (getenv("MB_OBJC_DEBUG") && s) {
+        size_t l = 0;
+        const char *cs = mb_nsstring_cstr(s, &l);
+        fprintf(stderr, "nsfmtdbg niregs=%d len=%zu str='%s'\n",
+                niregs, l, cs ? cs : "(null)");
+    }
     return s ? objc_autorelease(s) : NULL;
 }
 
@@ -337,6 +343,10 @@ static u64 ns_class_withFormat(ARGS6) {
         fmt = (const char *)P(a2);
     }
     uint64_t iregs[3] = {a3, a4, a5};
+    if (getenv("MB_OBJC_DEBUG"))
+        fprintf(stderr, "nsfmtdbg fmt=%s a3=%llx a4=%llx a5=%llx\n",
+                fmt ? fmt : "(null)", (unsigned long long)a3,
+                (unsigned long long)a4, (unsigned long long)a5);
     return U(mb_nsstring_format_from_regs(fmt ? fmt : "",
                                           iregs, 3, mb_objc_fp_snapshot()));
 }

@@ -49,8 +49,8 @@ debug_dump() {
   local dbg="" out_tail=""
   if [[ $show_interp == 1 ]]; then
     dbg=$(MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$bin" 2>&1 |
-          grep -E 'objc: send|objc: super2|objc: methods|objc:  method|objc: load|objc: category|objcdbg|nslogdbg|nsstrdbg|faulting|unimplemented|mb-loader: arm64' |
-          head -7)
+          grep -E 'objc: send|objc: super2|objc: methods|objc:  method|objc: load|objc: category|objcdbg|nslogdbg|nsstrdbg|nsfmtdbg|faulting|unimplemented|mb-loader: arm64' |
+          head -9)
     out_tail=$(MB_JIT=0 "$LOADER" "$bin" 2>&1 | tail -2)
   fi
   if [[ -n "$dbg" ]]; then
