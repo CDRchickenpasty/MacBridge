@@ -129,14 +129,16 @@ images stay mapped for the process lifetime.
     )
 
     # 3. ROADMAP.md: append the milestone 3 notes column text.
-    replace_once(
-        p("ROADMAP.md"),
-        "| | 3 | ARM64 dynamic linking + basic libSystem | in development | "
-        "dyld opcodes, chained fixups, export trie, shim dispatch |\n",
-        "| | 3 | ARM64 dynamic linking + basic libSystem | in development | "
+    roadmap_old_note = "dyld opcodes, chained fixups, export trie, shim dispatch"
+    roadmap_new_note = (
         "dyld opcodes, chained fixups, export trie, shim dispatch; "
         "dyld image graph, eager binds, two-level/reexport/weak symbols and "
-        "ObjC section exposure (agent B) |\n",
+        "ObjC section exposure (agent B)"
+    )
+    replace_once(
+        p("ROADMAP.md"),
+        roadmap_old_note,
+        roadmap_new_note,
         "ROADMAP.md milestone 3 notes",
     )
 
