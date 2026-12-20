@@ -69,8 +69,8 @@ jobs:
         run: |
           set -euo pipefail
           set +e
-          ./build/mb-agent-d-smoke build/agent-d/cf_core >build/cf-interp.log 2>&1; rc0=$?
-          MB_JIT=1 ./build/mb-agent-d-smoke build/agent-d/cf_core >build/cf-jit.log 2>&1; rc1=$?
+          timeout 5 ./build/mb-agent-d-smoke build/agent-d/cf_core >build/cf-interp.log 2>&1; rc0=$?
+          timeout 5 env MB_JIT=1 ./build/mb-agent-d-smoke build/agent-d/cf_core >build/cf-jit.log 2>&1; rc1=$?
           set -e
           echo "rc0=$rc0 rc1=$rc1"
           cat build/cf-interp.log
