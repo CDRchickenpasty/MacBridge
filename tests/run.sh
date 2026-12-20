@@ -58,6 +58,15 @@ run_output() {
     ok "$name"
   else
     bad "$name: rc=$rc, wanted output containing '$exp', got: $out"
+    # Evidence: re-run with the instruction tracer and keep the tail so the
+    # first incorrect instruction/PC is visible in CI logs.
+    echo "--- trace tail for $name ($*) ---"
+    if [[ ${TRACE_FULL:-0} == 1 ]]; then
+      MB_TRACE=1 "$BIN" -vv "$@" 2>&1 | tail -120 || true
+    else
+      MB_TRACE=1 "$BIN" -vv "$@" 2>&1 | tail -40 || true
+    fi
+    echo "--- end trace ---"
   fi
 }
 

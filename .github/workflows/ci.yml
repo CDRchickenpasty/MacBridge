@@ -88,6 +88,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Install clang + lld
         run: sudo apt-get update -qq && sudo apt-get install -y clang lld
+      - name: Disassemble reported unsupported encodings (evidence)
+        run: |
+          chmod +x scripts/disasm-words.sh
+          bash scripts/disasm-words.sh 2>&1 | tee disasm.log
+          # Also disassemble the exact words the engine reported in the last run
+          bash scripts/disasm-words.sh 0x6eb01021 0x7a41a968 0x4fc09231 0x6e004001 0x4eb1b800 0x6ea18ca1 0x5e61d800 >> disasm.log 2>&1 || true
       - name: Build loader and run compiled ARM64 tests
         run: |
           set -o pipefail
@@ -103,6 +109,7 @@ jobs:
           path: |
             clang-program-tests.log
             perf.log
+            disasm.log
           retention-days: 14
       - name: Debug trace strings on failure
         if: failure()

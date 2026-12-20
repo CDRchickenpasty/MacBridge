@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.3.2 (in development)
+
+- arm64: implement `CCMP`/`CCMN` (register and immediate forms) — the
+  conditional-compare encoding `0x7A41A968` was previously an unsupported
+  instruction.
+- arm64/NEON: fix the three-same dispatch (`bit 10` is fixed `1`; opcode is
+  bits 15..11) and correct the opcode tables:
+  - `AND`/`BIC` (00001), `ORR`/`ORN` (00010), `EOR` (00011) now decode on their
+    real opcodes instead of being selected by the element-size field;
+  - `ADD` (10000) / `SUB` (10001) are separate opcodes (previously `U` was used
+    as a subtract flag, so `SUB` was never decoded);
+  - `MUL` (10011), `MLA`/`MLS` (10010), `FMLA`/`FMLS` (11001),
+    `FADD`/`FSUB` (11010), `FMUL` (11011) now use their real opcodes (the
+    previous `0x19`/`0x1B`/`0x12` keys could never match).
+- arm64/NEON: implement three-different (widening/narrowing):
+  `SADDL/UADDL`, `SSUBL/USUBL`, `SADDW/UADDW`, `SSUBW/USUBW`, `SABAL/UABAL`,
+  `SABDL/UABDL`, `ADDHN/RADDHN`, `SUBHN/RSUBHN`.
+- arm64/NEON: implement pairwise reductions `ADDP`, `SMAXP/SMINP`,
+  `UMAXP/UMINP`.
+- tests: on failure, automatically re-run the program with the instruction
+  tracer and print the last 40 instructions (PC + raw opcode) so the first
+  incorrect transition is visible in CI logs.
+- ci: disassemble the reported unsupported encodings with LLVM (`llvm-mc`) and
+  upload `disasm.log`, so instruction names come from an authoritative decoder.
+- add `scripts/disasm-words.sh`; `MB_TRACE=1` enables `-vv` tracing,
+  `MB_NO_JIT=1` forces the interpreter.
+
 ## Unreleased — ARM64 compatibility expansion
 
 - Expanded `src/arm64.c` AArch64 interpreter: ADD/SUB extended register,

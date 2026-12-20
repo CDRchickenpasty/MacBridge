@@ -1231,6 +1231,8 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
     int use_jit = 0;
     const char *jitenv = getenv("MB_JIT");
     if (jitenv && jitenv[0] && jitenv[0] != '0') use_jit = 1;
+    if (getenv("MB_TRACE") && verbose < 2) verbose = 2;
+    if (getenv("MB_NO_JIT")) use_jit = 0;
 
     while (!c.exited) {
         if (++c.steps > 500000000ULL) {
@@ -1502,6 +1504,29 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
                 r = (b >> imms) | (a << (width - imms));
             }
             wx(&c, rd, r, sf);
+            continue;
+        }
+        /* Conditional compare CCMP/CCMN (register and immediate).
+         * Encoding: sf op S 11010010 Rm/imm5 cond (1=imm) 0 Rn 0 nzcv
+         *   op (bit30): 1 = CCMP (subtract), 0 = CCMN (add); S (bit29) = 1.
+         *   Bits 28..21 = 11010010; bit 11 = immediate form; bit 10 = 0;
+         *   bit 4 = 0; nzcv = bits 3..0. */
+        if ((((insn >> 21) & 0x3FF) == 0x3D2 || ((insn >> 21) & 0x3FF) == 0x1D2) &&
+            ((insn >> 10) & 1) == 0 && ((insn >> 4) & 1) == 0) {
+            int sf = (int)(insn >> 31);
+            int is_ccmp = (int)((insn >> 30) & 1);
+            int imm_form = (int)((insn >> 11) & 1);
+            uint64_t bval = imm_form ? (uint64_t)((insn >> 16) & 31) : xz(&c, (int)((insn >> 16) & 31));
+            int cond = (int)((insn >> 12) & 15);
+            int rn = (int)((insn >> 5) & 31);
+            uint32_t nzcv = (uint32_t)(insn & 15);
+            uint64_t a = mask_sf(xz(&c, rn), sf);
+            bval = mask_sf(bval, sf);
+            if (cond_true(&c, cond)) {
+                set_add_flags(&c, a, bval, is_ccmp, sf);
+            } else {
+                c.nzcv = nzcv;
+            }
             continue;
         }
         /* Conditional select CSEL/CSINC/CSINV/CSNEG */
@@ -1779,8 +1804,11 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
                 continue;
             }
         }
-        /* Advanced SIMD three same (integer arithmetic/logical, FP add) */
-        if ((insn & 0x9F200000u) == 0x0E200000u) {
+        /* Advanced SIMD three same (integer arithmetic/logical, FP add).
+         * Bit 10 is fixed 1 in this encoding; opcode bits are 15..11. The
+         * handler below still decodes bits 15..10 (6 bits); the guard keeps
+         * the dispatch from matching neighbouring encodings. */
+        if ((insn & 0x9F240000u) == 0x0E240000u) {
             int Q = (int)((insn >> 30) & 1);
             int U = (int)((insn >> 29) & 1);
             int size = (int)((insn >> 22) & 3);
@@ -1792,34 +1820,32 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
             int esize = 8 << size;
             int elements = datasize / esize;
             int done = 0;
-            if (opcode == 0x07) { /* AND/BIC/ORR/ORN/EOR/BSL/BIT/BIF */
+            if (opcode == 0x03 || opcode == 0x05 || opcode == 0x07) {
+                /* Three-same logical group: AND/BIC (00001), ORR/ORN (00010),
+                 * EOR (00011). U selects the inverted form for the first two;
+                 * the BSL/BIT/BIF family (00011 with U=1) is not implemented. */
                 uint64_t a0 = c.v[Rn][0], a1 = c.v[Rn][1];
                 uint64_t b0 = c.v[Rm][0], b1 = c.v[Rm][1];
-                uint64_t d0 = c.v[Rd][0], d1 = c.v[Rd][1];
                 uint64_t r0, r1;
-                if (!U) {
-                    if (size == 0) { r0 = a0 & b0; r1 = a1 & b1; }
-                    else if (size == 1) { r0 = a0 & ~b0; r1 = a1 & ~b1; }
-                    else if (size == 2) { r0 = a0 | b0; r1 = a1 | b1; }
-                    else { r0 = a0 | ~b0; r1 = a1 | ~b1; }
-                } else {
-                    if (size == 0) { r0 = a0 ^ b0; r1 = a1 ^ b1; }
-                    else if (size == 1) { r0 = (d0 & a0) | (~d0 & b0); r1 = (d1 & a1) | (~d1 & b1); }
-                    else if (size == 2) { r0 = (d0 & ~b0) | (a0 & b0); r1 = (d1 & ~b1) | (a1 & b1); }
-                    else { r0 = (d0 & b0) | (a0 & ~b0); r1 = (d1 & b1) | (a1 & ~b1); }
+                if (opcode == 0x03) { r0 = U ? (a0 & ~b0) : (a0 & b0); r1 = U ? (a1 & ~b1) : (a1 & b1); }
+                else if (opcode == 0x05) { r0 = U ? (a0 | ~b0) : (a0 | b0); r1 = U ? (a1 | ~b1) : (a1 | b1); }
+                else if (!U) { r0 = a0 ^ b0; r1 = a1 ^ b1; }
+                else { done = 0; r0 = r1 = 0; }
+                if (!(opcode == 0x07 && U)) {
+                    vset_full(&c, Rd, Q, r0, r1);
+                    done = 1;
                 }
-                vset_full(&c, Rd, Q, r0, r1);
-                done = 1;
-            } else if (opcode == 0x21 && !(size == 3 && !Q)) { /* ADD/SUB vector */
+            } else if ((opcode == 0x21 || opcode == 0x23) && !(size == 3 && !Q)) { /* ADD (10000) / SUB (10001) */
                 uint64_t m = vmask_bits(esize);
+                int is_sub = (opcode == 0x23);
                 for (int e = 0; e < elements; e++) {
                     uint64_t a = vget_lane(&c, Rn, esize, e), b = vget_lane(&c, Rm, esize, e);
-                    uint64_t r = (U ? (a - b) : (a + b)) & m;
+                    uint64_t r = (is_sub ? (a - b) : (a + b)) & m;
                     vset_lane(&c, Rd, esize, e, r);
                 }
                 if (!Q) c.v[Rd][1] = 0;
                 done = 1;
-            } else if (opcode == 0x27 && U == 0 && size < 3) { /* MUL vector */
+            } else if (opcode == 0x27 && U == 0 && size < 3) { /* MUL vector (10011) */
                 uint64_t m = vmask_bits(esize);
                 for (int e = 0; e < elements; e++) {
                     uint64_t a = vget_lane(&c, Rn, esize, e), b = vget_lane(&c, Rm, esize, e);
@@ -1827,7 +1853,7 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
                 }
                 if (!Q) c.v[Rd][1] = 0;
                 done = 1;
-            } else if (opcode == 0x12 && U == 2 && size < 3) { /* MLA/MLS vector (reserved) */
+            } else if (opcode == 0x25 && size < 3) { /* MLA (10010,U=0) / MLS (10010,U=1) */
                 uint64_t m = vmask_bits(esize);
                 for (int e = 0; e < elements; e++) {
                     uint64_t acc = vget_lane(&c, Rd, esize, e);
@@ -1837,19 +1863,24 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
                 }
                 if (!Q) c.v[Rd][1] = 0;
                 done = 1;
-            } else if (opcode == 0x35 && U == 0 && size <= 1) { /* FADD vector */
+            } else if (opcode == 0x35 && size <= 1) { /* FADD (U=0) / FSUB (U=1) */
                 int fe = size == 0 ? 32 : 64;
                 int felems = datasize / fe;
                 if (fe == 32) {
-                    for (int e = 0; e < felems; e++)
-                        vset_lane_f(&c, Rd, e, vget_lane_f(&c, Rn, e) + vget_lane_f(&c, Rm, e));
+                    for (int e = 0; e < felems; e++) {
+                        float x = vget_lane_f(&c, Rn, e), y = vget_lane_f(&c, Rm, e);
+                        vset_lane_f(&c, Rd, e, U ? x - y : x + y);
+                    }
                 } else {
-                    for (int e = 0; e < felems; e++)
-                        vset_lane_d(&c, Rd, e, vget_lane_d(&c, Rn, e) + vget_lane_d(&c, Rm, e));
+                    for (int e = 0; e < felems; e++) {
+                        double x = vget_lane_d(&c, Rn, e), y = vget_lane_d(&c, Rm, e);
+                        vset_lane_d(&c, Rd, e, U ? x - y : x + y);
+                    }
                 }
                 if (!Q) c.v[Rd][1] = 0;
                 done = 1;
-            } else if (opcode == 0x1B && U == 2 && size <= 1) { /* FMUL vector (reserved) */
+            } else if (opcode == 0x37 && U == 0 && size <= 1) { /* FMUL (11011) */
+
                 int fe = size == 0 ? 32 : 64;
                 int felems = datasize / fe;
                 if (fe == 32) {
@@ -1861,7 +1892,7 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
                 }
                 if (!Q) c.v[Rd][1] = 0;
                 done = 1;
-            } else if (opcode == 0x19 && U == 2 && size <= 1) { /* FMLA/FMLS vector (reserved) */
+            } else if (opcode == 0x33 && size <= 1) { /* FMLA (U=0) / FMLS (U=1) */
                 int fe = size == 0 ? 32 : 64;
                 int felems = datasize / fe;
                 if (fe == 32) {
@@ -1881,6 +1912,138 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
                 done = 1;
             }
             if (done) continue;
+        }
+        /* Advanced SIMD three different (widening/narrowing long).
+         * Encoding: 0 Q U 01110 size 1 Rm 0 opcode 00 Rn Rd, opcode bits 14..12:
+         *   000 SADDL/UADDL   001 SSUBL/USUBL   010 SADDW/UADDW
+         *   011 SSUBW/USUBW   100 ADDHN/RADDHN  101 SABAL/UABAL
+         *   110 SABDL/UABDL   111 SUBHN/RSUBHN
+         * U (bit29) selects signed (0) or unsigned (1). */
+        if ((insn & 0x9F200400u) == 0x0E200400u) {
+            int Q = (int)((insn >> 30) & 1);
+            int U = (int)((insn >> 29) & 1);
+            int size = (int)((insn >> 22) & 3);
+            int Rm = (int)((insn >> 16) & 31);
+            int opc = (int)((insn >> 12) & 7);
+            int Rn = (int)((insn >> 5) & 31);
+            int Rd = (int)(insn & 31);
+            int esize = 8 << size;
+            int wide = esize * 2;
+            int datasize = Q ? 128 : 64;
+            if (esize <= 32) {
+                if (opc == 0 || opc == 1 || opc == 5 || opc == 6) {
+                    /* Long: Vd.<wide> = op(Vn.<narrow>, Vm.<narrow>) */
+                    int elements = datasize / wide;
+                    if (elements > 0 && wide <= 64) {
+                        for (int e = 0; e < elements; e++) {
+                            uint64_t a = vget_lane(&c, Rn, esize, e);
+                            uint64_t b = vget_lane(&c, Rm, esize, e);
+                            int64_t sa = U ? 0 : (int64_t)sext(a, esize);
+                            int64_t sb = U ? 0 : (int64_t)sext(b, esize);
+                            uint64_t ua = a & vmask_bits(esize), ub = b & vmask_bits(esize);
+                            uint64_t r;
+                            if (opc == 0) r = U ? (ua + ub) : (uint64_t)(sa + sb);
+                            else if (opc == 1) r = U ? (ua - ub) : (uint64_t)(sa - sb);
+                            else r = U ? (ua * ub) : (uint64_t)(sa * sb);
+                            vset_lane(&c, Rd, wide, e, r & vmask_bits(wide));
+                        }
+                        if (!Q) c.v[Rd][1] = 0;
+                        continue;
+                    }
+                } else if (opc == 2 || opc == 3) {
+                    /* Wide: Vd.<wide> = Vn.<wide> +/- Vm.<narrow> (extended) */
+                    int elements = datasize / wide;
+                    if (elements > 0 && wide <= 64) {
+                        for (int e = 0; e < elements; e++) {
+                            uint64_t a = vget_lane(&c, Rn, wide, e);
+                            uint64_t b = vget_lane(&c, Rm, esize, e);
+                            uint64_t r;
+                            if (U) r = (opc == 2) ? (a + b) : (a - b);
+                            else r = (uint64_t)(((opc == 2) ? (int64_t)a + (int64_t)sext(b, esize)
+                                                            : (int64_t)a - (int64_t)sext(b, esize)));
+                            vset_lane(&c, Rd, wide, e, r & vmask_bits(wide));
+                        }
+                        if (!Q) c.v[Rd][1] = 0;
+                        continue;
+                    }
+                } else {
+                    /* Narrowing: ADDHN/RADDHN/SUBHN/RSUBHN, Q=0, wide inputs. */
+                    if (!Q && wide <= 64) {
+                        int elements = datasize / wide;
+                        for (int e = 0; e < elements; e++) {
+                            uint64_t a = vget_lane(&c, Rn, wide, e);
+                            uint64_t b = vget_lane(&c, Rm, wide, e);
+                            uint64_t r;
+                            if (opc == 4) { /* ADDHN / RADDHN */
+                                uint64_t sum = a + b;
+                                if (U) sum += 1ULL << (wide - 1);
+                                r = sum >> wide;
+                            } else {        /* SUBHN / RSUBHN */
+                                uint64_t diff = a - b;
+                                if (U) diff += 1ULL << (wide - 1);
+                                r = diff >> wide;
+                            }
+                            vset_lane(&c, Rd, esize, e, r & vmask_bits(esize));
+                        }
+                        c.v[Rd][1] = 0;
+                        continue;
+                    }
+                }
+            }
+        }
+        /* Advanced SIMD three same extra: pairwise reduction forms
+         * (ADDP, FADDP, SMAXP/SMINP/UMAXP/UMINP, FMAXP/FMINP and the FP
+         * min/max-number pairs). Encoding: 0 Q U 01110 size 11000 opcode 10 Rn Rd. */
+        if ((insn & 0x9F200C00u) == 0x0E200800u && ((insn >> 16) & 31) == 0x18) {
+            int Q = (int)((insn >> 30) & 1);
+            int U = (int)((insn >> 29) & 1);
+            int size = (int)((insn >> 22) & 3);
+            int opc = (int)((insn >> 12) & 0xF);
+            int Rn = (int)((insn >> 5) & 31);
+            int Rd = (int)(insn & 31);
+            int esize = 8 << size;
+            int datasize = Q ? 128 : 64;
+            int elements = datasize / esize;
+            if (opc == 0xB && !(size == 3 && !Q)) { /* ADDP (integer) */
+                uint64_t m = vmask_bits(esize);
+                int nres = elements / 2;
+                uint64_t lane[16];
+                for (int i = 0; i < nres; i++) {
+                    uint64_t a = vget_lane(&c, Rn, esize, 2 * i);
+                    uint64_t b = vget_lane(&c, Rn, esize, 2 * i + 1);
+                    lane[i] = (a + b) & m;
+                }
+                for (int i = 0; i < nres; i++) vset_lane(&c, Rd, esize, i, lane[i]);
+                if (!Q) c.v[Rd][1] = 0;
+                continue;
+            }
+            if (opc == 0xD && !(size == 3 && !Q)) { /* SMAXP (U=0) / SMINP (U=1) */
+                uint64_t m = vmask_bits(esize);
+                int nres = elements / 2;
+                uint64_t lane[16];
+                for (int i = 0; i < nres; i++) {
+                    int64_t a = sext(vget_lane(&c, Rn, esize, 2 * i), esize);
+                    int64_t b = sext(vget_lane(&c, Rn, esize, 2 * i + 1), esize);
+                    int64_t r = U ? (a < b ? a : b) : (a > b ? a : b);
+                    lane[i] = (uint64_t)r & m;
+                }
+                for (int i = 0; i < nres; i++) vset_lane(&c, Rd, esize, i, lane[i]);
+                if (!Q) c.v[Rd][1] = 0;
+                continue;
+            }
+            if (opc == 0xF && !(size == 3 && !Q)) { /* UMAXP (U=0) / UMINP (U=1) */
+                uint64_t m = vmask_bits(esize);
+                int nres = elements / 2;
+                uint64_t lane[16];
+                for (int i = 0; i < nres; i++) {
+                    uint64_t a = vget_lane(&c, Rn, esize, 2 * i);
+                    uint64_t b = vget_lane(&c, Rn, esize, 2 * i + 1);
+                    lane[i] = (U ? (a < b ? a : b) : (a > b ? a : b)) & m;
+                }
+                for (int i = 0; i < nres; i++) vset_lane(&c, Rd, esize, i, lane[i]);
+                if (!Q) c.v[Rd][1] = 0;
+                continue;
+            }
         }
         /* Advanced SIMD shift by immediate (SSHLL/USHLL/SHL/USHR/SSHR) */
         if ((insn & 0x9F800400u) == 0x0F000400u) {
