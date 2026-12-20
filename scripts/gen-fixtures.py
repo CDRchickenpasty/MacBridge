@@ -132,6 +132,90 @@ def gen_exit_main(outdir, name, ret):
     return write(os.path.join(outdir, name), body_for_simple(lcs, code))
 
 
+def gen_engine_regressions(outdir):
+    """Force specific ARM64 encodings independently of Clang's optimiser."""
+    lcs = [lc_segment("__TEXT", VM_TEXT, PAGE * 2, 0, PAGE * 2, 7, 5),
+           lc_main(PAGE)]
+
+    def emit(name, words):
+        code = struct.pack(f"<{len(words)}I", *words)
+        write(os.path.join(outdir, name), body_for_simple(lcs, code))
+
+    emit("word_roundtrip", [
+        0xD10043FF, 0x5297DDE0, 0x72BBD5A0,  # sub sp, sp, #16; w0 = 0xdeadbeef
+        0xB90003E0, 0xB94003E0,              # str w0, [sp]; ldr w0, [sp]
+        0x910043FF, 0x53187C00, 0xD65F03C0,  # restore sp; lsr w0, w0, #24; ret
+    ])
+    for name, insn in (("add", 0x4EA18400), ("sub", 0x6EA18400),
+                       ("cmtst", 0x4EA18C00), ("cmeq", 0x6EA18C00)):
+        emit("vec_" + name, [
+            0x528000E0, 0x52800061,  # mov w0, #7; mov w1, #3
+            0x4E040C00, 0x4E040C21,  # dup v0.4s, w0; dup v1.4s, w1
+            insn,                    # op v0.4s, v0.4s, v1.4s
+            0x0E043C00, 0xD65F03C0,  # umov w0, v0.s[0]; ret
+        ])
+    # Poison the upper half, then compute (1.5 * 2 + 2) * 3 with D31
+    # aliasing each source in turn. A stale upper lane adds 7 to the result.
+    emit("jit_scalar_fp", [
+        0x528000E0, 0x4E040C1F,  # mov w0, #7; dup v31.4s, w0
+        0x1E6F1001, 0x1E601002,  # fmov d1, #1.5; fmov d2, #2
+        0x1E62083F, 0x0E143FE0,  # fmul d31, d1, d2; umov w0, v31.s[2]
+        0x1E7F285F, 0x1E611001,  # fadd d31, d2, d31; fmov d1, #3
+        0x1E610BFF, 0x1E7803E1,  # fmul d31, d31, d1; fcvtzs w1, d31
+        0x0B010000, 0xD65F03C0,  # add w0, w0, w1; ret
+    ])
+    emit("jit_sshll", [
+        0x12800040, 0x4E040C1F,  # mov w0, #-3; dup v31.4s, w0
+        0x4F21A7FF, 0x0E143FE0,  # sshll2 v31.2d, v31.4s, #1; umov w0, v31.s[2]
+        0xD65F03C0,
+    ])
+    emit("jit_scvtf", [
+        0x92800040, 0x4E080C1F,  # mov x0, #-3; dup v31.2d, x0
+        0x4E61DBFF, 0x4E183FE0,  # scvtf v31.2d, v31.2d; umov x0, v31.d[1]
+        0xD378FC00, 0xD65F03C0,  # lsr x0, x0, #56; ret
+    ])
+    emit("jit_fmul_element", [
+        0xD2E80000, 0x4E080C1F,  # mov x0, double bits of 2; dup v31.2d, x0
+        0xD2E80100, 0x4E181C1F,  # mov x0, double bits of 3; ins v31.d[1], x0
+        0x4FDF9BFF, 0x4E183FE0,  # fmul v31.2d, v31.2d, v31.d[1]; umov x0, v31.d[1]
+        0xD370FC00, 0x1E7803E1,  # lsr x0, x0, #48 (high lane is 9); fcvtzs w1, d31
+        0x0B010000, 0xD65F03C0,
+    ])
+    emit("jit_stp", [
+        0xD10083FF, 0x910003E9,  # sub sp, sp, #32; mov x9, sp
+        0x528000E0, 0x52800061, 0x4E040C00, 0x4E040C21,
+        0xAC810520, 0xD1008129,  # stp q0, q1, [x9], #32; sub x9, x9, #32
+        0x3DC00522, 0x0E143C40,  # ldr q2, [x9, #16]; umov w0, v2.s[2]
+        0x910083FF, 0xD65F03C0,
+    ])
+    emit("jit_ldp", [
+        0xD10043FF, 0x1E601000, 0x1E611001,  # sub sp, sp, #16; fmov d0, #2; fmov d1, #3
+        0xFD0003E0, 0xFD0007E1,  # str d0, [sp]; str d1, [sp, #8]
+        0x6CC10FE2,              # ldp d2, d3, [sp], #16
+        0x1E780040, 0x1E780061,  # fcvtzs w0, d2; fcvtzs w1, d3
+        0x0B010000, 0xD65F03C0,
+    ])
+    emit("jit_fallback_loop", [
+        0x52800000, 0x52800141,  # mov w0, #0; mov w1, #10
+        0x11000400, 0x51000421,  # loop: add w0, w0, #1; sub w1, w1, #1
+        0x4A020042,              # eor w2, w2, w2 (interpreter fallback)
+        0x35FFFFA1, 0xD65F03C0,  # cbnz w1, loop; ret
+    ])
+    # Cross page boundaries and exhaust the 1 MiB arena on 4 KiB-page hosts.
+    emit("jit_pages", [0x14000001] * 301 + [0x52800540, 0xD65F03C0])
+
+    # The EOR and the distant ADD start 16 KiB apart and share an index.
+    code = bytearray(5 * PAGE)
+    struct.pack_into("<8I", code, 0,
+                     0x52800000, 0x52800141, 0x14001002, 0xD4200000,
+                     0x4A020042, 0x51000421, 0x35FFFF81, 0xD65F03C0)
+    struct.pack_into("<2I", code, 4 * PAGE + 16, 0x11000400, 0x17FFEFFF)
+    filesize = PAGE + len(code)
+    collision_lcs = [lc_segment("__TEXT", VM_TEXT, filesize, 0, filesize, 7, 5),
+                     lc_main(PAGE)]
+    write(os.path.join(outdir, "jit_collision"), body_for_simple(collision_lcs, code, filesize))
+
+
 def gen_syscall_unixthread(outdir, name, code_num):
     """LC_UNIXTHREAD ARM64 executable: mov x0, code; mov x16, 0x2000001; svc #0."""
     code = struct.pack("<IIIIII",
@@ -343,6 +427,7 @@ def main():
     outdir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "fixtures")
     os.makedirs(outdir, exist_ok=True)
+    gen_engine_regressions(outdir)
     gen_exit_main(outdir, "exit0_main", 0)
     gen_exit_main(outdir, "exit42_main", 42)
     gen_exit_main(outdir, "exit123_main", 123)

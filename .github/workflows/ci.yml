@@ -106,8 +106,47 @@ jobs:
           set -o pipefail
           make
           bash tests/run.sh 2>&1 | tee clang-program-tests.log
+          awk '/^Passed:/ { complete = ($2 >= 100 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log
+          test "$(grep -c 'PASS.*JIT differential' clang-program-tests.log)" -eq 32
       - name: Measure interpreter vs JIT performance
-        run: bash scripts/bench-perf.sh 2>&1 | tee perf.log
+        shell: bash
+        run: |
+          # Build both reference loaders and use the same guest binaries for all three.
+          baseline=4c17a7b2dcb885e56d4aedcc78876fb9247190c8
+          simd_baseline=0f0d36d52086a853f9e55d95e6a8bcd6e721c1f9
+          git fetch --no-tags --depth=1 origin "$baseline" "$simd_baseline"
+          git worktree add --detach "$RUNNER_TEMP/macbridge-pr6" "$baseline"
+          git worktree add --detach "$RUNNER_TEMP/macbridge-simd-base" "$simd_baseline"
+          gcc --version | sed -n '1p'
+          clang --version | sed -n '1p'
+          ld64.lld --version
+          make CC=gcc -C "$RUNNER_TEMP/macbridge-pr6"
+          make CC=gcc -C "$RUNNER_TEMP/macbridge-simd-base"
+          make CC=gcc -B
+          {
+            echo "PR #6: $baseline"
+            PAIRS=7 MB_LOADER="$RUNNER_TEMP/macbridge-pr6/build/mb-loader" bash scripts/bench-perf.sh tests/fixtures/clang/bench-*-O2
+            echo "PR #7 SIMD baseline: $simd_baseline"
+            PAIRS=7 MB_LOADER="$RUNNER_TEMP/macbridge-simd-base/build/mb-loader" bash scripts/bench-perf.sh tests/fixtures/clang/bench-*-O2
+            echo "PR #7 current: $(git rev-parse HEAD)"
+            PAIRS=7 bash scripts/bench-perf.sh tests/fixtures/clang/bench-*-O2
+          } 2>&1 | tee perf.log
+      - name: Count and decode frequent interpreter fallbacks
+        shell: bash
+        run: |
+          for workload in image sort matmul fpbench; do
+            echo "$workload"
+            trace="$RUNNER_TEMP/$workload.trace"
+            env -u MB_NO_JIT MB_JIT=1 ./build/mb-loader -vv \
+              "tests/fixtures/clang/bench-$workload-O2" 2>"$trace"
+            grep 'jit stats:' "$trace"
+            awk '/^  pc=.* insn=/ {print "0x" substr($2, 6)}' "$trace" |
+              sort | uniq -c | sort -nr | sed -n '1,16p' |
+              while read -r count word; do
+                printf '%7d ' "$count"
+                bash scripts/disasm-words.sh "$word"
+              done
+          done
       - name: Upload failure log
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -131,7 +170,9 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y shellcheck python3
       - name: ShellCheck
         run: shellcheck -x install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh scripts/build-clang-programs.sh scripts/bench-perf.sh
+      - name: Benchmark harness regression tests
+        run: bash tests/bench-perf.sh
       - name: Python syntax
-        run: python3 -m py_compile scripts/gen-fixtures.py src/macho_parse.py
+        run: python3 -m py_compile scripts/gen-fixtures.py scripts/bench-perf.py src/macho_parse.py
       - name: Shell syntax
         run: for f in install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh scripts/build-clang-programs.sh scripts/bench-perf.sh; do bash -n "$f"; done
