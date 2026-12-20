@@ -41,8 +41,16 @@ int main(void) {
         if (r == 2 && g_base_load && g_child_load && g_base_init &&
             g_child_init && order_ok)
             mb_puts("OK objc-load-init\n");
-        else
+        else {
+            mb_puts("dbgld r=");
+            mb_puts((char[]){ (char)('0' + (r % 10)), 0 });
+            mb_puts(" n=");
+            mb_puts((char[]){ (char)('0' + (g_n % 10)), 0 });
+            mb_puts(" order=");
+            mb_puts(g_order);
+            mb_puts("\n");
             mb_fail("objc-load-init", 1);
+        }
     }
     return 0;
 }

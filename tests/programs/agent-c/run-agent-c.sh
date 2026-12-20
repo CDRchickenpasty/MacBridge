@@ -49,7 +49,7 @@ debug_dump() {
   local dbg
   dbg=$(MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$bin" 2>&1 |
         grep -E 'objc: send|objc: super2|objc: methods|objc:  method|objc: load|objc: category|objcdbg|nslogdbg|nsstrdbg|faulting|unimplemented|mb-loader: arm64' |
-        head -12)
+        head -10)
   {
     echo "--- ObjC debug ($name) ---"
     printf '%s\n' "$dbg"
@@ -58,7 +58,7 @@ debug_dump() {
       BRK_DBG_SHOWN=1
       echo "--- objdump around brk ($name) ---"
       llvm-objdump -d --no-show-raw-insn "$bin" 2>/dev/null |
-        grep -B 14 -A 4 'brk' | head -30
+        grep -B 8 -A 2 'brk' | head -16
       echo "--- end objdump ---"
     fi
   } >> "$SUMMARY"

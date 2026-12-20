@@ -45,8 +45,21 @@ int main(void) {
 
         if (lit_ok && ma_ok && dict_ok && md_ok && data_ok && num_ok)
             mb_puts("OK foundation-collections\n");
-        else
+        else {
+            mb_puts("dbgcol lit=");
+            mb_puts((char[]){ '0' + (int)(lit_ok != 0), 0 });
+            mb_puts(" ma=");
+            mb_puts((char[]){ '0' + (int)(ma_ok != 0), 0 });
+            mb_puts(" dict=");
+            mb_puts((char[]){ '0' + (int)(dict_ok != 0), 0 });
+            mb_puts(" md=");
+            mb_puts((char[]){ '0' + (int)(md_ok != 0), 0 });
+            mb_puts(" data=");
+            mb_puts((char[]){ '0' + (int)(data_ok != 0), 0 });
+            mb_puts(" num=");
+            mb_puts((char[]){ '0' + (int)(num_ok != 0), '\n', 0 });
             mb_fail("foundation-collections", 1);
+        }
     }
     return 0;
 }

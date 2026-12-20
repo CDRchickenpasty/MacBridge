@@ -21,8 +21,19 @@ int main(void) {
                      [lit isEqualToString:@"world"] == 0);
         if (lit_ok && fmt_ok && eq_ok && app_ok && ne_ok)
             mb_puts("OK foundation-string\n");
-        else
+        else {
+            mb_puts("dbgfstr lit=");
+            mb_puts((char[]){ '0' + (int)(lit_ok != 0), 0 });
+            mb_puts(" fmt=");
+            mb_puts((char[]){ '0' + (int)(fmt_ok != 0), 0 });
+            mb_puts(" eq=");
+            mb_puts((char[]){ '0' + (int)(eq_ok != 0), 0 });
+            mb_puts(" app=");
+            mb_puts((char[]){ '0' + (int)(app_ok != 0), 0 });
+            mb_puts(" ne=");
+            mb_puts((char[]){ '0' + (int)(ne_ok != 0), '\n', 0 });
             mb_fail("foundation-string", 1);
+        }
     }
     return 0;
 }
