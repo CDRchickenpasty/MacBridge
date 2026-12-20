@@ -108,9 +108,7 @@ uint64_t mb_objc_lookup_super2_imp(uint64_t super_addr, uint64_t sel,
         mb_class_t *cur = *(mb_class_t **)sup->self;
         if (cur == start)
             start = start->superclass;
-        else if (cur && cur->superclass == start)
-            start = start;
-        else
+        else if (!(cur && cur->superclass == start))
             start = start->superclass;
     }
     return mb_dispatch_at(start, (uint64_t)(uintptr_t)sup->self, sel, out);
