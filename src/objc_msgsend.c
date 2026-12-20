@@ -43,7 +43,7 @@ static uint64_t mb_dispatch_at(mb_class_t *start, uint64_t self,
     const char *name = (const char *)(uintptr_t)sel;
     mb_method_entry_t *m = mb_objc_lookup_method_entry(start, name);
     if (out) {
-        out->fp_ptr = (uint64_t)(uintptr_t)&g_fp_snapshot;
+        out->fp_ptr = (uint64_t)(uintptr_t)mb_objc_fp_snapshot();
         out->self = self;
         out->sel = sel;
     }
@@ -65,7 +65,7 @@ uint64_t mb_objc_lookup_imp(uint64_t receiver, uint64_t sel, uint64_t out_addr) 
     if (!receiver || !sel) {
         if (out) {
             out->kind = MB_IMP_NONE;
-            out->fp_ptr = (uint64_t)(uintptr_t)&g_fp_snapshot;
+            out->fp_ptr = (uint64_t)(uintptr_t)mb_objc_fp_snapshot();
             out->self = receiver;
             out->sel = sel;
         }
@@ -74,7 +74,7 @@ uint64_t mb_objc_lookup_imp(uint64_t receiver, uint64_t sel, uint64_t out_addr) 
     if (mb_objc_try_hook(out)) return 0;
     mb_class_t *rcls = *(mb_class_t **)(uintptr_t)receiver;
     if (!rcls) {
-        if (out) { out->kind = MB_IMP_NONE; out->fp_ptr = (uint64_t)(uintptr_t)&g_fp_snapshot; out->self = receiver; out->sel = sel; }
+        if (out) { out->kind = MB_IMP_NONE; out->fp_ptr = (uint64_t)(uintptr_t)mb_objc_fp_snapshot(); out->self = receiver; out->sel = sel; }
         return 0;
     }
     if (mb_objc_prepare_initialize(receiver, out)) return 0;
@@ -89,7 +89,7 @@ uint64_t mb_objc_lookup_super2_imp(uint64_t super_addr, uint64_t sel,
     mb_objc_runtime_init();
     mb_objc_super_t *sup = (mb_objc_super_t *)(uintptr_t)super_addr;
     if (!sup || !sel) {
-        if (out) { out->kind = MB_IMP_NONE; out->fp_ptr = (uint64_t)(uintptr_t)&g_fp_snapshot; }
+        if (out) { out->kind = MB_IMP_NONE; out->fp_ptr = (uint64_t)(uintptr_t)mb_objc_fp_snapshot(); }
         return 0;
     }
     if (mb_objc_try_hook(out)) return 0;
@@ -119,7 +119,7 @@ uint64_t mb_objc_lookup_super_imp(uint64_t super_addr, uint64_t sel,
     mb_objc_runtime_init();
     mb_objc_super_t *sup = (mb_objc_super_t *)(uintptr_t)super_addr;
     if (!sup || !sel) {
-        if (out) { out->kind = MB_IMP_NONE; out->fp_ptr = (uint64_t)(uintptr_t)&g_fp_snapshot; }
+        if (out) { out->kind = MB_IMP_NONE; out->fp_ptr = (uint64_t)(uintptr_t)mb_objc_fp_snapshot(); }
         return 0;
     }
     if (mb_objc_try_hook(out)) return 0;
