@@ -1,8 +1,8 @@
 # Agent B — dyld image graph, symbols, fixups, ObjC sections
 
-Date: 2026-12-20. Branch: `feat/agent-b-dyld` off `main`. Owner signoff
-status: DB1/DB2/DB3 and dlclose semantics proposed below; T4-T9 begin only
-after owner confirms.
+Date: 2026-12-20. Branch: `feat/agent-b-dyld` off `main`. Owner signoff:
+DB1 (c) eager binding, DB2 (a) name-only matching, DB3 (b) standalone dylib
+files only, and dlclose no-op were confirmed by the owner; T4-T9 follow them.
 
 ## T1 — load-command / opcode coverage matrix
 

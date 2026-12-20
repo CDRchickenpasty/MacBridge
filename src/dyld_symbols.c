@@ -172,7 +172,7 @@ static int dyld_node_lookup_export(dyld_env_t *env, mb_dyld_node_t *node,
         uint64_t taddr = 0, flags = 0;
         int kind = 0;
         uint32_t ord = 0;
-        char imp[512];
+        char imp[512] = {0};
         int r = dyld_trie_lookup_ex(trie, esize, name, &taddr, &flags,
                                     &kind, &ord, imp, sizeof(imp));
         if (r < 0) {
@@ -368,16 +368,6 @@ static int dyld_resolve_ordinal(dyld_env_t *env, mb_dyld_node_t *req,
     }
     if (d->kind == DYLD_DEP_WEAK) return 1;
     return (weak_import || dyld_is_objc_reserved(name)) ? 1 : 2;
-}
-
-static void *dyld_lookup_self(dyld_env_t *env, mb_dyld_node_t *node,
-                              const char *name) {
-    if (!node || !name) return NULL;
-    void *a = NULL;
-    int wd = 0;
-    if (dyld_node_lookup_export(env, node, name, 0, &a, &wd))
-        return wd ? dyld_coalesce_weak(env, name, a) : a;
-    return NULL;
 }
 
 static int dyld_lookup_exports_only(dyld_env_t *env, mb_dyld_node_t *node,

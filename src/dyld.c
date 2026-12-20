@@ -163,6 +163,24 @@ static void seterr(char *err, size_t n, const char *fmt, ...) {
     va_end(ap);
 }
 
+static uint16_t rd16(const uint8_t *p) {
+    uint16_t v;
+    memcpy(&v, p, sizeof(v));
+    return v;
+}
+
+static uint32_t rd32(const uint8_t *p) {
+    uint32_t v;
+    memcpy(&v, p, sizeof(v));
+    return v;
+}
+
+static uint64_t rd64(const uint8_t *p) {
+    uint64_t v;
+    memcpy(&v, p, sizeof(v));
+    return v;
+}
+
 static int read_uleb(const uint8_t *buf, size_t size, size_t *pos, uint64_t *out) {
     uint64_t r = 0;
     int shift = 0;
@@ -648,7 +666,7 @@ static int dyld_load_deps(dyld_env_t *env, mb_dyld_node_t *node) {
             d->node = NULL;
             continue;
         }
-        char path[4096];
+        char path[4096] = {0};
         int found = dyld_resolve_dep_path(node, d->name, path, sizeof(path));
         int weak_edge = (d->kind == DYLD_DEP_WEAK || d->kind == DYLD_DEP_LAZY);
         if (!found) {
