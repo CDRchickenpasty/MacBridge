@@ -31,7 +31,9 @@ jobs:
           python3 tests/programs/agent-c/apply_registration.py --check
           python3 tests/programs/agent-c/apply_registration.py
       - name: Build loader
-        run: make clean >/dev/null 2>&1 || true; make
+        run: |
+          make clean >/dev/null 2>&1 || true
+          make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"
       - name: Run ObjC/Foundation tests
         shell: bash
         run: |
