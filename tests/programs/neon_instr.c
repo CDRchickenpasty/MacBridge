@@ -126,6 +126,25 @@ int main(void) {
         check(13, hi == -9.0);
     }
 
+    /* MVN/NOT vector, FMUL vector (2D), FADDP scalar (2D). */
+    {
+        uint8_t src[16];
+        for (int i = 0; i < 16; i++) src[i] = (uint8_t)i;
+        uint8x16_t v = vld1q_u8(src);
+        uint8_t inv[16];
+        vst1q_u8(inv, vmvnq_u8(v));
+        check(14, inv[0] == 0xff && inv[1] == 0xfe && inv[15] == 0xf0);
+
+        double fa[2] = {1.5, 4.0}, fb[2] = {2.0, -0.5};
+        float64x2_t va = vld1q_f64(fa), vb = vld1q_f64(fb);
+        double prod[2];
+        vst1q_f64(prod, vmulq_f64(va, vb));
+        check(15, prod[0] == 3.0 && prod[1] == -2.0);
+
+        double pair = vaddvq_f64(va);
+        check(16, pair == 5.5);
+    }
+
     if (fail_at) mb_fail("neon_instr", (int)fail_at);
     return mb_pass("neon_instr");
 }

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.6 (in development)
+
+- JIT: fix the W^X page fault regression introduced in 0.3.5. Blocks share pages,
+  so sealing a page to RX also covers memory the next block needs; each block's
+  page range is now re-opened to RW before emission and sealed to RX afterwards.
+  This removes the JIT SIGSEGV storm (32 crashes at `b0a81e6`).
+- arm64: `SUB`/`CMTST` dispatch is a single table keyed by (6-bit field, U):
+  `0x21`+U=0 ADD, `0x21`+U=1 CMTST, `0x23`+U=0 SUB, `0x23`+U=1 CMEQ; the
+  comparison forms were previously shadowing the arithmetic ones.
+- arm64: `FMUL` vector no longer requires `U == 0` (LLVM emits `fmul v0.2d`
+  with U=1).
+- arm64: implement `MVN`/`NOT` vector (`0x6E205821`) and scalar pairwise
+  `FADDP` for 2S/2D (`0x5EF1B800`).
+- tests: `neon_instr` checks 14–16 (MVN, FMUL 2D, FADDP scalar).
+
 ## 0.3.5 (in development)
 
 - Fix the three-same dispatch mask: it required bit 18 (part of Rm) and did not

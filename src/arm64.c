@@ -1017,6 +1017,15 @@ static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out)
         if (m != MAP_FAILED) g_jit_mem = (uint8_t *)m;
     }
     if (!g_jit_mem || g_jit_ncache >= MB_JIT_CACHE || g_jit_cap - g_jit_used < 8192) return NULL;
+    /* W^X page management: the code buffer is mapped RW once. Each emitted
+     * block is sealed to RX, so a page can hold several RX blocks. Writing the
+     * next block therefore has to re-open the page(s) it touches; otherwise the
+     * store below faults on an RX page (crash observed in b0a81e6). */
+    {
+        uintptr_t start = (uintptr_t)(g_jit_mem + g_jit_used) & ~(uintptr_t)0xfff;
+        size_t len = ((g_jit_used & 0xfff) + 8192 + 0xfff) & ~(size_t)0xfff;
+        if (mprotect((void *)start, len, PROT_READ | PROT_WRITE) != 0) return NULL;
+    }
 
     jinsn_t insns[64];
     int n = 0;
@@ -1069,6 +1078,7 @@ static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out)
     }
 
     jb_t b;
+    uint64_t start_pc = start;
     b.p = g_jit_mem + g_jit_used;
     b.len = 0;
     b.cap = g_jit_cap - g_jit_used;
@@ -1190,18 +1200,14 @@ static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out)
     jb8(&b, 0xC3);
 
     if (b.len > b.cap) return NULL;
-    /* W^X: the block was emitted into RW memory; make this block executable
-     * (and non-writable) before publishing it. On x86-64 a cache flush is not
-     * required for correctness of instruction fetch, but mprotect provides the
-     * required serialisation. */
-    void *block_start = g_jit_mem + g_jit_used;
-    size_t block_len = b.len;
-    if (mprotect(block_start, (block_len + 0xfff) & ~(size_t)0xfff,
-                 PROT_READ | PROT_EXEC) != 0) {
-        return NULL;
+    /* Seal this block: RX. Later blocks re-open their own pages above. */
+    {
+        uintptr_t start = (uintptr_t)(g_jit_mem + g_jit_used) & ~(uintptr_t)0xfff;
+        size_t len = (((g_jit_used + b.len) & 0xfff) + 0xfff) & ~(size_t)0xfff;
+        if (mprotect((void *)start, len, PROT_READ | PROT_EXEC) != 0) return NULL;
     }
-    void (*fn)(a64_cpu_t *) = (void (*)(a64_cpu_t *))(uintptr_t)block_start;
-    g_jit_cache[g_jit_ncache].pc = start;
+    void (*fn)(a64_cpu_t *) = (void (*)(a64_cpu_t *))(uintptr_t)(g_jit_mem + g_jit_used);
+    g_jit_cache[g_jit_ncache].pc = start_pc;
     g_jit_cache[g_jit_ncache].fn = fn;
     g_jit_cache[g_jit_ncache].ninsns = n;
     g_jit_ncache++;
@@ -2027,7 +2033,7 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
                 }
                 if (!Q) c.v[Rd][1] = 0;
                 done = 1;
-            } else if (opcode == 0x37 && U == 0 && size <= 1) { /* FMUL (11011) */
+            } else if (opcode == 0x37 && size <= 1) { /* FMUL (11011); U varies in LLVM output */
 
                 int fe = size == 0 ? 32 : 64;
                 int felems = datasize / fe;
@@ -2060,6 +2066,28 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
                 done = 1;
             }
             if (done) continue;
+        }
+        /* Advanced SIMD MVN/NOT (vector): `mvn v1.16b, v1.16b` = 0x6E205821. */
+        if ((insn & 0xBF3FFC00u) == 0x2E205800u) {
+            int Q = (int)((insn >> 30) & 1);
+            int Rn = (int)((insn >> 5) & 31);
+            int Rd = (int)(insn & 31);
+            c.v[Rd][0] = ~c.v[Rn][0];
+            c.v[Rd][1] = Q ? ~c.v[Rn][1] : 0;
+            continue;
+        }
+        /* Advanced SIMD scalar pairwise FADDP: `addp d0, v0.2d` = 0x5EF1B800. */
+        if ((insn & 0xFF3F0C00u) == 0x5E310800u && ((insn >> 10) & 0x3F) == 0x2E) {
+            int size = (int)((insn >> 22) & 3);
+            int Rn = (int)((insn >> 5) & 31);
+            int Rd = (int)(insn & 31);
+            if (size == 3) {
+                vset_d(&c, Rd, vget_lane_d(&c, Rn, 0) + vget_lane_d(&c, Rn, 1));
+                continue;
+            } else if (size == 2) {
+                vset_f(&c, Rd, vget_lane_f(&c, Rn, 0) + vget_lane_f(&c, Rn, 1));
+                continue;
+            }
         }
         /* Advanced SIMD three different (widening/narrowing long).
          * Encoding: 0 Q U 01110 size 1 Rm 0 opcode 00 Rn Rd, opcode bits 14..12:
