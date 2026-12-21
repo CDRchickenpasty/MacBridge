@@ -304,10 +304,12 @@ on their own output.
 ## 7. CI status (branch-local) — PASS
 
 Validation run: https://github.com/CDRchickenpasty/MacBridge/actions/runs/50717498464
-(job 156501901637, success) on final code commit `4619e81`. The temporary
-branch-local workflow was removed before the PR, so it is **absent from the PR
-diff**; the branch diff is additions-only to I-owned files plus the
-registration script. On `045fc0d` with A-D applied: **Passed: 169 Failed: 0
+(job 156501901637, success) on final code commit `4619e81`. PR #21 is
+opened against the branch `agent-i-base-045fc0d`, which points at the
+requested `045fc0d` baseline (GitHub `main` advanced to `763d0ed` with PRs
+#14/#15/#16/#18/#19 during this wave). The temporary branch-local workflow
+was removed before the PR, so it is **absent from the PR diff**; the branch
+diff is additions-only to I-owned files plus the registration script. On `045fc0d` with A-D applied: **Passed: 169 Failed: 0
 Skipped: 0**, 54 JIT differential comparisons, `--check` requested 23 patches
 then none, and the second apply changed nothing. On the pinned fresh base
 `1f30019` with A-D and agent I applied: **Passed: 168 Failed: 0 Skipped: 0**,
