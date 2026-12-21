@@ -682,7 +682,11 @@ void mb_objc_property_synthesize(mb_class_info_t *info) {
         size_t cenc_len = 0;
         if (tch == '{' || tch == '(') {
             int sz = 0, al = 1, fp = 0;
-            if (!mb_prop_composite_layout(attr + 1, &sz, &al, &fp)) continue;
+            int lok = mb_prop_composite_layout(attr + 1, &sz, &al, &fp);
+            if (getenv("MB_OBJC_DEBUG"))
+                fprintf(stderr, "objcdbg prop %s attr=%s layout=%d sz=%d al=%d fp=%d\n",
+                        pname, attr, lok, sz, al, fp);
+            if (!lok) continue;
             if (sz <= 0 || sz > 16 || fp) continue; /* HFA / >16 bytes: gap */
             size = sz;
             composite = 1;
@@ -789,6 +793,10 @@ void mb_objc_property_synthesize(mb_class_info_t *info) {
         if (!have_getter) {
             if (composite) {
                 void *tramp = mb_objc_struct_get_trampoline();
+                if (getenv("MB_OBJC_DEBUG"))
+                    fprintf(stderr, "objcdbg prop %s getter=%s enc=%s tramp=%p have=%d/%d\n",
+                            pname, getter, e->enc ? e->enc : "(null)", tramp,
+                            have_getter, have_setter);
                 if (tramp && e->enc) {
                     size_t n = strlen(e->enc) + 32;
                     char *gt = (char *)malloc(n);

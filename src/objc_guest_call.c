@@ -422,16 +422,26 @@ void *mb_objc_struct_get_trampoline(void) {
     uint8_t *p = (uint8_t *)mmap(NULL, MB_GCALL_PAGE,
                                   PROT_READ | PROT_WRITE,
                                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (p == MAP_FAILED) return NULL;
+    if (p == MAP_FAILED) {
+        if (getenv("MB_OBJC_DEBUG"))
+            fprintf(stderr, "objcdbg struct-get trampoline: mmap failed\n");
+        return NULL;
+    }
     memset(p, 0, MB_GCALL_PAGE);
     memcpy(p, g_struct_get_code, sizeof(g_struct_get_code));
     uint64_t helper = (uint64_t)(uintptr_t)&mb_objc_struct_get_slot;
     memcpy(p + 0x100, &helper, sizeof(helper));
     if (mprotect(p, MB_GCALL_PAGE, PROT_READ | PROT_EXEC) != 0) {
+        if (getenv("MB_OBJC_DEBUG"))
+            fprintf(stderr, "objcdbg struct-get trampoline: mprotect failed\n");
         munmap(p, MB_GCALL_PAGE);
         return NULL;
     }
-    if (mb_objc_add_image_segment(p, MB_GCALL_PAGE, 5, "__MB_OBJC_TRAMP") != 0) {
+    int arc = mb_objc_add_image_segment(p, MB_GCALL_PAGE, 5, "__MB_OBJC_TRAMP");
+    if (arc != 0) {
+        if (getenv("MB_OBJC_DEBUG"))
+            fprintf(stderr, "objcdbg struct-get trampoline: add segment rc=%d\n",
+                    arc);
         munmap(p, MB_GCALL_PAGE);
         return NULL;
     }
