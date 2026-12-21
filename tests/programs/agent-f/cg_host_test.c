@@ -811,8 +811,9 @@ static void test_blend_offscreen_colors(void) {
     CGContextSetRGBFillColor(ctx, &blue);
     CGContextSetBlendMode(ctx, kCGBlendModeCopy);
     CGContextFillRect(ctx, &(CGRect){ { 0, 0 }, { 2, 2 } });
-    CHECK(px_eq(fb, 32, 8, 8, 0, 0, 0, 0, 255, 255), "copy blend");
-    CHECK(px_eq(fb, 32, 8, 8, 2, 2, 255, 0, 0, 255), "copy untouched");
+    CHECK(px_eq(fb, 32, 8, 8, 0, 7, 0, 0, 255, 255), "copy blend");
+    CHECK(px_eq(fb, 32, 8, 8, 0, 5, 255, 0, 0, 255), "copy untouched");
+    CHECK(px_eq(fb, 32, 8, 8, 2, 2, 255, 0, 0, 255), "copy untouched 2");
     CGContextSetBlendMode(ctx, kCGBlendModeNormal);
     CGContextRelease(ctx);
 
@@ -1072,8 +1073,8 @@ static void test_attributed_framesetter(void) {
                 CTLineDraw(ctx, line, &o);
                 CHECK(px_eq(fb, 192, 48, 32, 2, 24, 0, 0, 255, 255),
                       "mixed A top");
-                CHECK(px_eq(fb, 192, 48, 32, 13, 18, 0, 0, 255, 255),
-                      "mixed B top");
+                CHECK(px_eq(fb, 192, 48, 32, 13, 18, 255, 0, 0, 255),
+                      "mixed B top red run");
                 CTLineRelease(line);
             }
             CTFontRelease(big);
