@@ -96,6 +96,32 @@ def ensure_once(path, present, old, new, label):
     print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
 
 
+def add_doc_section(path, marker, text, label, before=None):
+    """Documentation section request for a shared doc (COMPATIBILITY.md,
+    ARCHITECTURE.md): appended at the end (or before `before` when given and
+    present).  Appending keeps the anchors used by the B/C/D registration
+    scripts (around `## Design rules` and the existing headings) intact.
+    Idempotent through `marker`; the branch itself never edits the shared
+    doc."""
+    with open(path, "r", encoding="utf-8") as f:
+        doc = f.read()
+    if marker in doc:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    if not CHECK:
+        if before and before in doc:
+            doc = doc.replace(before, text + "\n" + before, 1)
+        else:
+            if doc and not doc.endswith("\n"):
+                doc += "\n"
+            doc += "\n" + text
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(doc)
+    else:
+        PENDING.add(os.path.abspath(path))
+    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+
+
 def main():
     global CHECK
     root = None
@@ -391,6 +417,78 @@ def main():
         '    F("_mach_port_mod_refs", mb_darwin_mach_port_mod_refs),\n'
         '    F("dyld_stub_binder", mb_darwin_dyld_stub_binder),\n',
         "shims.c _mach_port_mod_refs bridge",
+    )
+
+    # 9. ARCHITECTURE.md / COMPATIBILITY.md: document the threading, JIT
+    #    locking and local Mach IPC model and its explicit gaps.  Both docs
+    #    are shared files, so the sections are requests here, not branch
+    #    edits.
+    arch_section = """## Threading, TLS and local Mach IPC (agent A)
+
+`src/thread.c` wraps host pthreads for the Darwin `pthread_*` surface
+(Darwin arm64 opaque object sizes, static/zero initialisers lazily
+initialised, one process-local registry lock). Spawned guest threads run
+their ARM64 start routine through `mb_a64_run()` with a private image copy
+whose synthetic segments (`__MB_STACK`, `__MB_STUB`) keep the worker
+stack, TLV area and trampoline valid for `mem_ok()` and capture the full
+64-bit return value (DA1 option c). `src/tls.c` holds the per-thread
+Darwin TLV/TLS state.
+
+`src/mach_ipc.c` is the DA2(b) local-port bridge: a 64-entry
+process-local port table under one lock, an AF_UNIX SOCK_DGRAM socketpair
+per port, inline payload, reply ports and per-name SEND/RECEIVE/SEND_ONCE
+right refcounts. `mach_port_mod_refs` adds/releases rights; msgh_bits
+type names are validated on send, MOVE_*/COPY_*/MAKE_* dispositions
+adjust counts, and the reply-port disposition is reported in the
+received header's bits (DA-E3 option a: rights/refcounts only).
+
+The x86-64 JIT in `src/arm64.c` is shared by all guest threads: one
+global JIT lock (DA-E1 option a) serialises block-cache lookup/insert,
+lazy code-cache setup, code-buffer reservation, emission, `mprotect` and
+the published cache stats; generated blocks execute outside the lock and
+the block/fallback counters are atomic. Each cached block owns whole
+fresh pages sealed `PROT_READ|PROT_EXEC` before publication and never
+reopened (DA-E2, W^X).
+
+Known gaps (explicit, not silent): the `macho.c` stack-bounds window
+write in `mb_build_stack()` races when workers start (bypassed by the
+synthetic stack segments); `shims.c` exit globals are unlocked; there is
+no negative JIT block cache (PR #7 unmerged); concurrent receivers on
+one port name race between the peek and the consume; OOL/complex
+messages, cross-process ports and notification ports are deferred
+(DA-E3 option a). Thread-safety is claimed only for the locked JIT paths
+and the locked port table, not globally.
+"""
+    compat_section = """## Threading, TLS and local Mach IPC (agent A)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Guest threads (`pthread_create`/join/exit/detach; host pthreads) | CI-tested | `src/thread.c`; synthetic `__MB_STACK`/`__MB_STUB` segments; workers run the same engine mode as the main thread |
+| Mutexes / condition variables / rwlocks / once / TLV | CI-tested | Darwin arm64 opaque sizes, static/zero initialisers, lazy init; one process-local registry lock |
+| JIT with multiple guest threads | CI-tested | one global lock around block-cache lookup/insert, emission, mprotect and stats; blocks execute outside the lock; W^X whole fresh pages |
+| Local Mach ports (`mach_msg`, allocate/deallocate, reply ports) | CI-tested | 64-entry process-local port table over AF_UNIX SOCK_DGRAM socketpairs under one lock |
+| Mach port rights/refcounts (`mach_port_mod_refs`, MOVE_*/COPY_*/MAKE_* dispositions) | CI-tested | SEND/RECEIVE/SEND_ONCE counts, reply-port disposition reporting, refcount dealloc |
+| Cross-process (task) ports, port sets, notification ports | missing | deferred (DA-E3 option a) |
+| Out-of-line / complex messages | missing | OOL structs published ABI only; not interpreted |
+| Negative JIT block cache | missing | PR #7 unmerged; misses re-probe and fall back to the interpreter |
+| Concurrent receivers on one port name | limited | race between the peek and the consuming recvmsg (pre-existing local bridge) |
+| `macho.c` stack-bounds window (`g_stack_lo/hi`) | limited | `mb_build_stack()` writes the process-wide window unlocked when workers start; worker stacks resolve through the synthetic segments |
+| `shims.c` exit globals (`mb_guest_exit_requested`/`mb_guest_exit_code`) | limited | unlocked; only the main guest exits in current tests |
+
+Thread-safety is claimed only for the locked JIT paths (`src/arm64.c`)
+and the locked local port table (`src/mach_ipc.c`), not globally.
+"""
+    add_doc_section(
+        p("ARCHITECTURE.md"),
+        "## Threading, TLS and local Mach IPC (agent A)",
+        arch_section,
+        "ARCHITECTURE.md agent A section",
+    )
+    add_doc_section(
+        p("COMPATIBILITY.md"),
+        "## Threading, TLS and local Mach IPC (agent A)",
+        compat_section,
+        "COMPATIBILITY.md agent A section",
     )
 
     print("registration check passed (dry run)" if CHECK
