@@ -118,3 +118,19 @@ jobs:
           kill $XPID 2>/dev/null || true
           awk '/^Passed:/ { complete = ($2 >= 185 && $4 == 0 && $6 == 0) } END { exit !complete }' /tmp/g-tests.log || exit 1
           test "$(grep -c 'PASS.*JIT differential' /tmp/g-tests.log)" -ge 58
+      - name: Publish logs
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/glogs
+          cp /tmp/make-werror.log /tmp/agent-g-direct.log /tmp/g-tests.log \
+             /tmp/reg-check.log /tmp/reg-apply2.log /tmp/build-testapp.log \
+             /tmp/glogs/ 2>/dev/null || true
+          cd /tmp/glogs
+          git init -q -b agent-g-logs
+          git config user.name "agent-g-ci"
+          git config user.email "agent-g-ci@users.noreply.github.com"
+          git add -A
+          git commit -q -m "agent-g logs ${GITHUB_SHA}" || true
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/agent-g-logs

@@ -330,6 +330,12 @@ typedef struct {
 
 /* ------------------------------------------------------- DWARF expression */
 
+static int expr_push(uint64_t *st, int *sp, uint64_t v) {
+    if (*sp >= 32) return 0;
+    st[(*sp)++] = v;
+    return 1;
+}
+
 static int expr_eval(const uint8_t *expr, const mb_unwind_state_t *regs,
                      uint64_t cfa, uint64_t *out) {
     const uint8_t *p = expr;
@@ -357,7 +363,7 @@ static int expr_eval(const uint8_t *expr, const mb_unwind_state_t *regs,
         case 0x03: /* DW_OP_addr */
             if (p + 8 > end) return 0;
             memcpy(&val, p, 8); p += 8;
-            if (sp >= 32) return 0; st[sp++] = val;
+            if (!expr_push(st, &sp, val)) return 0;
             break;
         case 0x06: /* DW_OP_deref */
             if (sp < 1) return 0;
@@ -368,24 +374,24 @@ static int expr_eval(const uint8_t *expr, const mb_unwind_state_t *regs,
             if (p >= end) return 0;
             val = *p++;
             if (op == 0x09) sv = (int8_t)(uint8_t)val;
-            if (sp >= 32) return 0; st[sp++] = op == 0x09 ? (uint64_t)sv : val;
+            if (!expr_push(st, &sp, op == 0x09 ? (uint64_t)sv : val)) return 0;
             break;
         case 0x0a: case 0x0b: /* const2u/s */
             if (p + 2 > end) return 0;
             { uint16_t u; memcpy(&u, p, 2); p += 2;
               val = u; sv = (int16_t)u; }
-            if (sp >= 32) return 0; st[sp++] = op == 0x0b ? (uint64_t)sv : val;
+            if (!expr_push(st, &sp, op == 0x0b ? (uint64_t)sv : val)) return 0;
             break;
         case 0x0c: case 0x0d: /* const4u/s */
             if (p + 4 > end) return 0;
             { uint32_t u; memcpy(&u, p, 4); p += 4;
               val = u; sv = (int32_t)u; }
-            if (sp >= 32) return 0; st[sp++] = op == 0x0d ? (uint64_t)sv : val;
+            if (!expr_push(st, &sp, op == 0x0d ? (uint64_t)sv : val)) return 0;
             break;
         case 0x0e: case 0x0f: /* const8u/s */
             if (p + 8 > end) return 0;
             memcpy(&val, p, 8); p += 8;
-            if (sp >= 32) return 0; st[sp++] = val;
+            if (!expr_push(st, &sp, val)) return 0;
             break;
         case 0x10: { /* constu */
             uint64_t v = 0; unsigned sh = 0; int ok = 0;
@@ -395,7 +401,7 @@ static int expr_eval(const uint8_t *expr, const mb_unwind_state_t *regs,
                 if (!(b & 0x80)) { ok = 1; break; }
             }
             if (!ok) return 0;
-            if (sp >= 32) return 0; st[sp++] = v;
+            if (!expr_push(st, &sp, v)) return 0;
             break;
         }
         case 0x11: { /* consts */
@@ -407,7 +413,7 @@ static int expr_eval(const uint8_t *expr, const mb_unwind_state_t *regs,
             }
             if (!ok) return 0;
             if (sh < 64 && (b & 0x40)) v |= ~(uint64_t)0 << sh;
-            if (sp >= 32) return 0; st[sp++] = v;
+            if (!expr_push(st, &sp, v)) return 0;
             break;
         }
         case 0x12: /* dup */
@@ -558,7 +564,7 @@ static int expr_eval(const uint8_t *expr, const mb_unwind_state_t *regs,
             else if (reg >= MB_UW_REG_V0 && reg <= MB_UW_REG_V31)
                 val = regs->v[reg - MB_UW_REG_V0][0];
             else val = 0;
-            if (sp >= 32) return 0; st[sp++] = val;
+            if (!expr_push(st, &sp, val)) return 0;
             break;
         }
         case 0x92: { /* bregx */
@@ -575,7 +581,7 @@ static int expr_eval(const uint8_t *expr, const mb_unwind_state_t *regs,
                 if (!(b2 & 0x80)) { ok2 = 1; break; }
             }
             if (!ok || !ok2) return 0;
-            if (sh2 < 64 && (b2 & 0x40)) off |= ~(int64_t)0 << sh2;
+            if (sh2 < 64 && (b2 & 0x40)) off |= (int64_t)(~((uint64_t)0) << sh2);
             if (reg <= 30) val = regs->x[reg];
             else if (reg == 31) val = regs->sp;
             else if (reg == 32) val = regs->pc;
@@ -583,7 +589,7 @@ static int expr_eval(const uint8_t *expr, const mb_unwind_state_t *regs,
                 val = regs->v[reg - MB_UW_REG_V0][0];
             else val = 0;
             val += (uint64_t)off;
-            if (sp >= 32) return 0; st[sp++] = val;
+            if (!expr_push(st, &sp, val)) return 0;
             break;
         }
         case 0x91: { /* fbreg */
@@ -595,7 +601,7 @@ static int expr_eval(const uint8_t *expr, const mb_unwind_state_t *regs,
             }
             if (!ok2) return 0;
             if (sh2 < 64 && (b2 & 0x40)) off |= ~(uint64_t)0 << sh2;
-            if (sp >= 32) return 0; st[sp++] = cfa + (uint64_t)off;
+            if (!expr_push(st, &sp, cfa + (uint64_t)off)) return 0;
             break;
         }
         case 0x94: { /* deref_size */
@@ -620,7 +626,7 @@ static int expr_eval(const uint8_t *expr, const mb_unwind_state_t *regs,
                 if (reg <= 30) val = regs->x[reg];
                 else if (reg == 31) val = regs->sp;
                 else val = regs->pc;
-                if (sp >= 32) return 0; st[sp++] = val;
+                if (!expr_push(st, &sp, val)) return 0;
             } else if (op >= 0x70 && op <= 0x8f) { /* breg0..breg31 */
                 uint64_t reg = op - 0x70;
                 int64_t off = 0; unsigned sh2 = 0; uint8_t b2 = 0; int ok2 = 0;
@@ -630,12 +636,12 @@ static int expr_eval(const uint8_t *expr, const mb_unwind_state_t *regs,
                     if (!(b2 & 0x80)) { ok2 = 1; break; }
                 }
                 if (!ok2) return 0;
-                if (sh2 < 64 && (b2 & 0x40)) off |= ~(int64_t)0 << sh2;
+                if (sh2 < 64 && (b2 & 0x40)) off |= (int64_t)(~((uint64_t)0) << sh2);
                 if (reg <= 30) val = regs->x[reg];
                 else if (reg == 31) val = regs->sp;
                 else val = regs->pc;
                 val += (uint64_t)off;
-                if (sp >= 32) return 0; st[sp++] = val;
+                if (!expr_push(st, &sp, val)) return 0;
             } else {
                 return 0;
             }
