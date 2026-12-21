@@ -21,7 +21,8 @@ mkdir -p "$OUT" "$BUILD"
 # Link every host engine/runtime source (except main.c) so the test keeps
 # building when later agents add sources in other subdirectories.  The
 # dyld_*.c files (other than dyld.c) are include-fragments that dyld.c
-# #includes, not translation units of their own.
+# #includes, not translation units of their own.  cg/ and ct/ are included
+# because src/shims.c dispatches the CoreGraphics/CoreText shim tables.
 HOST_SRCS=()
 for f in "$ROOT"/src/*.c; do
   case "$(basename "$f")" in
@@ -30,7 +31,7 @@ for f in "$ROOT"/src/*.c; do
   esac
   [[ -f "$f" ]] && HOST_SRCS+=("$f")
 done
-for d in cf foundation appkit libdispatch; do
+for d in cf foundation appkit libdispatch cg ct; do
   for f in "$ROOT/src/$d"/*.c; do
     [[ -f "$f" ]] && HOST_SRCS+=("$f")
   done

@@ -269,6 +269,9 @@ jobs:
           for i in $(seq 1 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
           bash tests/run.sh > /tmp/wave1-tests.log 2>&1 || true
           kill $XPID 2>/dev/null || true
+          cp /tmp/wave1-g/build/agent-g.log /tmp/wave1-agent-g.log 2>/dev/null || true
+          cp /tmp/wave1-g/build/agent-d-imp-returns-build.log /tmp/wave1-d-imp-build.log 2>/dev/null || true
+          tail -20 /tmp/wave1-agent-g.log 2>/dev/null || true
           tail -40 /tmp/wave1-tests.log
           grep '^FAIL' /tmp/wave1-tests.log | head -20 || true
           grep -E 'agent G' /tmp/wave1-tests.log || true
@@ -292,6 +295,7 @@ jobs:
              /tmp/ac-overlay.log /tmp/ac-make.log /tmp/ac-tests.log \
              /tmp/order-c.log /tmp/wave1-reg.log /tmp/w1-make.log \
              /tmp/wave1-tests.log /tmp/w1-testapp.log \
+             /tmp/wave1-agent-g.log /tmp/wave1-d-imp-build.log \
              /tmp/glogs/ 2>/dev/null || true
           cd /tmp/glogs
           git init -q -b agent-g-logs

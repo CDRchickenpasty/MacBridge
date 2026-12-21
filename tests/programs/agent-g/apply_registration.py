@@ -72,6 +72,29 @@ def replace_any(path, options, label):
     print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
 
 
+def replace_if_present(path, old, new, label):
+    """Edit for a block that only some trees carry (agent D's IMP-returns
+    host test compiles src/arm64.c, so the registered do_branch hook pulls
+    src/unwind.c into that link).  Absent block -> nothing to do; exactly one
+    old -> replace; new present -> already applied."""
+    text = read_text(path)
+    if new in text:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    count = text.count(old)
+    if count == 0:
+        print(f"ok {path}: {label} (block not in this tree)")
+        return
+    if count != 1:
+        raise SystemExit(
+            f"{path}: anchor for {label} found {count} times "
+            "(neither old nor new state matches)"
+        )
+    if not CHECK:
+        write_text(path, text.replace(old, new, 1))
+    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+
+
 def main():
     global CHECK
     root = None
@@ -119,6 +142,21 @@ def main():
         '         "$HERE/src/unwind.c" \\\n'
         '         "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \\\n',
         "tests/run.sh objc-bridge-test sources",
+    )
+    # 2b. tests/run.sh: agent D's IMP-returns host test compiles src/arm64.c
+    # as well, so the registered do_branch hook needs src/unwind.c in that
+    # link too.  The block exists only on trees that carry agent D's test
+    # (absent on the bare base and on an A+C-only overlay).
+    replace_if_present(
+        p("tests", "run.sh"),
+        '           "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \\\n'
+        '           "$HERE/src/thread.c" "$HERE/src/tls.c" "$HERE/src/mach_ipc.c" \\\n'
+        '           "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \\\n',
+        '           "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \\\n'
+        '           "$HERE/src/unwind.c" \\\n'
+        '           "$HERE/src/thread.c" "$HERE/src/tls.c" "$HERE/src/mach_ipc.c" \\\n'
+        '           "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \\\n',
+        "tests/run.sh agent-d imp-returns test sources",
     )
 
     # 3. tests/run.sh: run the agent G suite before the compiled ARM64 block.
