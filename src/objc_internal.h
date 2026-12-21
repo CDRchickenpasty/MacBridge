@@ -8,6 +8,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdarg.h>
 #include "macho.h"
 #include "mb_objc.h"
 #include "mb_foundation.h"
