@@ -180,8 +180,6 @@ typedef struct {
     int retained_mask;
 } mb_inv_t;
 
-static void *mb_inv_sig_obj(void *sig_obj) { return sig_obj; }
-
 static void mb_msig_free(mb_msig_t *s) {
     if (!s) return;
     free(s->types);
