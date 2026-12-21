@@ -91,7 +91,8 @@ __attribute__((objc_root_class))
 - (void)extra {}
 @end
 int use_proto(Impl *i) {
-    return [i conformsToProtocol:@protocol(MyProto)] + (int)(long)@protocol(SubProto);
+    return [i conformsToProtocol:(__bridge void *)@protocol(MyProto)] +
+           (int)(long)(__bridge void *)@protocol(SubProto);
 }
 EOF
 
@@ -177,7 +178,7 @@ have llvm-nm && llvm-nm -u "$TMP/varargs.o" 2>/dev/null | head -10
 section "varargs: test_varargs disassembly"
 if have llvm-objdump && [ -f "$TMP/varargs.o" ]; then
   llvm-objdump -d --no-show-raw-insn "$TMP/varargs.o" 2>/dev/null |
-    awk '/^_test_varargs:/{p=1} p{print} p&&/^$/{exit}' | head -40
+    awk '/<_test_varargs>:/{p=1} p{print} p&&/^$/{exit}' | head -40
 fi
 
 echo
