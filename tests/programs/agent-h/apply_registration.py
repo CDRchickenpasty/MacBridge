@@ -236,21 +236,32 @@ existing Foundation or CF file is edited.
         "## 0.3.6 (in development)\n\n" + changelog_block,
         "CHANGELOG.md agent H entry",
     )
-    replace_once(
-        p("ROADMAP.md"),
-        "| 5 | Basic Objective-C Foundation app | in development | ObjC runtime "
-        "+ minimal Foundation (agent C: ABI 2 metadata, dispatch stub, ARC/weak, "
-        "NSString/NSArray/NSDictionary/NSNumber/NSData/NSException/NSError/"
-        "NSLog; `tests/programs/agent-c/`) |\n",
-        "| 5 | Basic Objective-C Foundation app | in development | ObjC runtime "
-        "+ minimal Foundation (agent C: ABI 2 metadata, dispatch stub, ARC/weak, "
-        "NSString/NSArray/NSDictionary/NSNumber/NSData/NSException/NSError/"
-        "NSLog; `tests/programs/agent-c/`); Foundation I/O + serialization "
-        "(agent H: NSFileManager/NSURL/NSData file ops/plist/JSON/"
-        "NSUserDefaults/NSBundle/NSDate/NSRegularExpression; "
-        "`tests/programs/agent-h/`) |\n",
-        "ROADMAP.md milestone 5 note",
-    )
+    roadmap = read_text(p("ROADMAP.md"))
+    marker = "Foundation I/O + serialization (agent H"
+    if marker in roadmap:
+        print(f"ok {p('ROADMAP.md')}: ROADMAP.md milestone 5 note (already applied)")
+    else:
+        lines = roadmap.splitlines(keepends=True)
+        hits = [i for i, line in enumerate(lines)
+                if line.startswith("| 5 | Basic Objective-C Foundation app |")]
+        if len(hits) != 1:
+            raise SystemExit(
+                f"ROADMAP.md: milestone 5 row anchor found {len(hits)} times "
+                "(neither old nor new state matches)"
+            )
+        i = hits[0]
+        line = lines[i].rstrip("\n")
+        if not line.endswith(" |"):
+            raise SystemExit("ROADMAP.md: milestone 5 row has no trailing cell")
+        lines[i] = (
+            line[:-2]
+            + "; Foundation I/O + serialization (agent H: NSFileManager/NSURL/"
+            "NSData file ops/plist/JSON/NSUserDefaults/NSBundle/NSDate/"
+            "NSRegularExpression; `tests/programs/agent-h/`) |\n"
+        )
+        write_text(p("ROADMAP.md"), "".join(lines))
+        print(f"{'would patch' if CHECK else 'patched'} "
+              f"{p('ROADMAP.md')}: ROADMAP.md milestone 5 note")
 
     print("registration check passed (dry run)" if CHECK
           else "registration applied successfully")

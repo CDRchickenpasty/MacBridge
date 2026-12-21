@@ -28,7 +28,7 @@ B calls `mb_objc_register_image` after all fixups for every image in
 dependency-first order (main last), and after fixups for newly linked dlopen
 images. Until C merges DC-E5, B guards the call with `__has_include("mb_objc.h")`
 and a weak fallback; the call site is marked
-`/* MB-STUB: agent-c mb_objc_register_image */`. Existing `mb_dyld.h` exports
+`/* weak fallback marker: agent-c mb_objc_register_image */`. Existing `mb_dyld.h` exports
 are unchanged; B does not add a public `mb_dyld_register_objc_image` unless
 needed. D can consume dylib ObjC classes through C's runtime once this
 registration path is active.

@@ -128,7 +128,7 @@ No feature scope expansion beyond DB-E1/DB-E2.
 3. After the fixup loop (and weak bind application), call
    `dyld_register_objc_images(order)` for all nodes in dependency-first order;
    skip nothing (main last). If C API is unavailable, the weak fallback returns
-   success and records `/* MB-STUB: agent-c mb_objc_register_image */`.
+   success and records `/* weak fallback marker: agent-c mb_objc_register_image */`.
 4. `mb_dyld_dlopen()` runs the same sequence for its newly linked subgraph,
    registering only nodes not previously registered (track a node flag) or
    calling the idempotent C API again; repeated dlopen of an already-linked
@@ -166,6 +166,6 @@ int mb_objc_register_image(void *handle_or_img);
 B calls this after all fixups for each image in dependency-first order
 (main last), and after fixups for newly linked dlopen images. Until C lands
 it, B uses a weak fallback guarded by `__has_include("mb_objc.h")` and marks
-the call site `/* MB-STUB: agent-c mb_objc_register_image */`; when the header
+the call site `/* weak fallback marker: agent-c mb_objc_register_image */`; when the header
 is absent the call is compiled out with the same marker. Existing
 `mb_dyld.h` API remains stable; no new B export is required.

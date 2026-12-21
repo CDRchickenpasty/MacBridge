@@ -26,6 +26,9 @@
 
 #include "mb_cf.h"
 #include "mb_appkit.h"
+#include "mb_cg.h"
+#include "mb_ct.h"
+#include "mb_foundation_io.h"
 #include "shims.h"
 #include "darwin_syscall.h"
 #include "mb_thread.h"
@@ -62,6 +65,7 @@ void mb_shims_init(void) {
     mb_stdoutp = stdout;
     mb_stderrp = stderr;
     mb_stdinp = stdin;
+    mb_foundation_io_init();
 }
 
 /* ---------------------------------------------------------------- syscalls */
@@ -145,7 +149,11 @@ static int *shim_error(void) { return &errno; }
 static void *shim_malloc(size_t n) { return malloc(n); }
 static void *shim_calloc(size_t a, size_t b) { return calloc(a, b); }
 static void *shim_realloc(void *p, size_t n) { return realloc(p, n); }
-static void shim_free(void *p) { free(p); }
+static void shim_free(void *p) {
+    extern int mb_objc_guest_ptr(const void *p);
+    if (!p || mb_objc_guest_ptr(p)) return;
+    free(p);
+}
 static int shim_posix_memalign(void **p, size_t align, size_t n) { return posix_memalign(p, align, n); }
 
 static void *shim_memcpy(void *d, const void *s, size_t n) { return memcpy(d, s, n); }
@@ -423,6 +431,7 @@ static const shim_entry_t g_shims[] = {
     F("_mach_msg", mb_darwin_mach_msg),
     F("_mach_port_allocate", mb_darwin_mach_port_allocate),
     F("_mach_port_deallocate", mb_darwin_mach_port_deallocate),
+    F("_mach_port_mod_refs", mb_darwin_mach_port_mod_refs),
     F("dyld_stub_binder", mb_darwin_dyld_stub_binder),
 };
 
@@ -431,6 +440,8 @@ typedef struct { const char *name; void *addr; } data_sym_t;
 int mb_shim_call(void *fn, const uint64_t args[6], uint64_t *ret) {
     if (mb_cf_shim_call(fn, args, ret)) return 1;
     if (mb_appkit_shim_call(fn, args, ret)) return 1;
+    if (mb_cg_shim_call(fn, args, ret)) return 1;
+    if (mb_ct_shim_call(fn, args, ret)) return 1;
     for (size_t i = 0; i < sizeof(g_shims) / sizeof(g_shims[0]); i++) {
         if (g_shims[i].fn == fn) {
             typedef uint64_t (*generic_fn)(uint64_t, uint64_t, uint64_t,
@@ -452,6 +463,8 @@ void *mb_shim_lookup(const char *name) {
         if (strcmp(g_shims[i].name, name) == 0) return g_shims[i].fn;
     void *d = mb_cf_shim_lookup(name);
     if (!d) d = mb_appkit_shim_lookup(name);
+    if (!d) d = mb_cg_shim_lookup(name);
+    if (!d) d = mb_ct_shim_lookup(name);
     if (d) return d;
     if (strcmp(name, "___stdoutp") == 0) return &mb_stdoutp;
     if (strcmp(name, "___stderrp") == 0) return &mb_stderrp;
@@ -460,5 +473,7 @@ void *mb_shim_lookup(const char *name) {
     if (strcmp(name, "_NXArgc") == 0) return &mb_nxargc;
     if (strcmp(name, "_NXArgv") == 0) return &mb_nxargv;
     if (strcmp(name, "_environ") == 0) return &environ;
+    void *hio = mb_foundation_io_lookup_symbol(name);
+    if (hio) return hio;
     return NULL;
 }

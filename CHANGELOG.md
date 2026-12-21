@@ -2,12 +2,71 @@
 
 ## 0.3.6 (in development)
 
+- foundation: agent H I/O and serialization breadth — NSFileManager
+  (create/remove/list/exists), file NSURL, NSData
+  dataWithContentsOfFile:/writeToFile:atomically:, NSPropertyListSerialization
+  XML parse/emit and bplist00 emit plus bplist00 parse through agent D's
+  CFBinaryPListCreate, NSJSONSerialization + NSNull, NSUserDefaults
+  persistence, minimal NSBundle, NSDate and POSIX NSRegularExpression;
+  registered via the objc_internal.h host-class path and
+  mb_foundation_io_lookup_symbol; tests in `tests/programs/agent-h/`
+  (`run-agent-h.sh`, idempotent `apply_registration.py`); validated
+  branch-locally with `make` and `tests/run.sh`.
+- CoreGraphics software rasterizer + minimal CoreText (agent F):
+  `src/cg/*` (RGBA8888 bitmap context, fill/stroke rects/lines/cubic
+  beziers, alpha, `CGColor`, `CGImage` + nearest-neighbor draw) and
+  `src/ct/*` (`CGFont`/`CTFont`/`CTLine`, own 5x7 ASCII bitmap glyph
+  table, typographic bounds); `mb_cg.h`/`mb_ct.h`, shim dispatch and
+  the `mb_cg_present_hook_t` present hook for agent D's X11 backend;
+  tests in `tests/programs/agent-f/` (host pixel assertions + eight
+  guest interp/JIT programs); registration script
+  `tests/programs/agent-f/apply_registration.py`.
 - CoreFoundation subset, AppKit subset + X11/Xvfb backend, and `.app` bundle
   loader (agent D): CFString/CFArray/CFDictionary/CFRunLoop/CFBundle/bplist00,
   NSApplication/NSWindow/NSView/NSTextField/NSResponder/NSEvent, TestApp
   probe + `tests/programs/agent-d/build-test-app.sh`; validated under Xvfb
   on the PR #7 verified base; registration is an idempotent script in
   `tests/programs/agent-d/apply_registration.py`.
+- objc: @property accessor synthesis from `property_list_t` (`@dynamic` and
+  missing accessors: strong/copy/weak/assign, atomic/nonatomic,
+  `getter=`/`setter=`, `V` ivar; no ivar -> not synthesized),
+  `objc_getProperty*`/`objc_setProperty*`, property introspection
+  (`class_getProperty`, `class_copyPropertyList`, `property_getName`/
+  `Attributes`, `class_getClassProperty`) and ARC `.cxx_destruct` from the
+  dealloc hook.
+- objc: blocks ABI (Apple libclosure): `NSConcreteStackBlock`/
+  `NSConcreteMallocBlock`/`NSConcreteGlobalBlock` objects,
+  `_Block_copy`/`_Block_release`/`_Block_object_assign`/
+  `_Block_object_dispose`, generic `__block` byref move/forwarding and
+  captured block/object retain/release.
+- objc: protocols as runtime types: `protocol_t` registration (`Protocol`
+  isa), adopted-protocol walk (`protocol_conformsToProtocol`),
+  `class_conformsToProtocol`/`object_conformsToProtocol`,
+  `protocol_getMethodDescription` (name; types word is the single-x0 gap).
+- objc: associated objects (`objc_setAssociatedObject`/`getAssociatedObject`/
+  `removeAssociatedObjects`, retain/copy/assign policies, dropped on object
+  destroy).
+- objc: `mb_objc_register_image(handle_or_img)` export (NULL = main image;
+  idempotent per image/handle/classlist; strict per-handle section reads;
+  protocols -> selrefs -> classes -> categories -> queued `+load`).
+- foundation: `NSMutableString` (`string`, `stringWithString:`,
+  `stringWithCapacity:`, `appendString:`, `appendFormat:`, `setString:`,
+  `copy` snapshot).
+- objc/foundation: stack-passed varargs for NSLog and `stringWithFormat:`
+  (unified 8-byte stack-slot formatter including `%f`; guest `_NSLog`
+  trampoline and the `arm64.c` `mb_shim_enter` hook for direct calls);
+  thread-safe weak references (`objc_loadWeakRetained` retains under the
+  runtime lock).
+- tests: eight more clang `-fobjc-arc` guest tests (`agent-c-properties`,
+  `agent-c-blocks`, `agent-c-protocols`, `agent-c-assoc`, `agent-c-varargs`,
+  `agent-c-mutable-string`, `agent-c-weak-concurrent`,
+  `agent-c-register-image`).
+- objc/foundation explicit gaps: guest block copy/dispose helper invocation
+  and byref keep/destroy helpers, guest `copy` IMPs under COPY policy
+  (retain fallback), `protocol_getMethodDescription` types word (single-x0
+  shim return), struct/union/array/vector `@property` synthesis,
+  arena-bounded buffers (bump arena slots not reclaimed until process exit;
+  `shim_free` skips them), `@throw` unwinding (personality stubs).
 - objc: from-scratch Objective-C runtime for ARM64 guests (Apple/clang ABI 2
   metadata): `__objc_classlist` class/metaclass registration, big and small
   relative method lists, `__objc_catlist` categories, ivar lists, lazy
@@ -24,8 +83,11 @@
   `-fobjc-arc` ARM64 guest tests and runs each in interpreter and JIT modes
   (agent C; registration script `tests/programs/agent-c/apply_registration.py`).
 - known gaps (explicit, not silent): `@throw` unwinding (personality stubs),
-  stack-passed NSLog variadics, protocols, associated objects, blocks,
-  `@property` synthesis, mutable strings, thread-safe weak references.
+  guest block copy/dispose helper invocation and byref keep/destroy
+  helpers, guest `copy` IMPs under COPY policy (retain fallback), the
+  `protocol_getMethodDescription` types word (single-x0 shim return),
+  struct/union/array/vector `@property` synthesis and arena-bounded
+  buffers (bump arena slots not reclaimed until process exit; `shim_free` skips them).
 - dyld: image graph loader with eager binding, two-level namespace and
   weak/re-export symbol resolution, @rpath/@loader_path/@executable_path,
   LC_DYLD_INFO + chained-fixups applications, ObjC section exposure
@@ -43,6 +105,23 @@
 - arm64: implement `MVN`/`NOT` vector (`0x6E205821`) and scalar pairwise
   `FADDP` for 2S/2D (`0x5EF1B800`).
 - tests: `neon_instr` checks 14–16 (MVN, FMUL 2D, FADDP scalar).
+
+- objc-cocoa: handwritten minimal Foundation/AppKit `@interface` headers
+  (`src/objc_headers/`), native ObjC class registration for AppKit classes
+  (`objc_allocateClassPair` + per-method add + `objc_registerClassPair`)
+  and idempotent Foundation re-registration; thin wrapper layout with isa
+  at offset 0 + C object pointer; wrapper identity cache; full 64-bit
+  guest IMP returns (x0/x1/v0) via a synthetic guest RX stub + RW result
+  slot with nested re-entry stack-bounds preservation; `ObjCApp.app`
+  (`NSApplicationDelegate` + `NSWindow` + `NSTextField` via
+  `[NSString stringWithFormat:]`, timer/Cmd-Q) validated under Xvfb
+  (168 passed / 0 failed / 0 skipped; 57 comparisons); interp/JIT traces
+  identical. Known gaps: `@property` synthesis (manual `_window`/
+  `@dynamic`), NSEvent ObjC dispatch (C accessors remain), multi-level
+  `[super init]` `super2` recursion (agent C), >16-byte struct/x8, HFA
+  beyond v0, long double returns. Registration in
+  `tests/programs/agent-d/apply_registration.py`; design in
+  `tests/programs/agent-d/OBJC_COCOA_DESIGN.md`.
 
 ## 0.3.5 (in development)
 

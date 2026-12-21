@@ -8,10 +8,20 @@ Legend: **not started**, **in development**, **implemented (CI-tested)**, **plan
 | 2 | ARM64 "Hello World" via translated Darwin syscalls / libSystem | implemented (CI-tested) | `hello_bind`, `hello_chain` -> "Hello, world!" on x86-64 |
 | 3 | ARM64 dynamic linking + basic libSystem | in development | dyld opcodes, chained fixups, export trie, shim dispatch; dyld image graph, eager binds, two-level/reexport/weak symbols and ObjC section exposure (agent B) |
 | 4 | Unmodified ARM64 macOS CLI applications | in development | widen AArch64 decoder + libSystem shims |
-| 5 | Basic Objective-C Foundation app | in development | ObjC runtime + minimal Foundation (agent C: ABI 2 metadata, dispatch stub, ARC/weak, NSString/NSArray/NSDictionary/NSNumber/NSData/NSException/NSError/NSLog; `tests/programs/agent-c/`) |
-| 6 | First GUI app in a native Linux window | in development | AppKit subset + X11/Xvfb + .app loader (agent D); CoreGraphics/CoreAnimation deferred |
+| 5 | Basic Objective-C Foundation app | in development | ObjC runtime + minimal Foundation + language gaps (agent C: ABI 2 metadata, dispatch stub, ARC/weak, @property synthesis, blocks, protocols, associated objects, NSMutableString, stack-passed varargs, register_image; `tests/programs/agent-c/`); Foundation I/O + serialization (agent H: NSFileManager/NSURL/NSData file ops/plist/JSON/NSUserDefaults/NSBundle/NSDate/NSRegularExpression; `tests/programs/agent-h/`) |
+| 6 | First GUI app in a native Linux window | in development | AppKit subset + X11/Xvfb + .app loader (agent D); software CoreGraphics + minimal CoreText (agent F, own 5x7 bitmap font); CoreAnimation/Metal deferred |
 | 7 | ARM64→x86-64 dynamic recompilation + block cache | planned | decoder in `src/arm64.c` is the front end; add x86-64 codegen + cache |
 | 8 | Wider frameworks, Metal→Vulkan, real apps | planned | Metal translation design after MoltenVK/DXVK model |
+
+## Objective-C Cocoa app (agent D)
+
+`tests/programs/agent-d/ObjCApp.app` runs an Objective-C
+`NSApplicationDelegate` (`MyDelegate : NSObject <NSApplicationDelegate>`)
+with `NSWindow` + `NSTextField` label via `[NSString stringWithFormat:]`
+through native AppKit/Foundation ObjC classes (handwritten headers in
+`src/objc_headers/`, class bridge, full guest IMP returns) and timer/Cmd-Q
+termination under Xvfb; interpreter/JIT traces are identical. Scope and
+gaps: `tests/programs/agent-d/OBJC_COCOA_DESIGN.md`.
 
 ## Next work items
 
@@ -24,4 +34,4 @@ Legend: **not started**, **in development**, **implemented (CI-tested)**, **plan
 3. Syscall coverage: clock_gettime/gettimeofday, sigaction/sigprocmask,
    getdirentries64/opendir, fcntl, ioctl, poll/select, unlinkat/renameat.
 4. Threading: pthread shims mapped to host pthreads; TLS (TPIDRRO_EL0).
-5. ObjC runtime + minimal Foundation in-tree (from-scratch, no upstream); remaining: protocols, associated objects, blocks, `@throw` unwinding, stack-passed NSLog varargs, thread-safe weak refs.
+5. ObjC runtime + minimal Foundation in-tree (from-scratch, no upstream): @property synthesis, blocks, protocols, associated objects, NSMutableString, stack-passed varargs and register_image landed; remaining: `@throw` unwinding, guest block copy/dispose helpers.

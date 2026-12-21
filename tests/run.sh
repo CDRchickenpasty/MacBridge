@@ -22,7 +22,7 @@ build() {
       "$HERE/src/macho.c" "$HERE/src/dyld.c" "$HERE/src/shims.c" \
       "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \
       "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \
-      "$HERE/src/thread.c" "$HERE/src/tls.c" "$HERE/src/mach_ipc.c" "$HERE/src/cf/cf_string.c" "$HERE/src/cf/cf_array.c" "$HERE/src/cf/cf_dictionary.c" "$HERE/src/cf/cf_runloop.c" "$HERE/src/cf/cf_bundle.c" "$HERE/src/cf/cf_bplist.c" "$HERE/src/appkit/ns_application.c" "$HERE/src/appkit/ns_window.c" "$HERE/src/appkit/ns_view.c" "$HERE/src/appkit/ns_responder.c" "$HERE/src/appkit/ns_event.c" "$HERE/src/appkit/ns_object_stub.c" "$HERE/src/appkit/x11_backend.c" "$HERE/src/appkit/ns_objc_bridge.c" "$HERE/src/app_bundle.c" "$HERE/src/main.c" -lm -lX11 \
+      "$HERE/src/thread.c" "$HERE/src/tls.c" "$HERE/src/mach_ipc.c" "$HERE/src/cf/cf_string.c" "$HERE/src/cf/cf_array.c" "$HERE/src/cf/cf_dictionary.c" "$HERE/src/cf/cf_runloop.c" "$HERE/src/cf/cf_bundle.c" "$HERE/src/cf/cf_bplist.c" "$HERE/src/appkit/ns_application.c" "$HERE/src/appkit/ns_window.c" "$HERE/src/appkit/ns_view.c" "$HERE/src/appkit/ns_responder.c" "$HERE/src/appkit/ns_event.c" "$HERE/src/appkit/ns_object_stub.c" "$HERE/src/appkit/x11_backend.c" "$HERE/src/appkit/ns_objc_bridge.c" "$HERE/src/app_bundle.c" "$HERE/src/appkit/ns_appkit_classes.c" "$HERE/src/appkit/ns_objc_bridge_returns.c" "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" "$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" "$HERE/src/ct/ct_glyphs.c" "$HERE/src/main.c" -lm -lX11 \
       || return 1
   return 0
 }
@@ -196,6 +196,36 @@ if is_x86_64; then
     skip "agent C ObjC/Foundation tests (clang/ld64.lld not installed)"
   fi
 
+  # ---- agent H: Foundation I/O and serialization ObjC guest tests
+  # run-agent-h.sh emits one RESULT line per test:
+  #   RESULT <name> PASS|FAIL interp=<rc> jit=<rc> eq=yes|no marker=yes|no
+  # The hook turns each PASS into one PASS check plus one
+  # "PASS: JIT differential <name> == interpreter" comparison.
+  if command -v clang >/dev/null 2>&1 && command -v ld64.lld >/dev/null 2>&1; then
+    ALOG="$BUILD/agent-h.log"
+    bash "$HERE/tests/programs/agent-h/run-agent-h.sh" > "$ALOG" 2>&1
+    ah_seen=0
+    while read -r ah_tag ah_name ah_status ah_rest; do
+      [[ "$ah_tag" == "RESULT" ]] || continue
+      ah_seen=$((ah_seen + 1))
+      if [[ "$ah_status" == "PASS" && "$ah_rest" == *"eq=yes"* ]]; then
+        ok "agent H: $ah_name (interpreter == JIT, rc=0)"
+        ok "JIT differential $ah_name == interpreter"
+      else
+        bad "agent H: $ah_name ($ah_rest)"
+        bad "JIT differential $ah_name == interpreter"
+      fi
+    done < <(grep '^RESULT ' "$ALOG")
+    if [[ $ah_seen == 0 ]]; then
+      bad "agent H Foundation I/O suite (no results; see build/agent-h.log)"
+      tail -30 "$ALOG"
+    elif ! grep -q '^agent-h: Passed: .*Failed: 0' "$ALOG"; then
+      tail -30 "$ALOG"
+    fi
+  else
+    skip "agent H Foundation I/O tests (clang/ld64.lld not installed)"
+  fi
+
   # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)
   if command -v "${CLANG:-clang}" >/dev/null 2>&1 && command -v "${LD64_LLD:-ld64.lld}" >/dev/null 2>&1; then
     if bash "$HERE/scripts/build-clang-programs.sh" "$FIX/clang" >/dev/null 2>"$FIX/clang-build.log"; then
@@ -247,7 +277,8 @@ if is_x86_64; then
 
   # ---- Agent A: threading, TLS and local Mach IPC guest binaries.
   for t in agent-a-pthread-basic agent-a-tls agent-a-mach-port \
-           agent-a-mach-errors; do
+           agent-a-mach-errors agent-a-mach-rights \
+           agent-a-jit-threads; do
     if [[ -x "$FIX/clang/$t-O2" ]]; then
       run_expect "$t-O2 interpreter exits 0" 0 "$FIX/clang/$t-O2"
       out=$(env -u MB_NO_JIT MB_JIT=1 "$BIN" "$FIX/clang/$t-O2" 2>&1); rc=$?
@@ -364,7 +395,11 @@ fi
          "$HERE/src/appkit/ns_view.c" "$HERE/src/appkit/ns_responder.c" \
          "$HERE/src/appkit/ns_event.c" "$HERE/src/appkit/ns_object_stub.c" \
          "$HERE/src/appkit/x11_backend.c" \
-         "$HERE/src/appkit/ns_objc_bridge.c" "$HERE/src/app_bundle.c" \
+         "$HERE/src/appkit/ns_objc_bridge.c" "$HERE/src/appkit/ns_appkit_classes.c" "$HERE/src/appkit/ns_objc_bridge_returns.c" "$HERE/src/app_bundle.c" \
+         "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \
+         "$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" \
+         "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \
+         "$HERE/src/ct/ct_glyphs.c" \
          -lm -lX11 2>"$BUILD/objc-bridge-build.log"; then
       if timeout 10 "$BUILD/objc-bridge-test" >"$BUILD/objc-bridge.log" 2>&1; then
         ok "ObjC bridge: delegate callbacks + NSString via AppKit"
@@ -376,6 +411,141 @@ fi
       bad "ObjC bridge host check build (see build/objc-bridge-build.log)"
       tail -20 "$BUILD/objc-bridge-build.log"
     fi
+  fi
+
+  # ---- agent D ObjC dispatch tests + ObjCApp (X11 + Xvfb)
+  if [[ ${MB_APPKIT_TESTS:-0} == 1 && ${MB_OBJC_TESTS:-1} != 0 ]]; then
+    if ! is_x86_64; then
+      bad "agent-d ObjC tests require an x86_64 host"
+    elif ! command -v clang >/dev/null 2>&1 || ! command -v ld64.lld >/dev/null 2>&1; then
+      skip "agent-d ObjC tests (clang/ld64.lld not installed)"
+    else
+      if bash "$HERE/tests/programs/agent-d/build-objc-tests.sh" \
+           >"$BUILD/agent-d-objc-tests-build.log" 2>&1; then
+        ok "build agent-d ObjC dispatch tests"
+      else
+        bad "build agent-d ObjC dispatch tests (see build/agent-d-objc-tests-build.log)"
+        tail -20 "$BUILD/agent-d-objc-tests-build.log"
+      fi
+      if bash "$HERE/tests/programs/agent-d/build-objc-app.sh" \
+           >"$BUILD/agent-d-objc-app-build.log" 2>&1; then
+        ok "build ObjCApp.app"
+      else
+        bad "build ObjCApp.app (see build/agent-d-objc-app-build.log)"
+        tail -20 "$BUILD/agent-d-objc-app-build.log"
+      fi
+      for t in agent-d-foundation-dispatch agent-d-appkit-dispatch \
+               agent-d-super-init; do
+        BIN_T="$FIX/agent-d/objc/$t"
+        if [[ ! -x "$BIN_T" ]]; then
+          bad "agent-d ObjC test missing: $BIN_T"
+          continue
+        fi
+        out0=$(MB_JIT=0 "$BIN" "$BIN_T" 2>&1); rc0=$?
+        out1=$(env -u MB_NO_JIT MB_JIT=1 "$BIN" "$BIN_T" 2>&1); rc1=$?
+        if [[ $rc0 == 0 && $out0 == *"OK $t"* ]]; then
+          ok "$t interpreter"
+        else
+          bad "$t interpreter (rc=$rc0): $out0"
+        fi
+        if [[ $rc1 == 0 && $out0 == "$out1" ]]; then
+          ok "JIT differential $t == interpreter"
+        else
+          bad "JIT differential $t: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
+        fi
+      done
+      started_xvfb=0
+      XVFB_PID=
+      if [[ -z ${DISPLAY:-} ]] || ! xdpyinfo >/dev/null 2>&1; then
+        if command -v Xvfb >/dev/null 2>&1; then
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >"$BUILD/xvfb.log" 2>&1 &
+          XVFB_PID=$!
+          started_xvfb=1
+          export DISPLAY=:99
+          for _ in $(seq 1 50); do
+            xdpyinfo >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+        fi
+      fi
+      if [[ -z ${DISPLAY:-} ]] || ! xdpyinfo >/dev/null 2>&1; then
+        bad "agent-d ObjCApp: X11 display unavailable (Xvfb guard)"
+      else
+        APP="$HERE/tests/programs/agent-d/ObjCApp.app"
+        if [[ ! -x "$APP/Contents/MacOS/ObjCApp" ]]; then
+          bad "ObjCApp.app missing: $APP"
+        else
+          out0=$(timeout 5 env MB_APPKIT_REQUIRE_X11=1 \
+                   MB_APPKIT_AUTOTERMINATE_MS=500 MB_APPKIT_TRACE=1 \
+                   "$BIN" "$APP" 2>&1); rc0=$?
+          out1=$(timeout 5 env MB_APPKIT_REQUIRE_X11=1 \
+                   MB_APPKIT_AUTOTERMINATE_MS=500 MB_APPKIT_TRACE=1 MB_JIT=1 \
+                   "$BIN" "$APP" 2>&1); rc1=$?
+          if [[ $rc0 == 0 && $out0 == *"title=ObjCApp"* && \
+                $out0 == *"Hello World"* && $out0 == *"terminate source=timer"* ]]; then
+            ok "ObjCApp shows Hello World and exits 0 (interp)"
+          else
+            bad "ObjCApp interp (rc=$rc0): $out0"
+          fi
+          if [[ $rc1 == 0 && $out0 == "$out1" ]]; then
+            ok "JIT differential ObjCApp.app == interpreter"
+          else
+            bad "JIT differential ObjCApp.app: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
+          fi
+        fi
+      fi
+      if [[ $started_xvfb == 1 ]]; then
+        kill "$XVFB_PID" 2>/dev/null || true
+        wait "$XVFB_PID" 2>/dev/null || true
+      fi
+      extra_srcs=()
+      if compgen -G "$HERE/src/cg/*.c" >/dev/null; then
+        extra_srcs+=("$HERE"/src/cg/*.c)
+      fi
+      if compgen -G "$HERE/src/ct/*.c" >/dev/null; then
+        extra_srcs+=("$HERE"/src/ct/*.c)
+      fi
+      if gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
+           -I "$HERE/src" -o "$BUILD/agent-d-imp-returns-test" \
+           "$HERE/tests/programs/agent-d/imp_returns_test.c" \
+           "$HERE/src/macho.c" "$HERE/src/dyld.c" "$HERE/src/shims.c" \
+           "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \
+           "$HERE/src/thread.c" "$HERE/src/tls.c" "$HERE/src/mach_ipc.c" \
+           "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \
+           "$HERE"/src/cf/*.c "$HERE"/src/appkit/*.c \
+           "${extra_srcs[@]}" \
+           "$HERE/src/app_bundle.c" -lm -lX11 \
+           >"$BUILD/agent-d-imp-returns-build.log" 2>&1; then
+        if timeout 10 "$BUILD/agent-d-imp-returns-test" >"$BUILD/agent-d-imp-returns.log" 2>&1; then
+          ok "agent D full IMP returns (int/pointer/double/struct2)"
+        else
+          bad "agent D full IMP returns (see build/agent-d-imp-returns.log)"
+          cat "$BUILD/agent-d-imp-returns.log"
+        fi
+      else
+        bad "agent D full IMP returns build (see build/agent-d-imp-returns-build.log)"
+        tail -20 "$BUILD/agent-d-imp-returns-build.log"
+      fi
+    fi
+  fi
+
+  # ---- agent F: CoreGraphics/software rasterizer + CoreText host checks
+  if gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
+       -o "$BUILD/cg-host-test" \
+       "$HERE/tests/programs/agent-f/cg_host_test.c" \
+       "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \
+       "$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" \
+       "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \
+       "$HERE/src/ct/ct_glyphs.c" -lm 2>"$BUILD/cg-host-build.log"; then
+    if timeout 10 "$BUILD/cg-host-test" >"$BUILD/cg-host.log" 2>&1; then
+      ok "CoreGraphics/CT host pixel checks"
+    else
+      bad "CoreGraphics/CT host checks (see build/cg-host.log)"
+      tail -30 "$BUILD/cg-host.log"
+    fi
+  else
+    bad "CoreGraphics/CT host check build (see build/cg-host-build.log)"
+    tail -30 "$BUILD/cg-host-build.log"
   fi
 
 echo
