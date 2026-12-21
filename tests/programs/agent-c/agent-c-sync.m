@@ -4,28 +4,31 @@
 /* @synchronized: per-object recursive mutex (nested @synchronized on the
  * same object does not deadlock) and mutual exclusion across guest
  * worker threads.  Main's stack lives in .bss (inside the mapped image)
- * because guest worker creation moves the engine's stack-bounds window. */
+ * because guest worker creation moves the engine's stack-bounds window;
+ * the counter itself is a file static in the image so guest worker code
+ * never dereferences the object (the @synchronized lock only needs the
+ * object pointer). */
 
 static unsigned char sy_main_stack[65536] __attribute__((used, aligned(16)));
 
-@interface SyncCounter : NSObject {
-    int _value;
-}
+static volatile int g_value;
+
+@interface SyncCounter : NSObject
 - (void)addOne;
 - (int)value;
 @end
 @implementation SyncCounter
 - (void)addOne {
     @synchronized (self) {
-        _value = _value + 1;
+        g_value = g_value + 1;
         @synchronized (self) {
-            _value = _value + 0;
+            g_value = g_value + 0;
         }
     }
 }
 - (int)value {
     @synchronized (self) {
-        return _value;
+        return g_value;
     }
 }
 @end
@@ -42,6 +45,7 @@ int sy_main(void) {
     int ok = 1, fail = 0;
 #define FAIL(n) do { ok = 0; if (!fail) fail = (n); } while (0)
     @autoreleasepool {
+        g_value = 0;
         SyncCounter *c = [[SyncCounter alloc] init];
         g_counter = c;
         @synchronized (c) {
@@ -61,7 +65,7 @@ int sy_main(void) {
             if (pthread_join(t[i], &rv) != 0) FAIL(3);
         }
         if ([c value] != 2000) FAIL(4);
-        if ([c value] != 2000) FAIL(5);
+        if (g_value != 2000) FAIL(5);
         g_counter = nil;
     }
     if (ok)

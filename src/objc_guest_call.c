@@ -284,7 +284,11 @@ int mb_objc_guest_call(uint64_t fn, uint64_t x0, uint64_t x1, uint64_t x2,
         fprintf(stderr, "mb-objc: guest call 0x%llx failed: %s\n",
                 (unsigned long long)fn, err[0] ? err : "engine error");
     }
-    free(segs);
+    /* A nested guest call made while this image was active reallocs the
+     * segment array (mb_gcall_cover_stacks adds the caller stack as an
+     * OSTK segment to every active image), so free the current pointer,
+     * not the original allocation (which realloc already released). */
+    free(fake.segs ? fake.segs : segs);
     munmap(stub_page, MB_GCALL_PAGE);
     munmap(ret_page, MB_GCALL_PAGE);
     return rc == MB_OK;

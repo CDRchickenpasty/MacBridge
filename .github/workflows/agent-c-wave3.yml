@@ -121,4 +121,12 @@ jobs:
           sed -n '/^===== agent-c failure summary =====$/,/^===== end summary =====$/p' objc-tests.log 2>/dev/null | head -n 260 || true
           echo "===== fail codes and engine errors ====="
           grep -a -n -E "^(FAIL |FAIL:|mb-loader:|mb-objc:|branch to unmapped|load at 0x|store at 0x|pc 0x.* is not|unknown instruction|guest call)" objc-tests.log 2>/dev/null | tail -n 70 || true
+          echo "===== debug: bridging ====="
+          grep -a -A14 '^--- ObjC debug (agent-c-bridging)' objc-tests.log 2>/dev/null | head -n 18 || true
+          echo "===== debug: struct-property ====="
+          grep -a -A14 '^--- ObjC debug (agent-c-struct-property)' objc-tests.log 2>/dev/null | head -n 18 || true
+          echo "===== debug: sync ====="
+          grep -a -A14 '^--- ObjC debug (agent-c-sync)' objc-tests.log 2>/dev/null | head -n 18 || true
+          echo "===== debug: proxy ====="
+          grep -a -A14 '^--- ObjC debug (agent-c-proxy)' objc-tests.log 2>/dev/null | head -n 18 || true
           exit 0

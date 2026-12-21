@@ -82,21 +82,24 @@ static void mb_br_cache_add(void *ns, CFTypeRef cf) {
 
 int mb_objc_bridge_is_cf(const void *obj) {
     if (!obj) return 0;
-    if (mb_nsstring_is_obj((void *)obj) || mb_nsarray_is_obj((void *)obj) ||
-        mb_nsdictionary_is_obj((void *)obj) ||
-        mb_nsnumber_is_obj((void *)obj) || mb_nsdata_is_obj((void *)obj))
-        return 0;
-    return CFGetTypeID((CFTypeRef)obj) != 0;
+    /* A real CF object carries the CF header magic at offset 0; check it
+     * first so an NS class walk never treats that header as an isa. */
+    if (CFGetTypeID((CFTypeRef)obj) != 0) return 1;
+    return 0;
 }
 
 CFTypeID mb_objc_bridge_get_type_id(const void *obj) {
     if (!obj) return 0;
+    /* Real CF object (header magic valid): its CF type ID directly.
+     * Otherwise the object is an NS class-cluster instance. */
+    CFTypeID cft = CFGetTypeID((CFTypeRef)obj);
+    if (cft) return cft;
     if (mb_nsstring_is_obj((void *)obj)) return CFStringGetTypeID();
     if (mb_nsarray_is_obj((void *)obj)) return CFArrayGetTypeID();
     if (mb_nsdictionary_is_obj((void *)obj)) return CFDictionaryGetTypeID();
     if (mb_nsnumber_is_obj((void *)obj)) return CFNumberGetTypeID();
     if (mb_nsdata_is_obj((void *)obj)) return CFDataGetTypeID();
-    return CFGetTypeID((CFTypeRef)obj);
+    return 0;
 }
 
 static CFTypeRef mb_br_string_to_cf(void *obj) {
