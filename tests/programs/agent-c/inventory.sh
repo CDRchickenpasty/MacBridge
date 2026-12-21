@@ -3,13 +3,14 @@
 # @property, blocks, @protocol, associated objects and variadic calls.
 #
 # Compiles small probe translation units with the same flags as
-# run-agent-c.sh and prints the Objective-C metadata, undefined symbols,
-# ObjC sections and the varargs call sequence so the runtime design
-# (protocol_t layout, block ABI, property metadata, __NSLog call shape) is
-# based on measured output rather than assumptions.
+# run-agent-c.sh and prints a compact digest of the Objective-C metadata,
+# undefined symbols, ObjC sections and the varargs/block code shapes so the
+# DC-E1..DC-E5 design is based on measured output.  INVENTORY_FULL=1 prints
+# the full llvm-objdump --objc-meta-data dumps as well.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLANG="${CLANG:-clang}"
+FULL="${INVENTORY_FULL:-0}"
 TARGET=(--target=arm64-apple-macos11)
 CFLAGS=(-O0 -fobjc-arc -fobjc-exceptions -fno-constant-cfstrings
         -fobjc-runtime=macosx-11.0 -fblocks -fno-stack-protector
@@ -17,7 +18,7 @@ CFLAGS=(-O0 -fobjc-arc -fobjc-exceptions -fno-constant-cfstrings
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-section() { echo; echo "===== $* ====="; }
+section() { echo; echo "== $* =="; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 # ---------------------------------------------------------------- probes
@@ -112,6 +113,8 @@ __attribute__((objc_root_class))
 @interface NSString : NSObject
 + (instancetype)stringWithFormat:(NSString *)fmt, ...;
 @end
+@interface NSConstantString : NSString
+@end
 extern void NSLog(NSString *fmt, ...);
 int test_varargs(NSString *s) {
     NSLog(@"int %d obj %@ str %s dbl %.2f", 7, s, "x", 1.5);
@@ -121,49 +124,59 @@ int test_varargs(NSString *s) {
 EOF
 
 for name in props blocks protocol assoc varargs; do
-  section "compile $name.m"
-  if ! "$CLANG" "${TARGET[@]}" "${CFLAGS[@]}" -c "$TMP/$name.m" -o "$TMP/$name.o" 2>&1; then
-    echo "inventory: compile failed for $name.m"
+  echo
+  if ! "$CLANG" "${TARGET[@]}" "${CFLAGS[@]}" -c "$TMP/$name.m" -o "$TMP/$name.o" 2>"$TMP/$name.log"; then
+    echo "== $name: COMPILE FAILED =="
+    sed -n '1,12p' "$TMP/$name.log"
     continue
   fi
-  echo "ok: $TMP/$name.o"
-
-  section "$name: undefined symbols (llvm-nm -u)"
-  if have llvm-nm; then llvm-nm -u "$TMP/$name.o"; else echo "(llvm-nm missing)"; fi
-
-  section "$name: objc sections (llvm-objdump -h)"
-  if have llvm-objdump; then
-    llvm-objdump -h "$TMP/$name.o" | grep -E '__objc|__data|__cfstring|__text' || true
-  else
-    echo "(llvm-objdump missing)"
-  fi
-
-  section "$name: Objective-C metadata (llvm-objdump --macho --objc-meta-data)"
-  if have llvm-objdump; then
-    llvm-objdump --macho --objc-meta-data "$TMP/$name.o" 2>&1 | head -80
-  fi
-
-  section "$name: defined ObjC symbols (llvm-nm -n)"
-  if have llvm-nm; then
-    llvm-nm -n "$TMP/$name.o" | grep -E 'OBJC|block|Block|PROTOCOL|PROP' | head -40 || true
-  fi
 done
+
+# ---------------------------------------------------------------- digest
+section "props: undefined symbols (llvm-nm -u props.o)"
+have llvm-nm && llvm-nm -u "$TMP/props.o" 2>/dev/null | head -30
+
+section "props: property metadata (llvm-objdump --objc-meta-data)"
+if have llvm-objdump && [ -f "$TMP/props.o" ]; then
+  llvm-objdump --macho --objc-meta-data "$TMP/props.o" 2>/dev/null |
+    grep -E 'PROP_LIST|PROP_PROTO|Base Properties|Name|Attributes|property|0x.*0x' |
+    head -14
+  if [ "$FULL" = 1 ]; then
+    llvm-objdump --macho --objc-meta-data "$TMP/props.o" 2>/dev/null | head -120
+  fi
+fi
+
+section "blocks: undefined symbols and block symbols (llvm-nm)"
+have llvm-nm && llvm-nm -u "$TMP/blocks.o" 2>/dev/null | head -20
+have llvm-nm && llvm-nm -n "$TMP/blocks.o" 2>/dev/null |
+  grep -E 'block|Block|NSConcrete|BYREF' | head -14
+
+section "blocks: descriptor data and relocations"
+if have llvm-objdump && [ -f "$TMP/blocks.o" ]; then
+  llvm-objdump -s -j __DATA,__data "$TMP/blocks.o" 2>/dev/null | head -14
+  llvm-objdump --macho --reloc "$TMP/blocks.o" 2>/dev/null | head -22
+fi
+
+section "assoc: undefined symbols (llvm-nm -u assoc.o)"
+have llvm-nm && llvm-nm -u "$TMP/assoc.o" 2>/dev/null | head -10
+
+section "protocol: undefined symbols and protocol symbols (llvm-nm)"
+have llvm-nm && llvm-nm -u "$TMP/protocol.o" 2>/dev/null | head -14
+have llvm-nm && llvm-nm -n "$TMP/protocol.o" 2>/dev/null |
+  grep -E 'PROTOCOL|MY_PROTO|PROP' | head -14
+
+section "protocol: protocol_t dump (llvm-objdump --objc-meta-data)"
+if have llvm-objdump && [ -f "$TMP/protocol.o" ]; then
+  llvm-objdump --macho --objc-meta-data "$TMP/protocol.o" 2>/dev/null | head -48
+fi
+
+section "varargs: undefined symbols (llvm-nm -u varargs.o)"
+have llvm-nm && llvm-nm -u "$TMP/varargs.o" 2>/dev/null | head -10
 
 section "varargs: test_varargs disassembly"
 if have llvm-objdump && [ -f "$TMP/varargs.o" ]; then
   llvm-objdump -d --no-show-raw-insn \
-    --disassemble-symbols=test_varargs "$TMP/varargs.o" 2>&1 | head -60
-fi
-
-section "blocks: test_blocks disassembly"
-if have llvm-objdump && [ -f "$TMP/blocks.o" ]; then
-  llvm-objdump -d --no-show-raw-insn \
-    --disassemble-symbols=test_blocks "$TMP/blocks.o" 2>&1 | head -80
-fi
-
-section "blocks: relocations"
-if have llvm-objdump && [ -f "$TMP/blocks.o" ]; then
-  llvm-objdump --macho --reloc "$TMP/blocks.o" 2>&1 | head -60
+    --disassemble-symbols=test_varargs "$TMP/varargs.o" 2>/dev/null | head -40
 fi
 
 echo
