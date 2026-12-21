@@ -584,6 +584,13 @@ static int do_branch(a64_cpu_t *c, uint64_t target, int link, uint64_t lr) {
     }
     uint64_t args[6] = { c->x[0], c->x[1], c->x[2], c->x[3], c->x[4], c->x[5] };
     uint64_t ret = 0;
+    {
+        /* agent C: publish the caller SP for stack-passed varargs
+         * (direct _NSLog calls); weak so trees without the ObjC
+         * runtime still link. */
+        extern void mb_shim_enter(uint64_t) __attribute__((weak));
+        if (mb_shim_enter) mb_shim_enter(c->sp);
+    }
     if (!mb_shim_call((void *)(uintptr_t)target, args, &ret)) {
         a64_error(c, "branch to unmapped address 0x%llx (not guest code or a libSystem shim)",
                   (unsigned long long)target);

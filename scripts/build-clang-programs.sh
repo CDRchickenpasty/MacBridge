@@ -54,6 +54,9 @@ while read -r base opts; do
   if [ ! -f "$src" ] && [ -f "$HERE/tests/programs/agent-a/$base.c" ]; then
     src="$HERE/tests/programs/agent-a/$base.c"
   fi
+  if [ ! -f "$src" ] && [ -f "$HERE/tests/programs/agent-f/$base.c" ]; then
+    src="$HERE/tests/programs/agent-f/$base.c"
+  fi
   if [ ! -f "$src" ]; then
     record_fail "$base (no source $src)"
     continue

@@ -18,3 +18,17 @@ agent-a-mach-errors   O2
 
 # Agent D: CoreFoundation/AppKit guest ARM64 programs.
 cf_core O2
+agent-a-mach-rights   O2
+agent-a-jit-threads   O2
+
+# Agent F: CoreGraphics/CoreText guest ARM64 programs.
+agent-f-cg-rect O2
+agent-f-cg-line O2
+agent-f-cg-bezier O2
+agent-f-cg-fill-stroke O2
+agent-f-cg-alpha O2
+agent-f-cg-image O2
+agent-f-ct-text O2
+agent-f-ct-measure O2
+
+# Agent H: Foundation I/O + serialization ObjC tests run via tests/programs/agent-h/run-agent-h.sh (not built by build-clang-programs.sh).

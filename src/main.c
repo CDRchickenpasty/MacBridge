@@ -27,6 +27,7 @@
 #include "shims.h"
 #include "mb_app_bundle.h"
 #include "mb_appkit.h"
+#include "mb_app_bundle.h"
 #include "arm64.h"
 #include "mb_objc.h"
 

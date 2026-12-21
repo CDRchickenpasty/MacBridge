@@ -124,6 +124,129 @@ unimplemented in-scope AppKit APIs are documented exceptions, not no-ops.
 See tests/programs/agent-d/DESIGN.md for the ABI, stub registry and
 registration blocks.
 
+## Objective-C language gaps (agent C)
+
+- `@property`: clang-emitted accessors (nonatomic/atomic, strong/copy/weak/
+  assign, readonly, `getter=`/`setter=`, custom names) run through
+  `objc_getProperty*`/`objc_setProperty*`; accessors missing from the
+  method list (e.g. `@dynamic` or a property with no IMPs) are synthesized
+  during class registration from `property_list_t` into the class info
+  (`objc_properties.c`), keyed by (class, selector).  The ivar is located
+  through `V<ivar>` or the default `_<name>`; without an ivar the property
+  is not synthesized (normal nil/0 lookup).  Struct/union/array/vector
+  properties are not synthesized.  ARC `.cxx_destruct` runs from the
+  dealloc hook before the object is destroyed, releasing strong/weak ivars.
+- Blocks (`objc_blocks.c`): `NSConcreteStackBlock` /
+  `NSConcreteMallocBlock` / `NSConcreteGlobalBlock` host classes (NSObject
+  roots), `_Block_copy`/`_Block_release` and
+  `_Block_object_assign`/`_Block_object_dispose`.  Heap block refcounts
+  live in the runtime refcount table so `objc_retain`/`objc_release` and
+  `_Block_copy`/`_Block_release` agree; `objc_retainBlock` copies stack
+  blocks.  Guest copy/dispose helpers cannot be re-entered from host C
+  (the ARM64 engine moves its global stack window), so `_Block_copy`
+  moves `__block` byrefs to the guest arena itself (updating the stack
+  byref's forwarding pointer), copies captured stack blocks and retains
+  captured guest-arena objects; retained captures are released from the
+  destroy path.  Byref keep/destroy helpers are a documented gap.
+- Protocols (`objc_protocol.c`): `protocol_t` structs are registered with
+  the host `Protocol` class as isa, adopted protocols are walked for
+  `protocol_conformsToProtocol`, `class_conformsToProtocol` walks the
+  superclass `baseProtocols` lists, `object_conformsToProtocol` handles
+  class objects, and `protocol_getMethodDescription` searches the
+  required/optional instance/class method lists (the types word is the
+  single-x0 shim-call gap).
+- Associated objects (`objc_assoc.c`): retain/copy/assign policies,
+  serialised by the runtime mutex, dropped from the destroy path
+  (`mb_objc_assoc_remove_all`); retain/copy/release happen outside the
+  lock.
+- Image registration: `mb_objc_register_image(handle_or_img)` is exported
+  in `mb_objc.h` (`objc_class_register.c`); NULL is the main image, an
+  `mb_image_t *` / dlopen handle is read strictly per handle through
+  `mb_dyld_objc_sections`/`mb_dyld_get_section` (no fallback to the main
+  image), and registration walks protocols -> selrefs -> classes
+  (superclass-first) -> categories -> queued `+load` (append).  It is
+  idempotent per handle and per classlist address.
+- Varargs: `stringWithFormat:` and `NSLog` use a unified 8-byte stack-slot
+  formatter (`mb_format_build_slots`) reading the caller SP published by
+  the dispatch stub; test binaries route `_NSLog` through a guest
+  trampoline in `objc_msgsend_stub.S`, and the registration script adds a
+  weak `mb_shim_enter(c->sp)` hook in `src/arm64.c` `do_branch` for direct
+  `_NSLog` calls in real apps.
+- `NSMutableString` (`src/foundation/ns_mutable_string.c`) shares the
+  NSString prefix layout, with buffers in the guest arena.
+- Thread safety: weak/refcount tables use the `mb_thread.h` mutex;
+  `objc_loadWeakRetained` retains under the lock
+  (`mb_objc_retain_locked`) so a concurrent last release cannot free the
+  object first.
+- Arena-bounded buffers: objects and guest-visible buffers (strings, NSData
+  bytes, ivar storage, `class_copyPropertyList` arrays) are bump-allocated
+  from the runtime guest arena; arena slots are not reclaimed until process
+  exit, and the registration script's `shim_free` hook skips arena pointers
+  so host `free` is never called on them.
+
+## Objective-C Cocoa classes, IMP returns and ObjCApp (agent D)
+
+`src/objc_headers/` carries handwritten minimal `@interface` headers for
+the Foundation and AppKit subset (no Apple SDK header text); guest ObjC
+sources compile with `-I src/objc_headers`. `src/objc_class_bridge.c`
+registers the AppKit classes through the runtime class-pair API
+(`objc_allocateClassPair` + per-method add + `objc_registerClassPair`,
+DD-E1 a) and re-registers the Foundation classes idempotently via the
+runtime's existing registry hook; no duplicate class pairs and no C runtime
+file edited. ObjC AppKit objects are thin wrappers with `isa` at offset 0
+and the existing C object pointer behind it (`{void *isa; struct
+mb_nswindow *window;}` etc.), so the C-shim TestApp stays byte-for-byte
+unchanged; wrapper size is checked against `class_getInstanceSize(super)`
+at class creation. `src/appkit/ns_objc_bridge_returns.c` replaces the
+low-byte guest IMP capture with full 64-bit return capture (x0, x1, v0;
+typed helpers; synthetic guest RX stub + RW result slot) and keeps the
+original outer guest stack bounds across nested re-entry. Guest ObjC
+`ObjCApp.app` (`tests/programs/agent-d/ObjCApp.app`) runs
+`NSApplicationDelegate` + `NSWindow` + `NSTextField` with
+`[NSString stringWithFormat:]`, timer/Cmd-Q termination under Xvfb; its
+trace is identical in interpreter and JIT. Gaps (not claimed): `@property`
+accessor synthesis (manual `_window`/`@dynamic`), NSEvent ObjC dispatch
+(C accessors remain), multi-level `[super init]` `super2` recursion in
+agent C's `objc_msgSendSuper2`, >16-byte struct returns (x8), HFA returns
+beyond v0 and `long double`; see
+`tests/programs/agent-d/OBJC_COCOA_DESIGN.md`.
+
+## Software CoreGraphics and minimal CoreText (agent F)
+
+`src/cg/` is a from-scratch RGBA8888 software rasterizer: `cg_context.c`
+(bitmap context lifecycle/state, immediate rect fill/clear, source-over
+blending, present hook), `cg_path.c` (move/line/cubic bezier with 0.25 px
+flattening, non-zero scanline fill, round stroke expansion, rect stroke),
+`cg_color.c` (CGColor) and `cg_image.c` (own RGBA image copy and
+nearest-neighbor draw). `src/ct/` adds `ct_font.c` (CGFont/CTFont),
+`ct_line.c` (UTF-8 decoding, CTLine, bitmap draw, typographic bounds) and
+`ct_glyphs.c` (built-in 5x7 ASCII glyph table; non-ASCII/invalid UTF-8 maps
+to '?'). Geometry uses CG user space (bottom-left, +y up); pixel storage is
+premultiplied RGBA8888 with row 0 at the top. All CGFloat-valued arguments
+are pointer-form because the guest shim dispatch forwards only x0..x5/RAX.
+`mb_cg.h` and `mb_ct.h` publish the contracts and shim tables; the present
+hook (`mb_cg_present_hook_t`, `mb_cg_present`) is the integration point for
+agent D's X11 backend when it draws a CG-backed view. No CoreAnimation,
+Metal, Quartz, ICC/CMYK, compressed images, font shaping or anti-aliased
+coverage are claimed. See tests/programs/agent-f/DESIGN.md.
+
+## Foundation I/O and serialization (agent H)
+
+`src/mb_foundation_io.h` and `src/foundation/ns_file_manager.c`, `ns_url.c`,
+`ns_plist.c`, `ns_json.c`, `ns_user_defaults.c`, `ns_bundle.c`, `ns_date.c`,
+`ns_regex.c` add NSFileManager, file NSURL, NSData file operations,
+NSPropertyListSerialization (XML + bplist00 parse via agent D's
+CFBinaryPListCreate and a bplist00 emitter), NSJSONSerialization + NSNull,
+NSUserDefaults persistence, minimal NSBundle, NSDate and POSIX
+NSRegularExpression.  Classes register through the objc_internal.h host-class
+path available on main; guest `_OBJC_CLASS_$_` imports resolve through
+`mb_foundation_io_lookup_symbol` (registration wires it into mb_shim_lookup
+and calls mb_foundation_io_init from mb_shims_init).  Guest-visible buffers
+use mb_objc_guest_alloc.  Tests live in `tests/programs/agent-h/` with
+`run-agent-h.sh` and idempotent registration in `apply_registration.py`; see
+its DESIGN.md for the approved DH-E1..DH-E6 scope and known gaps.  No
+existing Foundation or CF file is edited.
+
 ## Design rules
 
 - Target is Apple Silicon binaries only; x86-64 Mach-O is out of scope and
@@ -134,3 +257,41 @@ registration blocks.
   required; userspace CPU translation is core.
 - All modern distro packaging shares the same core; distro detection only
   selects package installation commands.
+
+## Threading, TLS and local Mach IPC (agent A)
+
+`src/thread.c` wraps host pthreads for the Darwin `pthread_*` surface
+(Darwin arm64 opaque object sizes, static/zero initialisers lazily
+initialised, one process-local registry lock). Spawned guest threads run
+their ARM64 start routine through `mb_a64_run()` with a private image copy
+whose synthetic segments (`__MB_STACK`, `__MB_STUB`) keep the worker
+stack, TLV area and trampoline valid for `mem_ok()` and capture the full
+64-bit return value (DA1 option c). `src/tls.c` holds the per-thread
+Darwin TLV/TLS state.
+
+`src/mach_ipc.c` is the DA2(b) local-port bridge: a 64-entry
+process-local port table under one lock, an AF_UNIX SOCK_DGRAM socketpair
+per port, inline payload, reply ports and per-name SEND/RECEIVE/SEND_ONCE
+right refcounts. `mach_port_mod_refs` adds/releases rights; msgh_bits
+type names are validated on send, MOVE_*/COPY_*/MAKE_* dispositions
+adjust counts, and the reply-port disposition is reported in the
+received header's bits (DA-E3 option a: rights/refcounts only).
+
+The x86-64 JIT in `src/arm64.c` is shared by all guest threads: one
+global JIT lock (DA-E1 option a) serialises block-cache lookup/insert,
+lazy code-cache setup, code-buffer reservation, emission, `mprotect` and
+the published cache stats; generated blocks execute outside the lock and
+the block/fallback counters are atomic. Each cached block owns whole
+fresh pages sealed `PROT_READ|PROT_EXEC` before publication and never
+reopened (DA-E2, W^X).
+
+Known gaps (explicit, not silent): the `macho.c` stack-bounds window
+write in `mb_build_stack()` races when workers start (bypassed by the
+synthetic stack segments); `shims.c` exit globals are unlocked; there is
+no negative JIT block cache (PR #7 unmerged); concurrent receivers on
+one port name race between the peek and the consume; OOL/complex
+messages, cross-process ports and notification ports are deferred
+(DA-E3 option a). Thread-safety is claimed only for the locked JIT paths
+and the locked port table, not globally. The temporary branch-only
+`.github/workflows/agent-a.yml` validation workflow has been removed
+before merge; shared CI is the merge gate.
