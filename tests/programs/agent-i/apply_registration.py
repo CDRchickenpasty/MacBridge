@@ -405,7 +405,7 @@ def main():
     )
     replace_once(
         p("CHANGELOG.md"),
-        "## 0.3.6 (in development)\n\n",
+        "## 0.3.6 (in development)\n",
         "## 0.3.6 (in development)\n\n"
         "- xpc: minimal XPC C API (connections, string/int64/data/array/\n"
         "  dictionary objects, retain/release) plus CFMessagePort local/remote/\n"

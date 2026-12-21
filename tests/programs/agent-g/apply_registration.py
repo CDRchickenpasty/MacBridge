@@ -112,26 +112,44 @@ def main():
 
     # 1. Makefile: compile src/unwind.c into mb-loader (src/objc_exception.c
     # is already matched by the src/objc_*.c wildcard).
-    replace_once(
+    replace_any(
         p("Makefile"),
-        "        $(wildcard src/objc_*.c) $(wildcard src/foundation/*.c)\n"
-        "HDRS := ",
-        "        $(wildcard src/objc_*.c) $(wildcard src/foundation/*.c) \\\n"
-        "        src/unwind.c\n"
-        "HDRS := ",
+        [
+            ("        $(wildcard src/objc_*.c) $(wildcard src/foundation/*.c)\n"
+             "HDRS := ",
+             "        $(wildcard src/objc_*.c) $(wildcard src/foundation/*.c) \\\n"
+             "        src/unwind.c\n"
+             "HDRS := "),
+            ("        $(wildcard src/objc_*.c) $(wildcard src/foundation/*.c) "
+             "$(wildcard src/libdispatch/*.c)\n"
+             "HDRS := ",
+             "        $(wildcard src/objc_*.c) $(wildcard src/foundation/*.c) "
+             "$(wildcard src/libdispatch/*.c) \\\n"
+             "        src/unwind.c\n"
+             "HDRS := "),
+        ],
         "Makefile SRCS src/unwind.c",
     )
 
     # 2. tests/run.sh: build the unwinder into mb-loader and into the host
     # ObjC bridge test (both compile the objc_*.c wildcard, so both need the
     # _Unwind_* symbols from src/unwind.c).
-    replace_once(
+    replace_any(
         p("tests", "run.sh"),
-        '      "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \\\n'
-        '      "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \\\n',
-        '      "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \\\n'
-        '      "$HERE/src/unwind.c" \\\n'
-        '      "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \\\n',
+        [
+            ('      "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \\\n'
+             '      "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \\\n',
+             '      "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \\\n'
+             '      "$HERE/src/unwind.c" \\\n'
+             '      "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \\\n'),
+            ('      "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \\\n'
+             '      "$HERE"/src/libdispatch/*.c \\\n'
+             '      "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \\\n',
+             '      "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \\\n'
+             '      "$HERE"/src/libdispatch/*.c \\\n'
+             '      "$HERE/src/unwind.c" \\\n'
+             '      "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \\\n'),
+        ],
         "tests/run.sh build sources",
     )
     replace_once(
@@ -409,7 +427,7 @@ landing-pad redirect.
 """
     replace_once(
         p("CHANGELOG.md"),
-        "## 0.3.6 (in development)\n\n",
+        "## 0.3.6 (in development)\n",
         "## 0.3.6 (in development)\n\n" + changelog_block,
         "CHANGELOG.md unwinder entry",
     )
