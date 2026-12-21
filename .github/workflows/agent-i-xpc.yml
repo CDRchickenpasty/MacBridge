@@ -1,0 +1,61 @@
+name: Agent I XPC + cross-process IPC
+
+on:
+  push:
+    branches: [feat/agent-i-xpc]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  agent-i-xpc:
+    name: Agent I XPC / CFMessagePort tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install build and test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            make python3 gcc clang lld llvm libc6-dev libx11-dev \
+            xvfb x11-utils ca-certificates >/dev/null
+      - name: Apply agent I registration requests
+        run: |
+          python3 tests/programs/agent-i/apply_registration.py --check . > registration.log
+          cat registration.log
+          python3 tests/programs/agent-i/apply_registration.py . >> registration.log
+          python3 tests/programs/agent-i/apply_registration.py --check . > /tmp/reg-check.log
+          cat /tmp/reg-check.log
+          if grep -q 'would patch' /tmp/reg-check.log; then
+            echo "agent I registration is not idempotent"
+            exit 1
+          fi
+          python3 tests/programs/agent-i/apply_registration.py . > /tmp/reg-apply2.log
+          if grep -q '^patched ' /tmp/reg-apply2.log; then
+            echo "second agent I registration apply changed files"
+            exit 1
+          fi
+      - name: Build loader
+        run: make
+      - name: Run agent I XPC suite (verbose)
+        run: bash tests/programs/agent-i/run-xpc-test.sh 2>&1 | tee agent-i-suite.log
+      - name: Run full loader test suite
+        run: bash tests/run.sh 2>&1 | tee tests.log
+      - name: Verify branch gate counts (>=169 / 54 / 0 fail / 0 skip)
+        run: |
+          awk '/^Passed:/ { complete = ($2 >= 169 && $4 == 0 && $6 == 0) } END { exit !complete }' tests.log
+          test "$(grep -c 'PASS.*JIT differential' tests.log)" -eq 54
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: agent-i-logs
+          path: |
+            registration.log
+            agent-i-suite.log
+            tests.log
+            build/agent-i.log
+            tests/fixtures/agent-i/
+          if-no-files-found: ignore
+          retention-days: 14
