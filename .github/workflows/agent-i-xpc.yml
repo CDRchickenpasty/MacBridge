@@ -38,6 +38,19 @@ jobs:
           fi
       - name: Build loader
         run: make
+      - name: Build AppKit TestApp.app bundle
+        run: bash tests/programs/agent-d/build-test-app.sh
+      - name: Start Xvfb display :99
+        run: |
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp > xvfb.log 2>&1 &
+          echo $! > xvfb.pid
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          echo "MB_APPKIT_TESTS=1" >> "$GITHUB_ENV"
+          for i in $(seq 1 50); do
+            xdpyinfo -display :99 >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          xdpyinfo -display :99 >/dev/null 2>&1 || { echo "error: Xvfb :99 unavailable"; cat xvfb.log; exit 1; }
       - name: Run agent I XPC suite (verbose)
         run: bash tests/programs/agent-i/run-xpc-test.sh 2>&1 | tee agent-i-suite.log
       - name: Run full loader test suite
@@ -55,6 +68,7 @@ jobs:
             registration.log
             agent-i-suite.log
             tests.log
+            xvfb.log
             build/agent-i.log
             tests/fixtures/agent-i/
           if-no-files-found: ignore
