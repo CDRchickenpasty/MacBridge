@@ -15,10 +15,12 @@ when an edit is neither applied nor applicable.
 
 Registration order: F composes after A-D.  Its anchors target the tree at
 045fc0d (A-D registered); in particular the host test block is inserted
-before the final summary, after agent D's AppKit block.  The ci.yml edit is
-additive/non-gating: it only appends this script to the Python syntax list;
-it does not change the clang-arm64 pass/comparison gates, which the
-coordinator updates to the folded integrated totals.
+before the final summary, after agent D's AppKit block.  Wave 3 keeps the
+idempotent anchors and also upgrades the Wave 2 host/ObjC source lists in
+place on 054dec2.  The ci.yml edits are additive/non-gating for syntax
+and fonts, plus the folded Wave 3 current-branch gate (302+20 PASS /
+107+10 comparisons); the Wave 2 pinned-base gate (302/107 on 6914c36) is
+not rewritten.
 """
 import os
 import sys
@@ -402,6 +404,22 @@ def main():
         lambda l: l.startswith("        run: python3 -m py_compile "),
         add_py_compile,
         "ci.yml Python syntax list (additive)",
+    )
+
+    # Wave 3 folded branch gate: 302 + 20 guest PASS and 107 + 10
+    # JIT differential comparisons.  The Wave 2 pinned-base gate on
+    # 6914c36 (302/107) later in the same job is left untouched.
+    replace_once(
+        p(".github", "workflows", "ci.yml"),
+        "          awk '/^Passed:/ { complete = ($2 >= 302 && $4 == 0 && "
+        "$6 == 0) } END { exit !complete }' clang-program-tests.log\n"
+        "          test \"$(grep -c 'PASS.*JIT differential' "
+        "clang-program-tests.log)\" -eq 107\n",
+        "          awk '/^Passed:/ { complete = ($2 >= 322 && $4 == 0 && "
+        "$6 == 0) } END { exit !complete }' clang-program-tests.log\n"
+        "          test \"$(grep -c 'PASS.*JIT differential' "
+        "clang-program-tests.log)\" -eq 117\n",
+        "ci.yml current-branch clang-arm64 Wave 3 gate",
     )
 
     # 7. Docs blocks.

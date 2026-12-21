@@ -199,16 +199,17 @@ void mb_cg_clear_last_error(void);
  * and stays owned by the caller. */
 CGContextRef CGContextCreateWithBitmap(size_t width, size_t height,
                                        size_t bytes_per_row, uint8_t *rgba);
-/* Apple-shaped offscreen bitmap context: bits_per_component must be 8,
- * bytes_per_row 0 selects width*4, space may be NULL or a device RGB
- * space, and bitmap_info must be 0 or 1 (kCGImageAlphaPremultipliedLast).
+/* Offscreen bitmap context (six-word pointer-form shim: device RGB is
+ * implicit).  bits_per_component must be 8, bytes_per_row 0 selects
+ * width*4, and bitmap_info must be 0 or 1 (kCGImageAlphaPremultipliedLast).
  * With data == NULL the context allocates and owns a zeroed buffer;
  * otherwise data is borrowed.  Returns NULL and sets last error on bad
- * arguments. */
+ * arguments.  (The 7-argument Apple spelling with a color-space argument
+ * would exceed the x0..x5 shim; use CGColorSpaceCreateDeviceRGB with
+ * CGColorCreate for RGB colors.) */
 CGContextRef CGBitmapContextCreate(void *data, size_t width, size_t height,
                                    size_t bits_per_component,
                                    size_t bytes_per_row,
-                                   CGColorSpaceRef space,
                                    uint32_t bitmap_info);
 /* Snapshot of the context's pixels as an owned RGBA8888 CGImage (+1), or
  * NULL for a NULL context. */

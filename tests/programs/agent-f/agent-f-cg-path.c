@@ -14,14 +14,14 @@ int main(void) {
 
     CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
     if (!rgb) mb_fail("agent-f-cg-path", 1);
-    CGContextRef ctx = CGBitmapContextCreate(0, 16, 16, 8, 0, rgb, 1);
     CGColorSpaceRelease(rgb);
+    CGContextRef ctx = CGBitmapContextCreate(0, 16, 16, 8, 0, 1);
     if (!ctx) mb_fail("agent-f-cg-path", 2);
     if (CGContextGetPixels(ctx) == 0 || CGContextGetWidth(ctx) != 16 ||
         CGContextGetHeight(ctx) != 16 || CGContextGetBytesPerRow(ctx) != 64)
         mb_fail("agent-f-cg-path", 3);
     af_expect_count("agent-f-cg-path", 4, fb, stride, W, H, 0, 0, 0, 0, 256);
-    if (CGBitmapContextCreate(0, 16, 16, 16, 0, 0, 1) != 0)
+    if (CGBitmapContextCreate(0, 16, 16, 16, 0, 1) != 0)
         mb_fail("agent-f-cg-path", 5);
     if (mb_cg_last_error()[0] == 0) mb_fail("agent-f-cg-path", 6);
 

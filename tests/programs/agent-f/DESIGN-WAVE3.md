@@ -90,7 +90,7 @@ project-owned `src/ct/ct_truetype.c` is used (written for this project).
 A minimal app using Wave 3 features:
 
 ```c
-CGContextRef ctx = CGBitmapContextCreate(NULL, 320, 240, 8, 0, NULL, 1);
+CGContextRef ctx = CGBitmapContextCreate(NULL, 320, 240, 8, 0, 1);
 CGContextSaveGState(ctx);
 CGContextTranslateCTM(ctx, &(CGFloat){ 10 }, &(CGFloat){ 20 });
 CGPathRef clip = CGPathCreateMutable();

@@ -867,7 +867,7 @@ static void test_blend_offscreen_colors(void) {
     if (rgb) CGColorSpaceRelease(rgb);
     if (gray) CGColorSpaceRelease(gray);
 
-    CGContextRef off = CGBitmapContextCreate(NULL, 4, 4, 8, 0, NULL, 1);
+    CGContextRef off = CGBitmapContextCreate(NULL, 4, 4, 8, 0, 1);
     CHECK(off != NULL, "offscreen create");
     if (off) {
         unsigned char *pix = CGContextGetPixels(off);
@@ -891,12 +891,12 @@ static void test_blend_offscreen_colors(void) {
         }
         CGContextRelease(off);
     }
-    CHECK(CGBitmapContextCreate(NULL, 4, 4, 16, 0, NULL, 1) == NULL,
+    CHECK(CGBitmapContextCreate(NULL, 4, 4, 16, 0, 1) == NULL,
           "offscreen bits rejected");
     CHECK(mb_cg_last_error()[0] != '\0', "offscreen error text");
     unsigned char buf[64];
     memset(buf, 0xAA, sizeof(buf));
-    CGContextRef borrowed = CGBitmapContextCreate(buf, 4, 4, 8, 16, NULL, 1);
+    CGContextRef borrowed = CGBitmapContextCreate(buf, 4, 4, 8, 16, 1);
     CHECK(borrowed && CGContextGetPixels(borrowed) == buf &&
           CGContextGetBytesPerRow(borrowed) == 16, "borrowed offscreen");
     if (borrowed) CGContextRelease(borrowed);

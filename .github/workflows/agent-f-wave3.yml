@@ -81,3 +81,59 @@ jobs:
             build/cg-host*.log
             xvfb.log
           retention-days: 14
+
+  fresh-base:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Install toolchain and DejaVu font
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y make python3 gcc clang lld llvm libx11-dev xvfb x11-utils fonts-dejavu-core
+      - name: Re-validate base 054dec2 with Wave 3 registration
+        run: |
+          set +e
+          set -uo pipefail
+          base=$(git rev-parse origin/main)
+          echo "fresh base $base"
+          rm -rf /tmp/mb-fresh && mkdir -p /tmp/mb-fresh
+          git archive "$base" | tar -x -C /tmp/mb-fresh
+          cp -R src/cg src/ct /tmp/mb-fresh/src/
+          cp src/mb_cg.h src/mb_ct.h /tmp/mb-fresh/src/
+          cp -R tests/programs/agent-f /tmp/mb-fresh/tests/programs/
+          cd /tmp/mb-fresh
+          python3 tests/programs/agent-f/apply_registration.py --check . > reg-check1.log
+          python3 tests/programs/agent-f/apply_registration.py . > reg-apply1.log
+          python3 tests/programs/agent-f/apply_registration.py --check . > reg-check2.log
+          if grep -q '^would patch' reg-check2.log; then
+            echo "fresh-base registration not idempotent"; exit 1
+          fi
+          python3 tests/programs/agent-f/apply_registration.py . > reg-apply2.log
+          if grep -q '^patched ' reg-apply2.log; then
+            echo "fresh-base second apply changed files"; exit 1
+          fi
+          bash tests/programs/agent-d/build-objc-app.sh
+          bash tests/programs/agent-d/build-objc-tests.sh
+          bash tests/programs/agent-d/build-test-app.sh
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp > xvfb.log 2>&1 &
+          echo $! > xvfb.pid
+          export DISPLAY=:99
+          export MB_APPKIT_TESTS=1
+          for i in $(seq 1 50); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 0.1; done
+          export MB_FONT_PATH=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+          bash tests/run.sh > fresh.log 2>&1; rc=$?
+          echo "fresh suite rc=$rc"
+          grep -nE '^(FAIL|SKIP)' fresh.log | head -60
+          tail -n 6 fresh.log
+          mkdir -p "$GITHUB_WORKSPACE/fresh-logs"
+          cp reg-*.log fresh.log xvfb.log "$GITHUB_WORKSPACE/fresh-logs/" 2>/dev/null || true
+          exit $rc
+      - name: Upload fresh logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: agent-f-wave3-fresh-logs
+          path: fresh-logs
+          retention-days: 14

@@ -275,15 +275,10 @@ CGContextRef CGContextCreateWithBitmap(size_t width, size_t height,
 CGContextRef CGBitmapContextCreate(void *data, size_t width, size_t height,
                                    size_t bits_per_component,
                                    size_t bytes_per_row,
-                                   CGColorSpaceRef space,
                                    uint32_t bitmap_info) {
     mb_cg_clear_last_error();
     if (bits_per_component != 8) {
         mb_cg_set_error("CGBitmapContextCreate: bitsPerComponent must be 8");
-        return NULL;
-    }
-    if (space && space->kind != 0) {
-        mb_cg_set_error("CGBitmapContextCreate: only device RGB is supported");
         return NULL;
     }
     if (bitmap_info != 0 && bitmap_info != 1) {
@@ -789,6 +784,8 @@ static const cg_shim_entry_t g_cg_shims[] = {
     CG_F(CGGradientRelease),
     CG_F(CGContextDrawLinearGradient),
     CG_F(CGContextDrawRadialGradient),
+    CG_F(mb_cg_last_error),
+    CG_F(mb_cg_clear_last_error),
     CG_F(mb_cg_set_present_hook),
     CG_F(mb_cg_get_present_hook),
     CG_F(mb_cg_present)
