@@ -42,3 +42,9 @@ jobs:
           xdpyinfo -display :99 >/dev/null || { cat xvfb.log; exit 1; }
       - name: Run full regression suite
         run: bash tests/run.sh
+      - name: Show agent H suite log
+        if: always()
+        run: |
+          echo "===== build/agent-h.log ====="
+          cat build/agent-h.log 2>/dev/null || true
+          echo "===== end build/agent-h.log ====="
