@@ -21,6 +21,7 @@
 #include "../shims.h"
 #include "../dyld.h"
 #include "../macho.h"
+#include "../arm64.h"
 #include "../objc_internal.h"
 
 extern void *mb_appkit_get_link_ctx(void);
