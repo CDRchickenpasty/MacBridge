@@ -288,7 +288,8 @@ def main():
         ("chain-zlib-stored", 0x404000000, 0, zlib.Z_DEFAULT_STRATEGY, b"", 0),
         ("chain-zlib-fixed", 0x404100000, 6, zlib.Z_FIXED, b"", 1),
         ("chain-zlib-dynamic", 0x404200000, 9, zlib.Z_DEFAULT_STRATEGY,
-         bytes(range(32, 127)) * 8, 2),
+         b"".join(("_agent_b_symbol_%03d\0" % i).encode()
+                  for i in range(64)), 2),
     ]
     for name, base, level, strategy, prefix, btype in zlib_cases:
         words = {0x10: bind_word(0, 0x20, 0)}
