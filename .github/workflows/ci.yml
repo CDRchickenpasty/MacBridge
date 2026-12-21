@@ -123,20 +123,26 @@ jobs:
           set -o pipefail
           make
           bash tests/run.sh 2>&1 | tee clang-program-tests.log
-          awk '/^Passed:/ { complete = ($2 >= 226 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log
-          test "$(grep -c 'PASS.*JIT differential' clang-program-tests.log)" -eq 83
-      - name: Registration scripts on pinned base 763d0ed (folded 226/83)
+          awk '/^Passed:/ { complete = ($2 >= 302 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log
+          test "$(grep -c 'PASS.*JIT differential' clang-program-tests.log)" -eq 107
+      - name: Wave 2 registrations on pinned base 6914c36 (folded 302/107)
         run: |
           set -euo pipefail
-          base=763d0ed35af14574c9b010fd7f8554f2bc2f1e47
+          base=6914c36d8b1c043e0fc0fdfcbcb1e8bb6b5f56e6
           git fetch --no-tags --depth=1 origin "$base"
           rm -rf /tmp/mb-fresh && mkdir -p /tmp/mb-fresh
           git archive FETCH_HEAD | tar -x -C /tmp/mb-fresh
-          for a in a b c d f h; do
-            cp "tests/programs/agent-$a/apply_registration.py" "/tmp/mb-fresh/tests/programs/agent-$a/"
+          for a in e g i; do
+            cp -R "tests/programs/agent-$a" "/tmp/mb-fresh/tests/programs/"
           done
+          cp src/mb_dispatch.h /tmp/mb-fresh/src/
+          cp src/foundation/ns_operation_queue.c /tmp/mb-fresh/src/foundation/
+          cp -R src/libdispatch /tmp/mb-fresh/src/
+          cp src/mb_unwind.h src/unwind.c src/objc_exception.c /tmp/mb-fresh/src/
+          cp src/mb_xpc.h /tmp/mb-fresh/src/
+          cp -R src/xpc /tmp/mb-fresh/src/
           cd /tmp/mb-fresh
-          for a in a b c d f h; do
+          for a in e g i; do
             script="tests/programs/agent-$a/apply_registration.py"
             python3 "$script" --check . > "$GITHUB_WORKSPACE/registration.log"
             python3 "$script" . >> "$GITHUB_WORKSPACE/registration.log"
@@ -157,6 +163,10 @@ jobs:
           test "$a_count" -eq 6
           cf_count=$(grep -c '^cf_core ' tests/programs.manifest)
           test "$cf_count" -eq 1
+          e_count=$(grep -c '^agent-e-' tests/programs.manifest)
+          test "$e_count" -eq 9
+          i_count=$(grep -c '^agent-i-' tests/programs.manifest)
+          test "$i_count" -eq 1
           pthread_count=$(grep -c 'mb_darwin_pthread_create' src/shims.c)
           test "$pthread_count" -eq 1
           syscall_count=$(grep -c 'case 286:' src/arm64.c)
@@ -167,13 +177,19 @@ jobs:
           test "$c_count" -eq 1
           d_count=$(grep -c 'AppKit GUI app bundle' tests/run.sh)
           test "$d_count" -eq 1
+          e_hook=$(grep -c 'Agent E: libdispatch' tests/run.sh)
+          test "$e_hook" -eq 1
+          g_hook=$(grep -c 'agent G: DWARF/compact unwinder' tests/run.sh)
+          test "$g_hook" -eq 1
+          i_hook=$(grep -c 'agent I: XPC' tests/run.sh)
+          test "$i_hook" -eq 1
           bash tests/programs/agent-d/build-test-app.sh
           make
           bash tests/run.sh > "$GITHUB_WORKSPACE/fresh.log" 2>&1 || true
           tail -n 30 "$GITHUB_WORKSPACE/fresh.log"
-          awk '/^Passed:/ { complete = ($2 == 226 && $4 == 0 && $6 == 0) } END { exit !complete }' "$GITHUB_WORKSPACE/fresh.log"
+          awk '/^Passed:/ { complete = ($2 == 302 && $4 == 0 && $6 == 0) } END { exit !complete }' "$GITHUB_WORKSPACE/fresh.log"
           diff_count=$(grep -c 'PASS.*JIT differential' "$GITHUB_WORKSPACE/fresh.log")
-          test "$diff_count" -eq 83
+          test "$diff_count" -eq 107
       - name: Measure interpreter vs JIT performance
         run: bash scripts/bench-perf.sh 2>&1 | tee perf.log
       - name: Upload failure log
@@ -201,8 +217,8 @@ jobs:
       - name: Install tools
         run: sudo apt-get update -qq && sudo apt-get install -y shellcheck python3
       - name: ShellCheck
-        run: shellcheck -x install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh scripts/build-clang-programs.sh scripts/bench-perf.sh tests/programs/agent-d/build-test-app.sh tests/programs/agent-d/build-objc-app.sh tests/programs/agent-d/build-objc-tests.sh
+        run: shellcheck -x install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh scripts/build-clang-programs.sh scripts/bench-perf.sh tests/programs/agent-d/build-test-app.sh tests/programs/agent-d/build-objc-app.sh tests/programs/agent-d/build-objc-tests.sh tests/programs/agent-i/run-xpc-test.sh
       - name: Python syntax
         run: python3 -m py_compile scripts/gen-fixtures.py src/macho_parse.py tests/programs/agent-f/apply_registration.py
       - name: Shell syntax
-        run: for f in install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh scripts/build-clang-programs.sh scripts/bench-perf.sh tests/programs/agent-d/build-test-app.sh tests/programs/agent-d/build-objc-app.sh tests/programs/agent-d/build-objc-tests.sh; do bash -n "$f"; done
+        run: for f in install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh scripts/build-clang-programs.sh scripts/bench-perf.sh tests/programs/agent-d/build-test-app.sh tests/programs/agent-d/build-objc-app.sh tests/programs/agent-d/build-objc-tests.sh tests/programs/agent-i/run-xpc-test.sh; do bash -n "$f"; done

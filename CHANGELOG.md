@@ -2,6 +2,38 @@
 
 ## 0.3.6 (in development)
 
+- xpc: minimal XPC C API (connections, string/int64/data/array/
+  dictionary objects, retain/release) plus CFMessagePort local/remote/
+  SendRequest/Invalidate over an AF_UNIX stream transport in
+  `$MB_XPC_DIR`/`/tmp/mb-xpc-<uid>` with handshake, length-prefixed
+  frames and a 1 MiB limit (agent I; `src/mb_xpc.h`, `src/xpc/*`).
+- xpc: two-process tests `tests/programs/agent-i/run-xpc-test.sh`
+  (ping, dictionary/array round trip, no-server error, CFMessagePort
+  request/reply) plus host in-process serialization unit tests;
+  registration script `tests/programs/agent-i/apply_registration.py`.
+- known gaps (explicit): no XPC_TYPE_* or error objects (NULL event),
+  no NSXPCConnection, no authentication, no run-loop source for
+  CFMessagePort, and CFMessagePortSendRequest needs the guest
+  trampoline for real timeouts because the engine passes x0..x5 only.
+
+- unwind/objc: ARM64 DWARF EH unwinder (`src/unwind.c`, `_Unwind_*`) parsing
+  clang's compact `__TEXT,__unwind_info` rows and DWARF `.eh_frame` CIE/FDE/CFI
+  records, plus the Objective-C personality/exception runtime
+  (`src/objc_exception.c`, `objc_exception_throw`, `__objc_personality_v0`,
+  `objc_begin_catch`/`objc_end_catch`): cross-frame `@throw`/`@try`/`@catch`,
+  cleanup landing pads with `_Unwind_Resume`, rethrow and NSException catch.
+  Tests: `tests/programs/agent-g/` (`run-agent-g.sh`, host unwinder unit tests
+  and five ARM64 guest programs).
+
+- libdispatch / GCD core and NSOperationQueue (agent E): serial/concurrent/
+  main/global queues, async/sync/after/once/apply, semaphores, groups, timer
+  source, `dispatch_main` + main-queue pump hook, target queues, time helpers
+  and minimal NSOperation/NSOperationQueue host classes.  Guest blocks
+  re-enter `mb_a64_run()` on dedicated host workers (interpreter-only, private
+  `__MB_DISP_STK` segment + outer stack snapshot); libclosure blocks are used
+  when `src/mb_blocks.h` is present, `_f` variants always work.  Guest tests
+  in `tests/programs/agent-e/run-agent-e.sh`; registration is an idempotent
+  script in `tests/programs/agent-e/apply_registration.py`.
 - foundation: agent H I/O and serialization breadth — NSFileManager
   (create/remove/list/exists), file NSURL, NSData
   dataWithContentsOfFile:/writeToFile:atomically:, NSPropertyListSerialization

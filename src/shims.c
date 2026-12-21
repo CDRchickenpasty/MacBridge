@@ -29,7 +29,10 @@
 #include "mb_cg.h"
 #include "mb_ct.h"
 #include "mb_foundation_io.h"
+#include "mb_dispatch.h"
+#include "mb_xpc.h"
 #include "shims.h"
+#include "mb_unwind.h"
 #include "darwin_syscall.h"
 #include "mb_thread.h"
 #include "mb_tls.h"
@@ -393,6 +396,57 @@ static const shim_entry_t g_shims[] = {
     /* random */
     F("_arc4random", shim_arc4random), F("_arc4random_uniform", shim_arc4random_uniform),
     F("_arc4random_buf", shim_arc4random_buf),
+    /* Agent G: Itanium unwinding API, ObjC personality/exception entries
+     * and the ObjC msgsend stub helper symbols.  mb_shim_lookup() is
+     * consulted before mb_objc_lookup_symbol(), so these replace the
+     * bootstrap's stubs for guest binds. */
+    F("_Unwind_RaiseException", _Unwind_RaiseException),
+    F("__Unwind_RaiseException", _Unwind_RaiseException),
+    F("_Unwind_Resume", _Unwind_Resume),
+    F("__Unwind_Resume", _Unwind_Resume),
+    F("_Unwind_DeleteException", _Unwind_DeleteException),
+    F("__Unwind_DeleteException", _Unwind_DeleteException),
+    F("_Unwind_Resume_or_Rethrow", _Unwind_Resume_or_Rethrow),
+    F("__Unwind_Resume_or_Rethrow", _Unwind_Resume_or_Rethrow),
+    F("_Unwind_ForcedUnwind", _Unwind_ForcedUnwind),
+    F("__Unwind_ForcedUnwind", _Unwind_ForcedUnwind),
+    F("_Unwind_GetIP", _Unwind_GetIP),
+    F("__Unwind_GetIP", _Unwind_GetIP),
+    F("_Unwind_GetIPInfo", _Unwind_GetIPInfo),
+    F("__Unwind_GetIPInfo", _Unwind_GetIPInfo),
+    F("_Unwind_SetIP", _Unwind_SetIP),
+    F("__Unwind_SetIP", _Unwind_SetIP),
+    F("_Unwind_GetGR", _Unwind_GetGR),
+    F("__Unwind_GetGR", _Unwind_GetGR),
+    F("_Unwind_SetGR", _Unwind_SetGR),
+    F("__Unwind_SetGR", _Unwind_SetGR),
+    F("_Unwind_GetCFA", _Unwind_GetCFA),
+    F("__Unwind_GetCFA", _Unwind_GetCFA),
+    F("_Unwind_GetLanguageSpecificData", _Unwind_GetLanguageSpecificData),
+    F("__Unwind_GetLanguageSpecificData", _Unwind_GetLanguageSpecificData),
+    F("_Unwind_GetRegionStart", _Unwind_GetRegionStart),
+    F("__Unwind_GetRegionStart", _Unwind_GetRegionStart),
+    F("_Unwind_GetDataRelBase", _Unwind_GetDataRelBase),
+    F("__Unwind_GetDataRelBase", _Unwind_GetDataRelBase),
+    F("_Unwind_GetTextRelBase", _Unwind_GetTextRelBase),
+    F("__Unwind_GetTextRelBase", _Unwind_GetTextRelBase),
+    F("_Unwind_FindEnclosingFunction", _Unwind_FindEnclosingFunction),
+    F("__Unwind_FindEnclosingFunction", _Unwind_FindEnclosingFunction),
+    F("_Unwind_Backtrace", _Unwind_Backtrace),
+    F("__Unwind_Backtrace", _Unwind_Backtrace),
+    F("___objc_personality_v0", __objc_personality_v0),
+    F("__objc_personality_v0", __objc_personality_v0),
+    F("___gxx_personality_v0", __objc_personality_v0),
+    F("__gxx_personality_v0", __objc_personality_v0),
+    F("_objc_exception_throw", objc_exception_throw),
+    F("_objc_exception_rethrow", objc_exception_rethrow),
+    F("_objc_begin_catch", objc_begin_catch),
+    F("_objc_end_catch", objc_end_catch),
+    F("_objc_exception_extract", objc_exception_extract),
+    F("_objc_exception_match", objc_exception_match),
+    F("_objc_exception_try_enter", objc_exception_try_enter),
+    F("_objc_exception_try_exit", objc_exception_try_exit),
+    F("_objc_ehtype_vtable", mb_objc_ehtype_vtable),
 
     /* stack protector */
     F("___stack_chk_fail", shim_stack_chk_fail),
@@ -438,6 +492,7 @@ static const shim_entry_t g_shims[] = {
 typedef struct { const char *name; void *addr; } data_sym_t;
 
 int mb_shim_call(void *fn, const uint64_t args[6], uint64_t *ret) {
+    if (mb_xpc_shim_call(fn, args, ret)) return 1;
     if (mb_cf_shim_call(fn, args, ret)) return 1;
     if (mb_appkit_shim_call(fn, args, ret)) return 1;
     if (mb_cg_shim_call(fn, args, ret)) return 1;
@@ -455,6 +510,7 @@ int mb_shim_call(void *fn, const uint64_t args[6], uint64_t *ret) {
     extern int mb_objc_shim_call(void *fn, const uint64_t args[6],
                                  uint64_t *ret);
     if (mb_objc_shim_call(fn, args, ret)) return 1;
+    if (mb_dispatch_shim_call(fn, args, ret)) return 1;
     return 0;
 }
 
@@ -466,6 +522,10 @@ void *mb_shim_lookup(const char *name) {
     if (!d) d = mb_cg_shim_lookup(name);
     if (!d) d = mb_ct_shim_lookup(name);
     if (d) return d;
+    void *dd = mb_dispatch_shim_lookup(name);
+    if (dd) return dd;
+    void *xpc = mb_xpc_shim_lookup(name);
+    if (xpc) return xpc;
     if (strcmp(name, "___stdoutp") == 0) return &mb_stdoutp;
     if (strcmp(name, "___stderrp") == 0) return &mb_stderrp;
     if (strcmp(name, "___stdinp") == 0) return &mb_stdinp;

@@ -28,7 +28,9 @@
 #include "mb_app_bundle.h"
 #include "mb_appkit.h"
 #include "mb_app_bundle.h"
+#include "mb_xpc.h"
 #include "arm64.h"
+#include "mb_dispatch.h"
 #include "mb_objc.h"
 
 static void *lookup_shim(const char *name) {
@@ -164,7 +166,9 @@ int main(int argc, char **argv) {
     if (mb_objc_image_has_classes(&image))
         mb_appkit_objc_bridge_install();
     mb_appkit_set_link_ctx(&ctx);
+    mb_dispatch_set_link_ctx(&ctx);
 
+    mb_xpc_set_link_ctx(&ctx);
     mb_shims_init();
     mb_shims_set_args(guest_argc, guest_argv);
 
@@ -173,6 +177,7 @@ int main(int argc, char **argv) {
 
     int exit_code = 126;
     rc = mb_a64_run(&ctx, guest_argc, guest_argv, environ, verbose, &exit_code, err, sizeof(err));
+    mb_xpc_set_link_ctx(NULL);
     mb_appkit_set_link_ctx(NULL);
     if (rc != MB_OK) {
         fprintf(stderr, "mb-loader: arm64 engine: %s\n", err);

@@ -32,3 +32,17 @@ agent-f-ct-text O2
 agent-f-ct-measure O2
 
 # Agent H: Foundation I/O + serialization ObjC tests run via tests/programs/agent-h/run-agent-h.sh (not built by build-clang-programs.sh).
+
+# Agent E: libdispatch / GCD and NSOperationQueue guest ARM64 programs.
+agent-e-dispatch-serial O2
+agent-e-dispatch-concurrent O2
+agent-e-dispatch-sync-after O2
+agent-e-dispatch-once O2
+agent-e-dispatch-apply O2
+agent-e-dispatch-semaphore-group O2
+agent-e-dispatch-timer O2
+agent-e-dispatch-main O2
+agent-e-operation-queue O2
+
+# Agent I: XPC / CFMessagePort guest ARM64 programs.
+agent-i-xpc-no-server O2

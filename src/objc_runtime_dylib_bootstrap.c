@@ -47,7 +47,8 @@ static void mb_objc_end_catch(void) { }
 static uint64_t mb_exc_personality(void) { return 0; }
 static void mb_unwind_resume(void *ctx) { (void)ctx; }
 
-void mb_objc_exception_throw_host(void *exc) { g_pending_exception = exc; }
+void objc_exception_throw(void *exc);
+void mb_objc_exception_throw_host(void *exc) { objc_exception_throw(exc); }
 
 extern uint64_t mb_objc_msgSend_host(void *self, void *op, ...);
 extern void *mb_nslog_format(void *fmt, uint64_t *iregs, int niregs,

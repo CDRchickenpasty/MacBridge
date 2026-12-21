@@ -247,6 +247,75 @@ use mb_objc_guest_alloc.  Tests live in `tests/programs/agent-h/` with
 its DESIGN.md for the approved DH-E1..DH-E6 scope and known gaps.  No
 existing Foundation or CF file is edited.
 
+## libdispatch / GCD core and NSOperationQueue (agent E)
+
+`src/libdispatch/dispatch.c` implements the libdispatch C API clang-emitted
+GCD code calls: serial/concurrent/main/global queues, async/sync/after/once/
+apply, semaphores, groups, a minimal timer source, `dispatch_main`, target
+queues and time helpers.  Every job re-enters `mb_a64_run()` on a host worker
+thread with a private copy of the main link context, a synthetic
+`__MB_DISP_STK` guest stack segment and the outer main stack window
+(`__MB_DISP_OSTK`), so `mem_ok()` stays valid after `mb_build_stack()` moves
+the process-wide stack window.  Serial queues own one host FIFO worker;
+concurrent/global queues share a capped pool of four host workers (per-queue
+active caps for NSOperationQueue); dispatch workers run interpreter-only
+(`MB_JIT=0`, the agent A policy).  `dispatch_main()` drains the main queue on
+the caller thread and the exported `mb_dispatch_main_queue_pump()` is the
+hook for a CFRunLoop/NSApplication loop.
+`src/foundation/ns_operation_queue.c` registers NSOperation/NSOperationQueue
+host classes through agent C's runtime (or D's class bridge when present).
+Blocks use libclosure (`src/mb_blocks.h`) when present behind
+`__has_include`; the `_f` variants always work.  Scope decisions
+DE-E1..DE-E5 (owner-approved), known gaps and registration requests are in
+`tests/programs/agent-e/DESIGN.md`.
+
+## Unwinder and Objective-C exceptions (agent G)
+
+`src/mb_unwind.h` and `src/unwind.c` implement the ARM64 stack walker and
+the Itanium `_Unwind_*` entry points.  Clang on arm64-apple-macos11 emits
+compact unwind rows in `__TEXT,__unwind_info` (no `__TEXT,__eh_frame` by
+default), so the walker reads that two-level index and its compressed or
+regular second-level pages first; it also parses standard DWARF `.eh_frame`
+CIE/FDE/CFI records (`.cfi_personality`, `.cfi_lsda`, CFA and register
+rules, expressions and remember/restore state) for images or dynamically
+registered frames that carry them.  `src/objc_exception.c` provides
+`objc_exception_throw`, `objc_begin_catch`/`objc_end_catch`, the generation
+compatibility entries and `__objc_personality_v0`.  The personality decodes
+the LSDA in `__TEXT,__gcc_except_tab`, matches the catch type table entries
+(`_OBJC_EHTYPE_id` and per-class ehtype records) against the thrown object's
+class chain and installs the landing pad.  Phase-2 cleanups run and resume
+through `_Unwind_Resume`; `@throw;` restarts the search at the rethrow call
+site.  `src/arm64.c` gains only registration-script anchors around
+`mb_shim_call()` that publish the live guest registers and accept a
+landing-pad redirect.
+
+## XPC and cross-process IPC (agent I)
+
+`src/mb_xpc.h` and `src/xpc/*` add the minimal XPC C API and a
+CFMessagePort subset over an AF_UNIX stream transport.  The rendezvous
+directory is `$MB_XPC_DIR` (default `/tmp/mb-xpc-<uid>`); each service
+is `<dir>/<service>.sock` with a 16-byte handshake, 4-byte big-endian
+length-prefixed frames, and a 1 MiB payload limit.  XPC objects are
+limited to string/int64/data/array/dictionary with a compact binary
+encoding (tags 0x01..0x05); dictionary values are string/int64/data/
+array, with arrays of strings as the tested case.  There are no
+XPC_TYPE_* objects and no error objects: NULL is the only failure
+event (connection-establishment or send failure).  A listener is created with
+`xpc_connection_create(NULL, queue)` and takes its service name from
+`$MB_XPC_SERVICE`; a named connection is a client.  Events run through
+the guest-call bridge (`mb_xpc_set_link_ctx` from `main.c`) on host
+receive threads with a synthetic `__MB_STUB` trampoline and
+`__MB_STACK`, serialized by one recursive mutex and interpreter-only.
+CFMessagePortCreateLocal/Remote, CFMessagePortSendRequest and
+CFMessagePortInvalidate reuse the same transport; a local port serves
+immediately (no run-loop source in this subset).  The engine forwards
+only x0..x5 to C shims, so `CFMessagePortSendRequest` with real
+timeouts uses the guest trampoline `tests/programs/agent-i/
+cfport_stub.S` (which forwards d0/d1 and x0..x7 to
+`mb_xpc_cf_send_request7`).  No authentication or NSXPCConnection is
+in scope.  See `tests/programs/agent-i/DESIGN.md` for the full DI-E1..
+DI-E6 decisions and test matrix.
+
 ## Design rules
 
 - Target is Apple Silicon binaries only; x86-64 Mach-O is out of scope and
