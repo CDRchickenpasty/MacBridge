@@ -127,7 +127,7 @@ jobs:
           test "$(grep -c 'agent-a-jit-threads' tests/run.sh)" -eq 1
           test "$(grep -c 'F("_mach_port_mod_refs", mb_darwin_mach_port_mod_refs)' src/shims.c)" -eq 1
           test "$(grep -c '_mach_port_mod_refs' src/shims.c)" -eq 1
-          test "$(grep -c 'mb_thread_gettid' src/darwin_syscall.c)" -eq 1
+          test "$(grep -c '"psynch_mutexwait"' src/darwin_syscall.c)" -eq 1
           test "$(grep -c 'Agent A threading/TLS syscalls' src/darwin_syscall.c)" -eq 1
           test "$(grep -c 'case 286:' src/arm64.c)" -eq 1
           test "$(grep -c 'src/thread.c' Makefile)" -eq 1
