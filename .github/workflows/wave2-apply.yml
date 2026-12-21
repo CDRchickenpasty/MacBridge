@@ -74,6 +74,20 @@ jobs:
           grep -E 'agent I|XPC|CFMessagePort|xpc|cfport|no-server' wave2-tests.log | tail -80 || true
           echo "--- registration log tail ---"
           tail -80 wave2-registration.log
+      - name: Link and operation-queue diagnostics
+        if: always()
+        run: |
+          for f in build/agent-g-host-build.log build/objc-bridge-build.log build/agent-d-imp-returns-build.log; do
+            echo "=== $f ==="
+            tail -30 "$f" 2>/dev/null || true
+          done
+          echo "=== agent-e log tail ==="
+          tail -40 build/agent-e.log 2>/dev/null || true
+          if [ -f tests/fixtures/clang/agent-e-operation-queue-O2 ]; then
+            echo "=== operation-queue disassembly around 100000d7c ==="
+            llvm-objdump -d tests/fixtures/clang/agent-e-operation-queue-O2 > /tmp/op.dis 2>&1 || true
+            grep -n -A 45 -B 25 '100000d7c' /tmp/op.dis || tail -120 /tmp/op.dis
+          fi
       - name: Save ci diff and commit registration
         run: |
           set -euo pipefail

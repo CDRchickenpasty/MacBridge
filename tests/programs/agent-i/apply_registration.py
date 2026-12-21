@@ -72,6 +72,29 @@ def replace_optional(path, old, new, label):
     print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
 
 
+def insert_lines_after(path, predicate, source_lines, label):
+    lines = read_text(path).splitlines(keepends=True)
+    hits = [i for i, line in enumerate(lines) if predicate(line)]
+    if len(hits) != 1:
+        raise SystemExit(
+            f"{path}: line anchor for {label} found {len(hits)} times "
+            "(neither old nor new state matches)"
+        )
+    i = hits[0]
+    indent = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
+    want = [indent + line + "\n" for line in source_lines]
+    window = lines[max(0, i - 4):i + 10]
+    if all(any(w.strip() == l.strip() for l in window) for w in want):
+        print(f"ok {path}: {label} (already applied)")
+        return
+    if CHECK:
+        print(f"would patch {path}: {label}")
+        return
+    lines[i + 1:i + 1] = want
+    write_text(path, "".join(lines))
+    print(f"patched {path}: {label}")
+
+
 def edit_line(path, predicate, transform, label, marker):
     lines = read_text(path).splitlines(keepends=True)
     hits = [i for i, line in enumerate(lines) if predicate(line)]
@@ -165,17 +188,25 @@ def main():
         "tests/run.sh build sources",
         "src/xpc/xpc_transport.c",
     )
-    # The AppKit <-> ObjC bridge host-test also links src/shims.c, which now
-    # references mb_xpc_shim_lookup/mb_xpc_shim_call; add the XPC sources to
-    # that host compile when the block exists (optional on the pinned fresh
-    # base 1f30019, which predates the bridge host-test block).
-    replace_optional(
+    # The AppKit <-> ObjC bridge host-test and agent D's IMP-returns test also
+    # link src/shims.c, which now references mb_xpc_shim_lookup/mb_xpc_shim_call;
+    # add the XPC sources to those host compiles when the blocks exist.
+    xpc_host_lines = [
+        '"$HERE/src/xpc/xpc_transport.c" "$HERE/src/xpc/xpc_message.c" \\',
+        '"$HERE/src/xpc/xpc_connection.c" "$HERE/src/xpc/cf_message_port.c" \\',
+    ]
+    insert_lines_after(
         p("tests", "run.sh"),
-        '"$HERE/src/appkit/ns_objc_bridge.c" "$HERE/src/app_bundle.c" \\\n',
-        '"$HERE/src/appkit/ns_objc_bridge.c" "$HERE/src/app_bundle.c" \\\n'
-        '         "$HERE/src/xpc/xpc_transport.c" "$HERE/src/xpc/xpc_message.c" \\\n'
-        '         "$HERE/src/xpc/xpc_connection.c" "$HERE/src/xpc/cf_message_port.c" \\\n',
+        lambda l: ('"$HERE/src/appkit/ns_appkit_classes.c"' in l
+                   and '"$HERE/src/mach_ipc.c"' not in l),
+        xpc_host_lines,
         "tests/run.sh ObjC bridge host-test XPC sources (when present)",
+    )
+    insert_lines_after(
+        p("tests", "run.sh"),
+        lambda l: '"$HERE"/src/cf/*.c "$HERE"/src/appkit/*.c' in l,
+        xpc_host_lines,
+        "tests/run.sh agent-d imp-returns XPC sources",
     )
     agent_i_block = """  # ---- agent I: XPC and CFMessagePort over the cross-process transport
   # run-xpc-test.sh emits one PASS line per check and a final

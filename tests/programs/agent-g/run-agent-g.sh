@@ -31,7 +31,7 @@ for f in "$ROOT"/src/*.c; do
   esac
   [[ -f "$f" ]] && HOST_SRCS+=("$f")
 done
-for d in cf foundation appkit libdispatch cg ct; do
+for d in cf foundation appkit libdispatch cg ct xpc; do
   for f in "$ROOT/src/$d"/*.c; do
     [[ -f "$f" ]] && HOST_SRCS+=("$f")
   done

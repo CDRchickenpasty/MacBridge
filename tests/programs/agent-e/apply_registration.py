@@ -247,6 +247,29 @@ def ensure_manifest(path, header, entries):
     print(f"patched {path}: agent E manifest entries {missing}")
 
 
+def insert_lines_after(path, predicate, source_lines, label):
+    lines = read_text(path).splitlines(keepends=True)
+    hits = [i for i, line in enumerate(lines) if predicate(line)]
+    if len(hits) != 1:
+        raise SystemExit(
+            f"{path}: line anchor for {label} found {len(hits)} times "
+            "(neither old nor new state matches)"
+        )
+    i = hits[0]
+    indent = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
+    want = [indent + line + "\n" for line in source_lines]
+    window = lines[max(0, i - 4):i + 10]
+    if all(any(w.strip() == l.strip() for l in window) for w in want):
+        print(f"ok {path}: {label} (already applied)")
+        return
+    if CHECK:
+        print(f"would patch {path}: {label}")
+        return
+    lines[i + 1:i + 1] = want
+    write_text(path, "".join(lines))
+    print(f"patched {path}: {label}")
+
+
 def main():
     global CHECK
     root = None
@@ -292,6 +315,22 @@ def main():
         summary_anchor,
         "\n" + RUN_SH_HOOK + summary_anchor.lstrip("\n"),
         "tests/run.sh agent E hook",
+    )
+
+    # 2b. tests/run.sh host links also compile src/shims.c (ObjC bridge and
+    # agent D's IMP-returns test), so they need the libdispatch shim table too.
+    insert_lines_after(
+        p("tests", "run.sh"),
+        lambda l: ('"$HERE/src/appkit/ns_appkit_classes.c"' in l
+                   and '"$HERE/src/mach_ipc.c"' not in l),
+        ['"$HERE"/src/libdispatch/*.c \\'],
+        "tests/run.sh ObjC bridge host-test libdispatch sources",
+    )
+    insert_lines_after(
+        p("tests", "run.sh"),
+        lambda l: '"$HERE"/src/cf/*.c "$HERE"/src/appkit/*.c' in l,
+        ['"$HERE"/src/libdispatch/*.c \\'],
+        "tests/run.sh agent-d imp-returns libdispatch sources",
     )
 
     # 3. tests/programs.manifest: agent E guest tests at O2.
