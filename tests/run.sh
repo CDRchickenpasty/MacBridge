@@ -433,6 +433,9 @@ fi
          "$HERE/src/appkit/ns_event.c" "$HERE/src/appkit/ns_object_stub.c" \
          "$HERE/src/appkit/x11_backend.c" \
          "$HERE/src/appkit/ns_objc_bridge.c" "$HERE/src/appkit/ns_appkit_classes.c" "$HERE/src/appkit/ns_objc_bridge_returns.c" "$HERE/src/app_bundle.c" \
+         "$HERE"/src/libdispatch/*.c \
+         "$HERE/src/xpc/xpc_transport.c" "$HERE/src/xpc/xpc_message.c" \
+         "$HERE/src/xpc/xpc_connection.c" "$HERE/src/xpc/cf_message_port.c" \
          "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \
          "$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" \
          "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \
@@ -551,6 +554,9 @@ fi
            "$HERE/src/thread.c" "$HERE/src/tls.c" "$HERE/src/mach_ipc.c" \
            "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \
            "$HERE"/src/cf/*.c "$HERE"/src/appkit/*.c \
+            "$HERE"/src/libdispatch/*.c \
+            "$HERE/src/xpc/xpc_transport.c" "$HERE/src/xpc/xpc_message.c" \
+            "$HERE/src/xpc/xpc_connection.c" "$HERE/src/xpc/cf_message_port.c" \
            "${extra_srcs[@]}" \
            "$HERE/src/app_bundle.c" -lm -lX11 \
            >"$BUILD/agent-d-imp-returns-build.log" 2>&1; then
