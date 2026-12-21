@@ -1,0 +1,99 @@
+name: Agent D ObjC Cocoa validation (temporary)
+
+on:
+  push:
+    branches: [feat/agent-d-objc-cocoa]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-d-objc-val-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: ObjC Cocoa registration + ObjCApp validation on 045fc0d
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Install toolchain and X11/Xvfb
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y gcc clang lld llvm libx11-dev xvfb x11-utils python3 make ca-certificates >/dev/null
+          ls /usr/bin/ld64.lld
+      - name: Apply updated D registration on a copy
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/tree /tmp/report.txt
+          mkdir -p /tmp/tree
+          git archive HEAD | tar -x -C /tmp/tree
+          cd /tmp/tree
+          python3 tests/programs/agent-d/apply_registration.py --check . | tee check-before.log >/dev/null
+          python3 tests/programs/agent-d/apply_registration.py . | tee apply.log >/dev/null
+          python3 tests/programs/agent-d/apply_registration.py --check . | tee check-after.log >/dev/null
+          {
+            echo "REG check-before would=$(grep -c 'would patch' check-before.log || true) already=$(grep -c 'already applied' check-before.log || true)"
+            echo "REG apply patched=$(grep -c '^patched' apply.log || true) already=$(grep -c 'already applied' apply.log || true)"
+            echo "REG check-after already=$(grep -c 'already applied' check-after.log || true) would=$(grep -c 'would patch' check-after.log || true)"
+            echo "MAKEFILE SRCS:"; grep -n '^SRCS :=' Makefile
+            echo "MAKEFILE HDRS:"; grep -n '^HDRS :=' Makefile
+            echo "RUNSH sources:"; grep -n 'src/main.c" -lm' tests/run.sh
+            echo "RUNSH blocks: A=$(grep -c 'Agent A: threading' tests/run.sh) B=$(grep -c 'agent B dyld' tests/run.sh) TestApp=$(grep -c 'AppKit GUI app bundle' tests/run.sh) ObjC=$(grep -c 'agent D ObjC dispatch tests' tests/run.sh)"
+          } >> /tmp/report.txt
+      - name: Build with -Werror and run tests under Xvfb
+        run: |
+          set -uo pipefail
+          cd /tmp/tree
+          make clean >/dev/null 2>&1 || true
+          make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter" > /tmp/make.log 2>&1
+          make_rc=$?
+          {
+            echo "MAKE rc=$make_rc"
+            tail -30 /tmp/make.log
+          } >> /tmp/report.txt
+          if [ "$make_rc" -eq 0 ]; then
+            bash tests/programs/agent-d/build-test-app.sh > /tmp/build-testapp.log 2>&1; ta_rc=$?
+            bash tests/programs/agent-d/build-objc-app.sh > /tmp/build-objcapp.log 2>&1; oa_rc=$?
+            bash tests/programs/agent-d/build-objc-tests.sh > /tmp/build-objctests.log 2>&1; ot_rc=$?
+            {
+              echo "BUILD TestApp rc=$ta_rc ObjCApp rc=$oa_rc ObjCTests rc=$ot_rc"
+              echo "--- build-objc-app.log ---"; tail -20 /tmp/build-objcapp.log
+              echo "--- build-objc-tests.log ---"; tail -30 /tmp/build-objctests.log
+              echo "--- build-testapp.log ---"; tail -10 /tmp/build-testapp.log
+            } >> /tmp/report.txt
+          fi
+          if [ "$make_rc" -eq 0 ]; then
+            Xvfb :99 -screen 0 1024x768x24 -nolisten tcp > /tmp/xvfb.log 2>&1 &
+            xvfb_pid=$!
+            export DISPLAY=:99
+            export MB_APPKIT_TESTS=1
+            for i in $(seq 1 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
+            timeout 420 bash tests/run.sh > /tmp/run.log 2>&1
+            run_rc=$?
+            kill "$xvfb_pid" 2>/dev/null || true
+            {
+              echo "RUN tests/run.sh rc=$run_rc"
+              grep -E '^Passed:' /tmp/run.log || true
+              echo "RUN PASS lines=$(grep -c '^PASS:' /tmp/run.log || true) FAIL lines=$(grep -c '^FAIL:' /tmp/run.log || true) SKIP lines=$(grep -c '^SKIP:' /tmp/run.log || true)"
+              echo "RUN JIT differential lines=$(grep -c 'PASS.*JIT differential' /tmp/run.log || true)"
+              echo "--- ObjC/ObjCApp PASS/FAIL lines ---"
+              grep -E '^(PASS|FAIL|SKIP): (agent-d|ObjCApp|JIT differential agent-d|JIT differential ObjCApp|build agent-d|build ObjCApp)' /tmp/run.log || true
+              echo "--- FAIL lines ---"; grep -E '^FAIL:' /tmp/run.log || true
+              echo "--- tail run.log ---"; tail -30 /tmp/run.log
+            } >> /tmp/report.txt
+            if [ -x build/agent-d-imp-returns-test ]; then
+              timeout 10 build/agent-d-imp-returns-test > /tmp/imp.log 2>&1
+              imp_rc=$?
+              echo "IMP returns rc=$imp_rc: $(cat /tmp/imp.log 2>/dev/null || true)" >> /tmp/report.txt
+            fi
+          fi
+      - name: Report (intentional sentinel failure for log extraction)
+        if: always()
+        run: |
+          echo "=== OBJC VALIDATION REPORT ==="
+          cat /tmp/report.txt 2>/dev/null || true
+          exit 1
