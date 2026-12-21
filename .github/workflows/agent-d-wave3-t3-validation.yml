@@ -1,0 +1,53 @@
+name: Agent D Wave 3 T3 validation (temporary)
+
+on:
+  push:
+    branches: [feat/agent-d-wave3-appkit]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y make python3 gcc clang lld llvm libx11-dev xvfb x11-utils >/dev/null
+      - name: Check Wave 3 headers compile
+        run: |
+          set -euo pipefail
+          for h in NSControl NSButton NSMenu NSTextView NSAlert NSWindowController NSPanel NSScrollView NSProgressIndicator NSTabView NSTextField NSView AppKit; do
+            printf '#import "%s.h"\n' "$h" > /tmp/header-check.m
+            clang -fsyntax-only -x objective-c --target=arm64-apple-macos11 -fobjc-arc -fobjc-runtime=macosx-11.0 -fno-constant-cfstrings -ffreestanding -I src/objc_headers /tmp/header-check.m
+          done
+          echo "wave3 headers syntax OK"
+      - name: Start Xvfb
+        run: |
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp > xvfb.log 2>&1 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          echo "MB_APPKIT_TESTS=1" >> "$GITHUB_ENV"
+          for i in $(seq 1 50); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 0.1; done
+          xdpyinfo -display :99 >/dev/null
+      - name: Build and run Wave 2 baseline
+        run: |
+          set -uo pipefail
+          set +e
+          bash tests/programs/agent-d/build-test-app.sh > /tmp/build-testapp.log 2>&1; ta=$?
+          bash tests/programs/agent-d/build-objc-app.sh > /tmp/build-objcapp.log 2>&1; oa=$?
+          bash tests/programs/agent-d/build-objc-tests.sh > /tmp/build-objctests.log 2>&1; ot=$?
+          make > /tmp/make.log 2>&1; mk=$?
+          bash tests/run.sh > /tmp/run.log 2>&1; rn=$?
+          {
+            echo "BUILD TestApp rc=$ta ObjCApp rc=$oa ObjCTests rc=$ot make rc=$mk"
+            echo "RUN tests/run.sh rc=$rn"
+            grep -E '^Passed:' /tmp/run.log || true
+            echo "comparisons: $(grep -c 'PASS.*JIT differential' /tmp/run.log || true)"
+            echo "FAIL count: $(grep -c '^FAIL:' /tmp/run.log || true)"
+            echo "SKIP count: $(grep -c '^SKIP:' /tmp/run.log || true)"
+            grep -E '^FAIL:' /tmp/run.log | head -20 || true
+          } > /tmp/wave3-t3-report.txt
+          cat /tmp/wave3-t3-report.txt

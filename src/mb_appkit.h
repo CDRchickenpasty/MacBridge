@@ -363,6 +363,159 @@ int   NSTextField_isEditable(void *field);
 void *NSTextField_alloc(void);
 void *NSTextField_initWithFrame(void *field, void *rect);
 
+/* ============================================================ Wave 3 AppKit depth (T3 manifest) */
+
+/* DD3.1..DD3.8 owner signoff is pending; implementations T4-T10 are not in
+ * this branch yet.  The declarations below publish the new class/function
+ * surface using the existing pointer-form ABI: NSRect is passed by pointer,
+ * NSString/id/objects are void *, BOOL is int, SEL is an opaque void *, and
+ * NSInteger is long.  Scalar double values use the host C double argument
+ * (the ObjC adapters read the existing d0-d7 FP snapshot).  New ObjC classes
+ * are in src/objc_headers/*.h and are registered by T4 after signoff. */
+#define MB_APPKIT_WAVE3_ABI 1U
+#define MB_APPKIT_NIB_ABI 1U
+
+typedef struct mb_nscontrol NSControl;
+typedef struct mb_nsbutton NSButton;
+typedef struct mb_nsmenu NSMenu;
+typedef struct mb_nsmenuitem NSMenuItem;
+typedef struct mb_nstextview NSTextView;
+typedef struct mb_nsalert NSAlert;
+typedef struct mb_nswindowcontroller NSWindowController;
+typedef struct mb_nspanel NSPanel;
+typedef struct mb_nsscrollview NSScrollView;
+typedef struct mb_nsprogressindicator NSProgressIndicator;
+typedef struct mb_nstabview NSTabView;
+typedef struct mb_nstabviewitem NSTabViewItem;
+
+/* NSControl (base for NSButton/NSTextField).  selector parameters are SEL
+ * values from the ObjC runtime (or an opaque non-NULL marker in a C test). */
+void  NSControl_setTarget(void *control, void *target);
+void *NSControl_target(void *control);
+void  NSControl_setAction(void *control, void *action);
+void *NSControl_action(void *control);
+void  NSControl_setEnabled(void *control, int enabled);
+int   NSControl_isEnabled(void *control);
+
+/* NSButton: push button, click invokes action on target through the
+ * responder/action path.  buttonWithTitle:target:action: returns +1. */
+void *NSButton_alloc_initWithFrame(void *rect);
+void *NSButton_buttonWithTitle(void *title, void *target, void *action);
+void  NSButton_setTitle(void *button, void *title);
+void *NSButton_title(void *button);
+void  NSButton_performClick(void *button, void *sender);
+
+/* NSTextField editable/delegate additions (existing label helpers remain). */
+void  NSTextField_setDelegate(void *field, void *delegate);
+void *NSTextField_delegate(void *field);
+
+/* NSTextView: basic plain-text view, no rich text/TextKit. */
+void *NSTextView_alloc_initWithFrame(void *rect);
+void  NSTextView_setString(void *view, void *string);
+void *NSTextView_string(void *view);
+void  NSTextView_setEditable(void *view, int editable);
+int   NSTextView_isEditable(void *view);
+
+/* NSAlert: title/message/OK modal subset (runModal returns the button
+ * index: 1 for the default/OK button). */
+void *NSAlert_alloc_init(void);
+void  NSAlert_setMessageText(void *alert, void *message);
+void *NSAlert_messageText(void *alert);
+void  NSAlert_setInformativeText(void *alert, void *text);
+void *NSAlert_informativeText(void *alert);
+long  NSAlert_addButtonWithTitle(void *alert, void *title);
+long  NSAlert_runModal(void *alert);
+
+/* NSWindowController: nib-name/window ownership and show/close. */
+void *NSWindowController_alloc_initWithWindowNibName(void *nibName);
+void *NSWindowController_initWithWindow(void *controller, void *window);
+void *NSWindowController_window(void *controller);
+void  NSWindowController_setWindow(void *controller, void *window);
+void  NSWindowController_showWindow(void *controller, void *sender);
+void  NSWindowController_close(void *controller);
+
+/* NSPanel: NSWindow subclass; panel-specific floating flag. */
+void *NSPanel_alloc_initWithContentRect(void *rect, unsigned long styleMask,
+                                         unsigned long backingStoreType,
+                                         int defer);
+void  NSPanel_setFloatingPanel(void *panel, int flag);
+int   NSPanel_isFloatingPanel(void *panel);
+
+/* NSScrollView minimal container. */
+void *NSScrollView_alloc_initWithFrame(void *rect);
+void  NSScrollView_setDocumentView(void *scroll, void *view);
+void *NSScrollView_documentView(void *scroll);
+void  NSScrollView_setHasVerticalScroller(void *scroll, int flag);
+int   NSScrollView_hasVerticalScroller(void *scroll);
+
+/* NSProgressIndicator (determinate/indeterminate bar). */
+void *NSProgressIndicator_alloc_initWithFrame(void *rect);
+void  NSProgressIndicator_setIndeterminate(void *indicator, int flag);
+int   NSProgressIndicator_isIndeterminate(void *indicator);
+void  NSProgressIndicator_setDoubleValue(void *indicator, double value);
+double NSProgressIndicator_doubleValue(void *indicator);
+void  NSProgressIndicator_setMinValue(void *indicator, double value);
+double NSProgressIndicator_minValue(void *indicator);
+void  NSProgressIndicator_setMaxValue(void *indicator, double value);
+double NSProgressIndicator_maxValue(void *indicator);
+void  NSProgressIndicator_startAnimation(void *indicator, void *sender);
+void  NSProgressIndicator_stopAnimation(void *indicator, void *sender);
+
+/* NSTabView / NSTabViewItem minimal. */
+void *NSTabViewItem_alloc_initWithIdentifier(void *identifier);
+void  NSTabViewItem_setLabel(void *item, void *label);
+void *NSTabViewItem_label(void *item);
+void  NSTabViewItem_setView(void *item, void *view);
+void *NSTabViewItem_view(void *item);
+void *NSTabView_alloc_initWithFrame(void *rect);
+void  NSTabView_addTabViewItem(void *tabView, void *item);
+void  NSTabView_selectTabViewItemAtIndex(void *tabView, long index);
+long  NSTabView_indexOfTabViewItem(void *tabView, void *item);
+long  NSTabView_numberOfTabViewItems(void *tabView);
+
+/* NSMenu / NSMenuItem in-app menus (DD3.2 option b; no X11 menu bar). */
+void *NSMenu_alloc_initWithTitle(void *title);
+void  NSMenu_setTitle(void *menu, void *title);
+void *NSMenu_title(void *menu);
+void *NSMenu_addItemWithTitle(void *menu, void *title, void *action,
+                              void *keyEquivalent);
+void  NSMenu_addItem(void *menu, void *item);
+void  NSMenu_removeAllItems(void *menu);
+long  NSMenu_numberOfItems(void *menu);
+void *NSMenu_itemAtIndex(void *menu, long index);
+void *NSMenuItem_alloc_initWithTitle(void *title, void *action,
+                                     void *keyEquivalent);
+void  NSMenuItem_setTitle(void *item, void *title);
+void *NSMenuItem_title(void *item);
+void  NSMenuItem_setAction(void *item, void *action);
+void *NSMenuItem_action(void *item);
+void  NSMenuItem_setTarget(void *item, void *target);
+void *NSMenuItem_target(void *item);
+void  NSMenuItem_setSubmenu(void *item, void *submenu);
+void *NSMenuItem_submenu(void *item);
+void  NSMenuItem_setEnabled(void *item, int enabled);
+int   NSMenuItem_isEnabled(void *item);
+
+/* Nib loading (DD3.1 a; consumes agent H's NSKeyedUnarchiver when merged).
+ * mb_appkit_nib_available() returns 0 on main 054dec2 (H's class is not in
+ * main yet), and mb_nib_load_* return NULL + mb_appkit_last_error() until H
+ * supplies the archiver; tests must attribute that gap to H.  The return is
+ * an NSArray* of top-level objects (+1), or NULL on error. */
+int   mb_appkit_nib_available(void);
+void *mb_nib_load_named(const char *nib_name, void *owner);
+void *mb_nib_load_path(const char *path, void *owner);
+
+/* Run-loop/event pump helper for T7: drains E's mb_dispatch_main_queue_pump
+ * once, polls the X11 fd and fires due timers; returns the number of queued
+ * main-queue items executed plus events handled (0 allowed).  wait_ms < 0
+ * waits until an event/timer; wait_ms == 0 is non-blocking. */
+int mb_appkit_runloop_pump(int wait_ms);
+
+/* ObjC drawRect context bridge (DD3.7): the CGContextRef owned by the
+ * current NSView drawing pass, or NULL outside drawRect / when F's CG is
+ * absent.  It is a void * because mb_appkit.h does not require mb_cg.h. */
+void *mb_appkit_current_cg_context(void);
+
 /* ---------------------------------------------------------------- unimplemented AppKit */
 
 /* Called for an in-scope selector/method that is not implemented yet (never
