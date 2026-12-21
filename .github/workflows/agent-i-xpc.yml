@@ -93,8 +93,10 @@ jobs:
           mkdir -p /tmp/mb-i-reg /tmp/mb-i-main
           git archive FETCH_HEAD | tar -x -C /tmp/mb-i-main
           cp -a /tmp/mb-i-main/. /tmp/mb-i-reg/
-          mkdir -p /tmp/mb-i-reg/tests/programs/agent-i
-          cp tests/programs/agent-i/apply_registration.py /tmp/mb-i-reg/tests/programs/agent-i/
+          rm -rf /tmp/mb-i-reg/tests/programs/agent-i
+          cp -r tests/programs/agent-i /tmp/mb-i-reg/tests/programs/
+          cp -r src/xpc /tmp/mb-i-reg/src/
+          cp src/mb_xpc.h /tmp/mb-i-reg/src/
           git -C /tmp/mb-i-reg init -q
           git -C /tmp/mb-i-reg add -A
           git -C /tmp/mb-i-reg -c user.email=ci@example.com -c user.name=ci commit -qm base
