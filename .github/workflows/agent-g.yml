@@ -1,0 +1,68 @@
+name: Agent G branch validation
+
+# Branch-only validation for feat/agent-g-eh-unwinder (DWARF EH unwinder and
+# Objective-C exceptions). Temporary: removed before merge; shared CI is the
+# merge gate.
+on:
+  push:
+    branches: [feat/agent-g-eh-unwinder]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-g-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  t1-inventory:
+    name: T1 clang ObjC EH emission inventory
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install clang + lld + llvm + binutils
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang lld llvm binutils python3
+      - name: Compile probe and dump IR, assembly, EH sections
+        run: |
+          set -uo pipefail
+          mkdir -p /tmp/t1
+          C="clang --target=arm64-apple-macos11 -O0 -fobjc-arc -fobjc-exceptions \
+             -fno-constant-cfstrings -fobjc-runtime=macosx-11.0 -ffreestanding \
+             -fno-builtin -fno-stack-protector"
+          $C -S -emit-llvm tests/programs/agent-g/t1_probe.m -o /tmp/t1/probe.ll
+          $C -S tests/programs/agent-g/t1_probe.m -o /tmp/t1/probe.s
+          $C -c tests/programs/agent-g/t1_probe.m -o /tmp/t1/probe.o
+          clang --target=arm64-apple-macos11 -O1 -ffreestanding -fno-builtin \
+            -fno-stack-protector -c tests/programs/support.c -o /tmp/t1/support.o
+          ld64.lld -arch arm64 -platform_version macos 11.0 11.0 -e _main \
+            -undefined dynamic_lookup -o /tmp/t1/probe /tmp/t1/probe.o /tmp/t1/support.o
+          echo "=== IR highlights ==="
+          grep -nE 'personality|landingpad|resume|objc_exception|objc_begin_catch|objc_end_catch|Unwind|invoke|__gcc_except' /tmp/t1/probe.ll | head -120
+          echo "=== ASM highlights ==="
+          grep -nE 'personality|landing|objc_exception|objc_begin_catch|objc_end_catch|Unwind|\.cfi|\.section|bl ' /tmp/t1/probe.s | head -200
+          echo "=== section headers (object) ==="
+          llvm-objdump --macho --section-headers /tmp/t1/probe.o
+          echo "=== symbols (object) ==="
+          llvm-objdump --macho --syms /tmp/t1/probe.o | grep -E 'objc|Unwind|main|throw|catch|Probe' | head -80
+          echo "=== disasm object ==="
+          llvm-objdump -d --no-show-raw-insn /tmp/t1/probe.o > /tmp/t1/probe.dis
+          head -300 /tmp/t1/probe.dis
+          echo "=== eh_frame dump (linked) ==="
+          llvm-dwarfdump --eh-frame /tmp/t1/probe > /tmp/t1/eh.txt 2>&1 || true
+          head -300 /tmp/t1/eh.txt
+          echo "=== eh_frame hex (object) ==="
+          python3 tests/programs/agent-g/extract_section.py /tmp/t1/probe.o __TEXT __eh_frame | head -80
+          echo "=== gcc_except_table hex (object) ==="
+          python3 tests/programs/agent-g/extract_section.py /tmp/t1/probe.o __TEXT __gcc_except_table | head -80
+          echo "=== gcc_except_table hex (linked) ==="
+          python3 tests/programs/agent-g/extract_section.py /tmp/t1/probe __TEXT __gcc_except_table | head -80
+          echo "=== linked symbols ==="
+          llvm-objdump --macho --syms /tmp/t1/probe | grep -E 'objc|Unwind|personality|OBJC_EHTYPE' | head -80
+          echo "=== bind ==="
+          llvm-objdump --macho --bind /tmp/t1/probe | grep -E 'objc|Unwind' | head -40
+          echo "=== lazy bind ==="
+          llvm-objdump --macho --lazy-bind /tmp/t1/probe | grep -E 'objc|Unwind' | head -40
+          echo "=== end T1 ==="
