@@ -147,9 +147,9 @@ def main():
     root = os.path.abspath(root if root is not None else ".")
     p = lambda *parts: os.path.join(root, *parts)
     f_srcs = (
-        "src/cg/cg_context.c src/cg/cg_path.c src/cg/cg_color.c "
-        "src/cg/cg_image.c src/ct/ct_font.c src/ct/ct_line.c "
-        "src/ct/ct_glyphs.c"
+        "src/cg/cg_context.c src/cg/cg_path.c src/cg/cg_path_obj.c "
+        "src/cg/cg_color.c src/cg/cg_image.c src/cg/cg_gradient.c "
+        "src/ct/ct_font.c src/ct/ct_line.c src/ct/ct_glyphs.c"
     )
 
     # 1. Makefile: build the CG/CT implementation into mb-loader.
@@ -196,7 +196,8 @@ def main():
     #    and the agent F host pixel-test hook.
     run_srcs = (
         '"$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" '
-        '"$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" '
+        '"$HERE/src/cg/cg_path_obj.c" "$HERE/src/cg/cg_color.c" '
+        '"$HERE/src/cg/cg_image.c" "$HERE/src/cg/cg_gradient.c" '
         '"$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" '
         '"$HERE/src/ct/ct_glyphs.c"'
     )
@@ -206,8 +207,10 @@ def main():
             t for t in (
                 '"$HERE/src/cg/cg_context.c"',
                 '"$HERE/src/cg/cg_path.c"',
+                '"$HERE/src/cg/cg_path_obj.c"',
                 '"$HERE/src/cg/cg_color.c"',
                 '"$HERE/src/cg/cg_image.c"',
+                '"$HERE/src/cg/cg_gradient.c"',
                 '"$HERE/src/ct/ct_font.c"',
                 '"$HERE/src/ct/ct_line.c"',
                 '"$HERE/src/ct/ct_glyphs.c"',
@@ -229,9 +232,14 @@ def main():
     )
     replace_once(
         p("tests", "run.sh"),
-        '         -lm -lX11 2>"$BUILD/objc-bridge-build.log"; then\n',
         '         "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \\\n'
         '         "$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" \\\n'
+        '         "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\\n'
+        '         "$HERE/src/ct/ct_glyphs.c" \\\n'
+        '         -lm -lX11 2>"$BUILD/objc-bridge-build.log"; then\n',
+        '         "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \\\n'
+        '         "$HERE/src/cg/cg_path_obj.c" "$HERE/src/cg/cg_color.c" \\\n'
+        '         "$HERE/src/cg/cg_image.c" "$HERE/src/cg/cg_gradient.c" \\\n'
         '         "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\\n'
         '         "$HERE/src/ct/ct_glyphs.c" \\\n'
         '         -lm -lX11 2>"$BUILD/objc-bridge-build.log"; then\n',
@@ -243,7 +251,8 @@ def main():
        -o "$BUILD/cg-host-test" \\
        "$HERE/tests/programs/agent-f/cg_host_test.c" \\
        "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \\
-       "$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" \\
+       "$HERE/src/cg/cg_path_obj.c" "$HERE/src/cg/cg_color.c" \\
+       "$HERE/src/cg/cg_image.c" "$HERE/src/cg/cg_gradient.c" \\
        "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\
        "$HERE/src/ct/ct_glyphs.c" -lm 2>"$BUILD/cg-host-build.log"; then
     if timeout 10 "$BUILD/cg-host-test" >"$BUILD/cg-host.log" 2>&1; then
@@ -268,6 +277,28 @@ def main():
         host_block,
         "agent F: CoreGraphics/software rasterizer + CoreText host checks",
         "tests/run.sh agent F host test hook",
+    )
+    # Tree at 054dec2 already carries the Wave 2 host block (same marker);
+    # upgrade its compile source list in place.  On a Wave 2 base the
+    # insert above already wrote the new list, so "new in text" skips.
+    replace_once(
+        p("tests", "run.sh"),
+        '  if gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \\\n'
+        '       -o "$BUILD/cg-host-test" \\\n'
+        '       "$HERE/tests/programs/agent-f/cg_host_test.c" \\\n'
+        '       "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \\\n'
+        '       "$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" \\\n'
+        '       "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\\n'
+        '       "$HERE/src/ct/ct_glyphs.c" -lm 2>"$BUILD/cg-host-build.log"; then\n',
+        '  if gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \\\n'
+        '       -o "$BUILD/cg-host-test" \\\n'
+        '       "$HERE/tests/programs/agent-f/cg_host_test.c" \\\n'
+        '       "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \\\n'
+        '       "$HERE/src/cg/cg_path_obj.c" "$HERE/src/cg/cg_color.c" \\\n'
+        '       "$HERE/src/cg/cg_image.c" "$HERE/src/cg/cg_gradient.c" \\\n'
+        '       "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\\n'
+        '       "$HERE/src/ct/ct_glyphs.c" -lm 2>"$BUILD/cg-host-build.log"; then\n',
+        "tests/run.sh agent F host source list (Wave 3 upgrade)",
     )
 
     # 3. scripts/build-clang-programs.sh: find agent-f guest sources.

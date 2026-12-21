@@ -37,9 +37,7 @@ jobs:
             -o build/cg-host-test tests/programs/agent-f/cg_host_test.c \
             src/cg/cg_context.c src/cg/cg_path.c src/cg/cg_path_obj.c \
             src/cg/cg_color.c src/cg/cg_image.c src/cg/cg_gradient.c \
-            src/ct/ct_font.c src/ct/ct_line.c src/ct/ct_glyphs.c \
-            src/ct/ct_truetype.c src/ct/ct_attributed.c \
-            src/ct/ct_framesetter.c -lm
+            src/ct/ct_font.c src/ct/ct_line.c src/ct/ct_glyphs.c -lm
           ./build/cg-host-test
       - name: Run full suite (gcc + clang)
         run: |
