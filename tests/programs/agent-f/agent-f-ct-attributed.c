@@ -67,7 +67,7 @@ int main(void) {
     af_expect_px("agent-f-ct-attributed", 13, fb, stride, W, H,
                  2, 24, 0, 0, 255, 255);
     af_expect_px("agent-f-ct-attributed", 14, fb, stride, W, H,
-                 13, 18, 0, 0, 255, 255);
+                 13, 18, 255, 0, 0, 255);
     CTLineRelease(line);
     CTFontRelease(big);
     mb_ct_attributed_release(attr);

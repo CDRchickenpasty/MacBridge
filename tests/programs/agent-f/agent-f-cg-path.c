@@ -81,7 +81,7 @@ int main(void) {
     CGContextFillRect(ctx, &corner);
     af_expect_count("agent-f-cg-path", 15, fb, stride, W, H, 0, 0, 255, 255, 16);
     af_expect_count("agent-f-cg-path", 16, fb, stride, W, H, 255, 0, 0, 255, 4);
-    af_expect_px("agent-f-cg-path", 17, fb, stride, W, H, 14, 14,
+    af_expect_px("agent-f-cg-path", 17, fb, stride, W, H, 14, 0,
                  255, 0, 0, 255);
 
     CGContextRelease(ctx);

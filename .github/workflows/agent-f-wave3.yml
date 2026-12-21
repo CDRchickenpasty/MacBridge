@@ -16,6 +16,12 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y make python3 gcc clang lld llvm libx11-dev xvfb x11-utils fonts-dejavu-core
+      - name: Build ObjCApp.app and agent-d ObjC tests
+        run: |
+          set -euo pipefail
+          bash tests/programs/agent-d/build-objc-app.sh
+          bash tests/programs/agent-d/build-objc-tests.sh
+          bash tests/programs/agent-d/build-test-app.sh
       - name: Apply registration and check idempotence
         run: |
           set -euo pipefail
@@ -44,6 +50,7 @@ jobs:
           tail -n 30 cg-host-run.log
       - name: Run full suite (gcc + clang)
         run: |
+          set +e
           set -uo pipefail
           Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >xvfb.log 2>&1 &
           echo $! > xvfb.pid
@@ -54,13 +61,14 @@ jobs:
           export MB_FONT_PATH="$DEJAVU"
           rm -rf build
           bash tests/run.sh > suite-gcc.log 2>&1; rc_gcc=$?
-          grep -nE '^(FAIL|SKIP)' suite-gcc.log | head -40 || true
-          grep -nE '^(Passed:|checking|registration)' suite-gcc.log | tail -5 || true
-          tail -n 5 suite-gcc.log
+          echo "gcc suite rc=$rc_gcc"
+          grep -nE '^(FAIL|SKIP)' suite-gcc.log | head -60
+          tail -n 6 suite-gcc.log
           rm -rf build
           CC=clang CLANG=clang bash tests/run.sh > suite-clang.log 2>&1; rc_clang=$?
-          grep -nE '^(FAIL|SKIP)' suite-clang.log | head -40 || true
-          tail -n 5 suite-clang.log
+          echo "clang suite rc=$rc_clang"
+          grep -nE '^(FAIL|SKIP)' suite-clang.log | head -60
+          tail -n 6 suite-clang.log
           test "$rc_gcc" -eq 0 && test "$rc_clang" -eq 0
       - name: Upload logs
         if: always()
