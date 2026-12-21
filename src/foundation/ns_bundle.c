@@ -192,10 +192,9 @@ void *mb_h_io_register_bundle(void) {
     mb_objc_runtime_init();
     mb_class_t *super = mb_foundation_nsobject_class();
     if (!super) return NULL;
-    g_bundle_cls = mb_objc_host_class_create("NSBundle", super, 8,
-                                             bundle_instance_methods());
-    if (g_bundle_cls)
-        mb_objc_host_add_methods(g_bundle_cls, 1, bundle_class_methods());
+    g_bundle_cls = (mb_class_t *)mb_h_io_new_host_class(
+        "NSBundle", (void *)super, 8, bundle_instance_methods(),
+        bundle_class_methods());
     return g_bundle_cls;
 }
 

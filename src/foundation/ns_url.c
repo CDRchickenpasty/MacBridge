@@ -90,10 +90,9 @@ void *mb_h_io_register_url(void) {
     mb_objc_runtime_init();
     mb_class_t *super = mb_foundation_nsobject_class();
     if (!super) return NULL;
-    g_url_cls = mb_objc_host_class_create("NSURL", super, 16,
-                                          url_instance_methods());
-    if (g_url_cls)
-        mb_objc_host_add_methods(g_url_cls, 1, url_class_methods());
+    g_url_cls = (mb_class_t *)mb_h_io_new_host_class(
+        "NSURL", (void *)super, 16, url_instance_methods(),
+        url_class_methods());
     return g_url_cls;
 }
 

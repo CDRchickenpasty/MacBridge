@@ -23,8 +23,28 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             make python3 gcc clang lld llvm libx11-dev xvfb x11-utils
-      - name: Apply agent H registration
-        run: python3 tests/programs/agent-h/apply_registration.py
+      - name: Registration idempotency sequence
+        run: |
+          mkdir -p build
+          echo "=== --check before apply ==="
+          python3 tests/programs/agent-h/apply_registration.py --check | tee build/reg-check-before.log
+          echo "=== apply #1 ==="
+          python3 tests/programs/agent-h/apply_registration.py | tee build/reg-apply1.log
+          echo "=== --check after apply #1 ==="
+          python3 tests/programs/agent-h/apply_registration.py --check | tee build/reg-check-after1.log
+          echo "=== apply #2 ==="
+          python3 tests/programs/agent-h/apply_registration.py | tee build/reg-apply2.log
+          echo "=== --check after apply #2 ==="
+          python3 tests/programs/agent-h/apply_registration.py --check | tee build/reg-check-after2.log
+          echo "=== duplicate counts ==="
+          echo "hook=$(grep -c 'agent H: Foundation I/O' tests/run.sh)"
+          echo "lookup_include=$(grep -c 'mb_foundation_io.h' src/shims.c)"
+          echo "lookup_call=$(grep -c 'mb_foundation_io_lookup_symbol(name)' src/shims.c)"
+          echo "init_call=$(grep -c 'mb_foundation_io_init();' src/shims.c)"
+          echo "manifest_comment=$(grep -c 'tests/programs/agent-h/run-agent-h.sh' tests/programs.manifest)"
+          echo "hook_jit_refs=$(grep -c 'JIT differential \$ah_name' tests/run.sh)"
+          echo "=== changed shared files (script only) ==="
+          git diff --name-only
       - name: Build mb-loader (Makefile wildcard check)
         run: make
       - name: Build AppKit TestApp.app
@@ -41,10 +61,28 @@ jobs:
           done
           xdpyinfo -display :99 >/dev/null || { cat xvfb.log; exit 1; }
       - name: Run full regression suite
-        run: bash tests/run.sh
+        run: |
+          set +e
+          bash tests/run.sh > build/full-test.log 2>&1
+          rc=$?
+          set -e
+          tail -40 build/full-test.log
+          echo "exit_code=$rc"
+          echo "jit_differential_passed=$(grep -c '^PASS: JIT differential' build/full-test.log || true)"
+          grep '^Passed:' build/full-test.log || true
+          exit "$rc"
       - name: Show agent H suite log
         if: always()
         run: |
+          for f in build/reg-check-before.log build/reg-apply1.log \
+                   build/reg-check-after1.log build/reg-apply2.log \
+                   build/reg-check-after2.log; do
+            echo "===== $f ====="
+            cat "$f" 2>/dev/null || true
+          done
+          echo "===== build/full-test summary ====="
+          grep '^Passed:' build/full-test.log 2>/dev/null || true
+          echo "jit_differential_passed=$(grep -c '^PASS: JIT differential' build/full-test.log 2>/dev/null || true)"
           echo "===== build/agent-h.log ====="
           cat build/agent-h.log 2>/dev/null || true
           echo "===== end build/agent-h.log ====="

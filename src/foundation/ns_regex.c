@@ -201,10 +201,9 @@ void *mb_h_io_register_regex(void) {
     mb_objc_runtime_init();
     mb_class_t *super = mb_foundation_nsobject_class();
     if (!super) return NULL;
-    g_regex_cls = mb_objc_host_class_create("NSRegularExpression", super, 24,
-                                            regex_instance_methods());
-    if (g_regex_cls)
-        mb_objc_host_add_methods(g_regex_cls, 1, regex_class_methods());
+    g_regex_cls = (mb_class_t *)mb_h_io_new_host_class(
+        "NSRegularExpression", (void *)super, 24, regex_instance_methods(),
+        regex_class_methods());
     return g_regex_cls;
 }
 

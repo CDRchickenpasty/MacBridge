@@ -761,10 +761,9 @@ void *mb_h_io_register_nsnull(void) {
     mb_objc_runtime_init();
     mb_class_t *super = mb_foundation_nsobject_class();
     if (!super) return NULL;
-    g_null_cls = mb_objc_host_class_create("NSNull", super, 8,
-                                           nnull_instance_methods());
-    if (g_null_cls)
-        mb_objc_host_add_methods(g_null_cls, 1, nnull_class_methods());
+    g_null_cls = (mb_class_t *)mb_h_io_new_host_class(
+        "NSNull", (void *)super, 8, nnull_instance_methods(),
+        nnull_class_methods());
     return g_null_cls;
 }
 
@@ -849,10 +848,9 @@ void *mb_h_io_register_json(void) {
     mb_h_io_register_nsnull();
     mb_class_t *super = mb_foundation_nsobject_class();
     if (!super) return NULL;
-    g_json_cls = mb_objc_host_class_create("NSJSONSerialization", super, 8,
-                                           NULL);
-    if (g_json_cls)
-        mb_objc_host_add_methods(g_json_cls, 1, json_class_methods());
+    g_json_cls = (mb_class_t *)mb_h_io_new_host_class(
+        "NSJSONSerialization", (void *)super, 8, NULL,
+        json_class_methods());
     return g_json_cls;
 }
 

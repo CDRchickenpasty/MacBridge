@@ -74,6 +74,22 @@ int mb_h_io_responds(void *obj, const char *selname) {
     return sel && object_respondsToSelector(obj, sel) ? 1 : 0;
 }
 
+/* Private agent C runtime class-registration path isolated to this file.
+ * These two symbols live in objc_internal.h on main 045fc0d; they are not
+ * part of the public mb_objc.h surface yet (coordination request filed). */
+void *mb_h_io_new_host_class(const char *name, void *super,
+                             uint32_t instance_size,
+                             const void *instance_methods,
+                             const void *class_methods) {
+    mb_class_t *cls = mb_objc_host_class_create(
+        name, (mb_class_t *)super, instance_size,
+        (const mb_host_method_t *)instance_methods);
+    if (cls && class_methods)
+        mb_objc_host_add_methods(cls, 1,
+                                 (const mb_host_method_t *)class_methods);
+    return (void *)cls;
+}
+
 void *mb_h_io_string(const char *s) {
     return mb_nsstring_from_cstr(s ? s : "");
 }
@@ -896,10 +912,9 @@ void *mb_h_io_register_file_manager(void) {
     mb_objc_runtime_init();
     mb_class_t *super = mb_foundation_nsobject_class();
     if (!super) return NULL;
-    g_file_manager_cls = mb_objc_host_class_create(
-        "NSFileManager", super, 8, fm_instance_methods());
-    if (g_file_manager_cls)
-        mb_objc_host_add_methods(g_file_manager_cls, 1, fm_class_methods());
+    g_file_manager_cls = (mb_class_t *)mb_h_io_new_host_class(
+        "NSFileManager", (void *)super, 8, fm_instance_methods(),
+        fm_class_methods());
     return g_file_manager_cls;
 }
 

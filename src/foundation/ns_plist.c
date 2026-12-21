@@ -992,6 +992,7 @@ static void *plist_convert_cf(CFTypeRef cf, int depth, char *err,
         return arr;
     }
     if (tid == CFDictionaryGetTypeID()) {
+        /* CONTRACT-PRIVATE: agent-d CFDictionary enumeration */
         /* Isolated MB_CF_IMPL access: mb_cf.h has no public
          * CFDictionaryGetKeysAndValues on main 045fc0d. */
         struct __CFDictionary *cd = (struct __CFDictionary *)(uintptr_t)cf;
@@ -1797,10 +1798,9 @@ void *mb_h_io_register_plist(void) {
     mb_objc_runtime_init();
     mb_class_t *super = mb_foundation_nsobject_class();
     if (!super) return NULL;
-    g_plist_cls = mb_objc_host_class_create(
-        "NSPropertyListSerialization", super, 8, NULL);
-    if (g_plist_cls)
-        mb_objc_host_add_methods(g_plist_cls, 1, plist_class_methods());
+    g_plist_cls = (mb_class_t *)mb_h_io_new_host_class(
+        "NSPropertyListSerialization", (void *)super, 8, NULL,
+        plist_class_methods());
     return g_plist_cls;
 }
 

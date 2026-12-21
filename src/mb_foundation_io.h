@@ -258,6 +258,15 @@ int mb_h_io_utf8_validate(const uint8_t *bytes, size_t len);
 int mb_h_io_utf8_to_utf16(const uint8_t *bytes, size_t len,
                          uint16_t **units_out, size_t *units_count);
 
+/* Single wrapper around agent C's private host-class runtime path
+ * (mb_objc_host_class_create + mb_objc_host_add_methods from
+ * objc_internal.h).  Only ns_file_manager.c calls the private runtime
+ * symbols; all other agent H files call this wrapper. */
+void *mb_h_io_new_host_class(const char *name, void *super,
+                             uint32_t instance_size,
+                             const void *instance_methods,
+                             const void *class_methods);
+
 /* Per-module registration and helpers. */
 void *mb_h_io_register_file_manager(void);
 void mb_h_io_register_nsdata_methods(void);

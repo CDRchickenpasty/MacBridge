@@ -270,10 +270,9 @@ void *mb_h_io_register_user_defaults(void) {
     mb_objc_runtime_init();
     mb_class_t *super = mb_foundation_nsobject_class();
     if (!super) return NULL;
-    g_defaults_cls = mb_objc_host_class_create("NSUserDefaults", super, 24,
-                                               ud_instance_methods());
-    if (g_defaults_cls)
-        mb_objc_host_add_methods(g_defaults_cls, 1, ud_class_methods());
+    g_defaults_cls = (mb_class_t *)mb_h_io_new_host_class(
+        "NSUserDefaults", (void *)super, 24, ud_instance_methods(),
+        ud_class_methods());
     return g_defaults_cls;
 }
 

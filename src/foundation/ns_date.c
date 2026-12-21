@@ -211,10 +211,9 @@ void *mb_h_io_register_date(void) {
     mb_objc_runtime_init();
     mb_class_t *super = mb_foundation_nsobject_class();
     if (!super) return NULL;
-    g_date_cls = mb_objc_host_class_create("NSDate", super, 16,
-                                           date_instance_methods());
-    if (g_date_cls)
-        mb_objc_host_add_methods(g_date_cls, 1, date_class_methods());
+    g_date_cls = (mb_class_t *)mb_h_io_new_host_class(
+        "NSDate", (void *)super, 16, date_instance_methods(),
+        date_class_methods());
     return g_date_cls;
 }
 
