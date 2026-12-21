@@ -1,6 +1,13 @@
 #import "AppKit.h"
 #include "../arm64_test.h"
 
+/* Non-empty __objc_classlist: the loader installs AppKit's ObjC bridge
+ * (NSString bridging / objc_msgSend) for ObjC images, as in ObjCApp. */
+@interface DAppKitMarker : NSObject
+@end
+@implementation DAppKitMarker
+@end
+
 int main(void) {
     @autoreleasepool {
         NSApplication *app = [NSApplication sharedApplication];

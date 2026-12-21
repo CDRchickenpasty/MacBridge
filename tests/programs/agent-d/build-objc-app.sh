@@ -1,10 +1,9 @@
-/*
- * build-objc-app.sh — build tests/programs/agent-d/ObjCApp.app.
- *
- * ObjC guest executable (ARM64) linked with clang -fobjc-arc against
- * src/objc_headers; Info.plist is a binary bplist00 with
- * NSPrincipalClass=NSApplication and MBAppDelegateClass=MyDelegate.
- */
+#!/usr/bin/env bash
+# build-objc-app.sh — build tests/programs/agent-d/ObjCApp.app.
+#
+# ObjC guest executable (ARM64) linked with clang -fobjc-arc against
+# src/objc_headers; Info.plist is a binary bplist00 with
+# NSPrincipalClass=NSApplication and MBAppDelegateClass=MyDelegate.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"

@@ -1,10 +1,9 @@
-/*
- * build-objc-tests.sh — build the agent-d ObjC guest dispatch tests.
- *
- * Builds agent-d-foundation-dispatch, agent-d-appkit-dispatch and
- * agent-d-super-init as ARM64 Mach-O executables with clang -fobjc-arc
- * against src/objc_headers.  No shared file is edited.
- */
+#!/usr/bin/env bash
+# build-objc-tests.sh — build the agent-d ObjC guest dispatch tests.
+#
+# Builds agent-d-foundation-dispatch, agent-d-appkit-dispatch and
+# agent-d-super-init as ARM64 Mach-O executables with clang -fobjc-arc
+# against src/objc_headers.  No shared file is edited.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"

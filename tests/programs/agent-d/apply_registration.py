@@ -253,6 +253,26 @@ def main():
         fix_run_sources,
         "tests/run.sh build sources + -lX11",
     )
+    def fix_objc_bridge_host_sources(line):
+        missing = []
+        for tok in ('"$HERE/src/appkit/ns_appkit_classes.c"',
+                    '"$HERE/src/appkit/ns_objc_bridge_returns.c"'):
+            if tok not in line:
+                missing.append(tok)
+        if not missing:
+            return line
+        idx = line.find('"$HERE/src/app_bundle.c"')
+        if idx < 0:
+            return line
+        return line[:idx] + " ".join(missing) + " " + line[idx:]
+    edit_line_merge(
+        p("tests", "run.sh"),
+        lambda l: '"$HERE/src/appkit/ns_objc_bridge.c"' in l and
+                  '"$HERE/src/app_bundle.c"' in l and
+                  '"$HERE/src/main.c"' not in l,
+        fix_objc_bridge_host_sources,
+        "tests/run.sh ObjC bridge host sources",
+    )
 
     appkit_block = """  # ---- AppKit GUI app bundle (X11 + Xvfb; MB_APPKIT_TESTS=1 in CI)
   if [[ ${MB_APPKIT_TESTS:-0} == 1 ]]; then
