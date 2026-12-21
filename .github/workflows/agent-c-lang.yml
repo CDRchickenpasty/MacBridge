@@ -89,11 +89,14 @@ jobs:
             reg-*.log
           if-no-files-found: ignore
           retention-days: 14
-      - name: ObjC suite build diagnostics
+      - name: ObjC suite diagnostics and summaries
         if: always()
         shell: bash
         run: |
+          echo "===== objc suite summary ====="
+          grep -E "^(agent-c: Passed|RESULT |FAIL: |PASS: JIT)" objc-tests.log 2>/dev/null | tail -45 || true
+          echo "===== loader suite summary ====="
+          grep -E "(Passed: [0-9]+|^FAIL: |^FAIL )" loader-tests.log 2>/dev/null | tail -20 || true
           echo "===== build errors ====="
-          grep -n -B2 -A4 -E "error:|FAIL: build|fatal error" objc-tests.log 2>/dev/null | head -100
-          echo "===== failure tails ====="
-          grep -n -E "FAIL: |tail: |guest thread|abort|Assertion|faulting|unimplemented" objc-tests.log 2>/dev/null | head -40
+          grep -n -E "error:|FAIL: build|fatal error" objc-tests.log 2>/dev/null | head -20 || true
+          exit 0
