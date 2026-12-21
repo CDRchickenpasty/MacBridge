@@ -1,0 +1,74 @@
+name: Agent E branch validation
+on:
+  push:
+    branches: [feat/agent-e-dispatch-clean]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build and guest-test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            make python3 gcc clang lld llvm libx11-dev libc6-dev ca-certificates >/dev/null
+      - name: Apply registration to a copy, check idempotency, build and test
+        run: |
+          set -uo pipefail
+          set +e
+          rm -rf /tmp/m && cp -a . /tmp/m && rm -rf /tmp/m/.git
+          cd /tmp/m
+          python3 tests/programs/agent-e/apply_registration.py --check . > /tmp/reg-precheck.log
+          if ! grep -q 'would patch' /tmp/reg-precheck.log; then
+            echo "ERROR: registration dry-run on base had no pending edits"; cat /tmp/reg-precheck.log; exit 1
+          fi
+          python3 tests/programs/agent-e/apply_registration.py . | tee /tmp/reg-apply.log
+          python3 tests/programs/agent-e/apply_registration.py --check . > /tmp/reg-check2.log
+          if grep -q 'would patch' /tmp/reg-check2.log; then
+            echo "ERROR: registration is not idempotent after apply"; cat /tmp/reg-check2.log; exit 1
+          fi
+          python3 tests/programs/agent-e/apply_registration.py . > /tmp/reg-apply2.log
+          if grep -q '^patched' /tmp/reg-apply2.log; then
+            echo "ERROR: second apply changed files"; cat /tmp/reg-apply2.log; exit 1
+          fi
+          make clean >/dev/null 2>&1
+          make CC=gcc > /tmp/build-gcc.log 2>&1 || { echo "BUILD FAILED"; tail -80 /tmp/build-gcc.log; exit 1; }
+          echo "build gcc ok"
+          make -B CC=clang > /tmp/build-clang.log 2>&1 || { echo "CLANG BUILD FAILED"; tail -80 /tmp/build-clang.log; exit 1; }
+          echo "build clang ok"
+          bash tests/run.sh > /tmp/test-gcc.log 2>&1
+          test_rc=$?
+          echo "tests rc=$test_rc"
+          if [[ -f build/agent-e.log ]]; then tail -60 build/agent-e.log; fi
+          tail -5 /tmp/test-gcc.log
+          summary=$(grep '^Passed:' /tmp/test-gcc.log | tail -1)
+          echo "SUMMARY: $summary"
+          pass=$(printf '%s\n' "$summary" | awk '{print $2}')
+          fail=$(printf '%s\n' "$summary" | awk '{print $4}')
+          skip=$(printf '%s\n' "$summary" | awk '{print $6}')
+          comp=$(grep -c 'PASS.*JIT differential' /tmp/test-gcc.log)
+          echo "COUNTS pass=$pass fail=$fail skip=$skip comparisons=$comp"
+          if [[ "$pass" != "193" || "$fail" != "0" || "$skip" != "0" || "$comp" != "71" ]]; then
+            echo "GATE MISMATCH: expected 193/0/0 and 71 comparisons"
+            grep '^FAIL' /tmp/test-gcc.log | head -40
+            exit 1
+          fi
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-e-clean-logs
+          path: |
+            /tmp/reg-precheck.log
+            /tmp/reg-apply.log
+            /tmp/reg-check2.log
+            /tmp/reg-apply2.log
+            /tmp/build-gcc.log
+            /tmp/build-clang.log
+            /tmp/test-gcc.log
+          if-no-files-found: ignore
