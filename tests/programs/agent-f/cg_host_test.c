@@ -5,6 +5,7 @@
 #include "../../../src/mb_cg.h"
 #include "../../../src/mb_ct.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -425,12 +426,864 @@ static void test_present_hook(void) {
     CGContextRelease(ctx);
 }
 
+static void put16(unsigned char *p, unsigned v) {
+    p[0] = (unsigned char)(v >> 8);
+    p[1] = (unsigned char)v;
+}
+
+static void put32(unsigned char *p, unsigned v) {
+    p[0] = (unsigned char)(v >> 24);
+    p[1] = (unsigned char)(v >> 16);
+    p[2] = (unsigned char)(v >> 8);
+    p[3] = (unsigned char)v;
+}
+
+/* Synthetic TTF: gid0 empty, gid1 simple square (100..900, 0..700) in a
+ * 1000 upem, gid2 composite = gid1 offset (300,200), cmap 'A'->1 'B'->2. */
+static size_t build_synth_ttf(unsigned char *out, size_t cap) {
+    unsigned char glyf[64];
+    memset(glyf, 0, sizeof(glyf));
+    size_t gl = 0;
+    put16(glyf + gl, 1); gl += 2;              /* numberOfContours */
+    put16(glyf + gl, 100); gl += 2;            /* xMin */
+    put16(glyf + gl, 0); gl += 2;              /* yMin */
+    put16(glyf + gl, 900); gl += 2;            /* xMax */
+    put16(glyf + gl, 700); gl += 2;            /* yMax */
+    put16(glyf + gl, 3); gl += 2;              /* endPtsOfContours */
+    put16(glyf + gl, 0); gl += 2;              /* instructionLength */
+    glyf[gl++] = 0x21;                         /* on, y same */
+    glyf[gl++] = 0x21;
+    glyf[gl++] = 0x11;                         /* on, x same */
+    glyf[gl++] = 0x21;
+    put16(glyf + gl, 100); gl += 2;            /* x deltas */
+    put16(glyf + gl, 800); gl += 2;
+    put16(glyf + gl, (unsigned)(unsigned short)(short)-800); gl += 2;
+    put16(glyf + gl, 700); gl += 2;            /* y delta (p2) */
+    size_t g2 = gl;
+    put16(glyf + gl, (unsigned)(unsigned short)(short)-1); gl += 2;
+    for (int i = 0; i < 8; i++) glyf[gl++] = 0; /* bbox */
+    put16(glyf + gl, 0x0003); gl += 2;          /* words | xy values */
+    put16(glyf + gl, 1); gl += 2;              /* component gid1 */
+    put16(glyf + gl, 300); gl += 2;
+    put16(glyf + gl, 200); gl += 2;
+    (void)g2;
+    unsigned char loca[16];
+    put32(loca, 0);
+    put32(loca + 4, 0);
+    put32(loca + 8, 26);
+    put32(loca + 12, (unsigned)gl);
+    unsigned char hmtx[12];
+    for (int i = 0; i < 3; i++) {
+        put16(hmtx + i * 4, 600);
+        put16(hmtx + i * 4 + 2, 0);
+    }
+    unsigned char hhea[36];
+    memset(hhea, 0, sizeof(hhea));
+    put32(hhea, 0x00010000u);
+    put16(hhea + 4, 800);
+    put16(hhea + 6, (unsigned)(unsigned short)(short)-200);
+    put16(hhea + 8, 0);
+    put16(hhea + 34, 3);
+    unsigned char maxp[6];
+    put32(maxp, 0x00010000u);
+    put16(maxp + 4, 3);
+    unsigned char head[54];
+    memset(head, 0, sizeof(head));
+    put32(head, 0x00010000u);
+    put16(head + 18, 1000);
+    put16(head + 50, 1);
+    unsigned char cmap[52];
+    memset(cmap, 0, sizeof(cmap));
+    put16(cmap, 0);
+    put16(cmap + 2, 1);
+    put16(cmap + 4, 3);
+    put16(cmap + 6, 1);
+    put32(cmap + 8, 12);
+    unsigned char *s = cmap + 12;
+    put16(s, 4);
+    put16(s + 2, 40);
+    put16(s + 4, 0);
+    put16(s + 6, 6);                            /* segCountX2 */
+    put16(s + 14, 0x41);
+    put16(s + 16, 0x42);
+    put16(s + 18, 0xFFFF);
+    put16(s + 20, 0);
+    put16(s + 22, 0x41);
+    put16(s + 24, 0x42);
+    put16(s + 26, 0xFFFF);
+    put16(s + 28, 0xFFC0);
+    put16(s + 30, 0xFFC0);
+    put16(s + 32, 0x0001);
+    put16(s + 34, 0);
+    put16(s + 36, 0);
+    put16(s + 38, 0);
+    struct tbl {
+        unsigned tag;
+        const unsigned char *data;
+        size_t len;
+    };
+    const struct tbl tbls[7] = {
+        { 0x636D6170u, cmap, sizeof(cmap) },
+        { 0x676C7966u, glyf, gl },
+        { 0x68656164u, head, sizeof(head) },
+        { 0x68686561u, hhea, sizeof(hhea) },
+        { 0x686D7478u, hmtx, sizeof(hmtx) },
+        { 0x6C6F6361u, loca, sizeof(loca) },
+        { 0x6D617870u, maxp, sizeof(maxp) }
+    };
+    if (cap < 124) return 0;
+    memset(out, 0, cap);
+    put32(out, 0x00010000u);
+    put16(out + 4, 7);
+    size_t off = 12 + 7 * 16;
+    for (int i = 0; i < 7; i++) {
+        off = (off + 3) & ~(size_t)3;
+        if (off + tbls[i].len > cap) return 0;
+        put32(out + 12 + i * 16, tbls[i].tag);
+        put32(out + 12 + i * 16 + 8, (unsigned)off);
+        put32(out + 12 + i * 16 + 12, (unsigned)tbls[i].len);
+        memcpy(out + off, tbls[i].data, tbls[i].len);
+        off += tbls[i].len;
+    }
+    return off;
+}
+
+static int count_partial_alpha(const unsigned char *fb, int stride, int w,
+                               int h) {
+    int count = 0;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const unsigned char *p = fb + (size_t)y * (size_t)stride +
+                                     (size_t)x * 4;
+            if (p[3] > 0 && p[3] < 255) count++;
+        }
+    return count;
+}
+
+static int count_nonzero_alpha(const unsigned char *fb, int stride, int w,
+                               int h) {
+    int count = 0;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const unsigned char *p = fb + (size_t)y * (size_t)stride +
+                                     (size_t)x * 4;
+            if (p[3] != 0) count++;
+        }
+    return count;
+}
+
+static void test_ctm_and_state(void) {
+    unsigned char fb[16 * 16 * 4];
+    memset(fb, 0, sizeof(fb));
+    CGContextRef ctx = CGContextCreateWithBitmap(16, 16, 64, fb);
+    CHECK(ctx != NULL, "ctm ctx");
+    if (!ctx) return;
+    CGColorComponents red = { 1, 0, 0, 1 };
+    CGColorComponents blue = { 0, 0, 1, 1 };
+    CGColorComponents green = { 0, 1, 0, 1 };
+    CGContextSetRGBFillColor(ctx, &red);
+    CGRect r = { { 2, 2 }, { 4, 4 } };
+    CGContextFillRect(ctx, &r);
+    CHECK(count_px(fb, 64, 16, 16, 255, 0, 0, 255) == 16, "ctm base red");
+
+    CGContextSaveGState(ctx);
+    CGContextSetRGBFillColor(ctx, &blue);
+    CGFloat tx = 4, ty = 0;
+    CGContextTranslateCTM(ctx, &tx, &ty);
+    CGContextFillRect(ctx, &r);
+    CHECK(count_px(fb, 64, 16, 16, 0, 0, 255, 255) == 16, "translated blue");
+    CHECK(count_px(fb, 64, 16, 16, 255, 0, 0, 255) == 16, "red preserved");
+    CHECK(px_eq(fb, 64, 16, 16, 6, 13, 0, 0, 255, 255), "translated pixel");
+    CGAffineTransform out;
+    CGContextGetCTM(ctx, &out);
+    CHECK(out.tx == 4.0 && out.ty == 0.0 && out.a == 1.0, "get CTM");
+    CGContextRestoreGState(ctx);
+    CGContextGetCTM(ctx, &out);
+    CHECK(out.tx == 0.0 && out.a == 1.0, "restored CTM");
+    CGContextFillRect(ctx, &r);
+    CHECK(count_px(fb, 64, 16, 16, 255, 0, 0, 255) == 16, "fill color restored");
+
+    clear_all(ctx, 16, 16);
+    CGContextSaveGState(ctx);
+    CGContextScaleCTM(ctx, &(CGFloat){ 2.0 }, &(CGFloat){ 1.0 });
+    CGContextSetRGBFillColor(ctx, &red);
+    CGContextFillRect(ctx, &(CGRect){ { 1, 1 }, { 2, 2 } });
+    CHECK(count_px(fb, 64, 16, 16, 255, 0, 0, 255) == 8, "scale pixel count");
+    CHECK(px_eq(fb, 64, 16, 16, 2, 13, 255, 0, 0, 255), "scale pixel left");
+    CHECK(px_eq(fb, 64, 16, 16, 1, 13, 0, 0, 0, 0), "scale pixel outside");
+    CGContextRestoreGState(ctx);
+
+    clear_all(ctx, 16, 16);
+    CGContextSaveGState(ctx);
+    CGContextSetAlpha(ctx, &(CGFloat){ 0.5 });
+    CGContextSetRGBFillColor(ctx, &green);
+    CGContextFillRect(ctx, &r);
+    CHECK(count_px(fb, 64, 16, 16, 0, 128, 0, 128) == 16, "alpha half green");
+    CGContextRestoreGState(ctx);
+    CGContextSetRGBFillColor(ctx, &red);
+    CGContextFillRect(ctx, &(CGRect){ { 12, 12 }, { 2, 2 } });
+    CHECK(px_eq(fb, 64, 16, 16, 12, 2, 255, 0, 0, 255), "alpha restored");
+    CGContextRelease(ctx);
+}
+
+static void test_clip_and_paths(void) {
+    unsigned char fb[16 * 16 * 4];
+    memset(fb, 0, sizeof(fb));
+    CGContextRef ctx = CGContextCreateWithBitmap(16, 16, 64, fb);
+    CHECK(ctx != NULL, "clip ctx");
+    if (!ctx) return;
+    CGColorComponents red = { 1, 0, 0, 1 };
+    CGColorComponents blue = { 0, 0, 1, 1 };
+    CGColorComponents green = { 0, 1, 0, 1 };
+    CGColorComponents black = { 0, 0, 0, 1 };
+    CGRect all = { { 0, 0 }, { 16, 16 } };
+    CGContextSetRGBFillColor(ctx, &red);
+    CGContextFillRect(ctx, &all);
+    CGContextSaveGState(ctx);
+    CGContextClipToRect(ctx, &(CGRect){ { 4, 4 }, { 8, 8 } });
+    CGContextSetRGBFillColor(ctx, &blue);
+    CGContextFillRect(ctx, &all);
+    CHECK(count_px(fb, 64, 16, 16, 0, 0, 255, 255) == 64, "clip rect blue 64");
+    CHECK(px_eq(fb, 64, 16, 16, 4, 4, 0, 0, 255, 255), "clip inside");
+    CHECK(px_eq(fb, 64, 16, 16, 3, 4, 255, 0, 0, 255), "clip outside");
+    CGContextRestoreGState(ctx);
+    CGContextSetRGBFillColor(ctx, &green);
+    CGContextFillRect(ctx, &(CGRect){ { 0, 0 }, { 4, 4 } });
+    CHECK(count_px(fb, 64, 16, 16, 0, 255, 0, 255) == 16, "clip restored");
+
+    clear_all(ctx, 16, 16);
+    CGContextMoveToPoint(ctx, &(CGPoint){ 0, 0 });
+    CGContextAddLineToPoint(ctx, &(CGPoint){ 16, 0 });
+    CGContextAddLineToPoint(ctx, &(CGPoint){ 0, 16 });
+    CGContextClosePath(ctx);
+    CGContextClip(ctx);
+    CGContextSetRGBFillColor(ctx, &red);
+    CGContextFillRect(ctx, &all);
+    CHECK(px_eq(fb, 64, 16, 16, 0, 15, 255, 0, 0, 255),
+          "clip path interior");
+    CHECK(px_eq(fb, 64, 16, 16, 15, 0, 0, 0, 0, 0), "clip path outside");
+    CGContextFillPath(ctx);
+    CHECK(count_px(fb, 64, 16, 16, 0, 255, 0, 255) == 0,
+          "clip consumed path");
+
+    clear_all(ctx, 16, 16);
+    CGPathRef path = CGPathCreateMutable();
+    CHECK(path != NULL && CGPathIsEmpty(path), "CGPath create");
+    if (!path) { CGContextRelease(ctx); return; }
+    CGRect pr = { { 2, 2 }, { 4, 4 } };
+    CGPathAddRect(path, NULL, &pr);
+    CHECK(!CGPathIsEmpty(path), "CGPath non-empty");
+    CGRect box;
+    CGPathGetBoundingBox(path, &box);
+    CHECK(box.origin.x == 2 && box.origin.y == 2 && box.size.width == 4 &&
+          box.size.height == 4, "CGPath bbox");
+    CGAffineTransform move = CGAffineTransformMakeTranslation(4, 0);
+    CGPathAddRect(path, &move, &pr);
+    CGPathGetBoundingBox(path, &box);
+    CHECK(box.origin.x == 2 && box.origin.y == 2 && box.size.width == 8 &&
+          box.size.height == 4, "CGPath transformed bbox");
+    CGPathRetain(path);
+    CGContextAddPath(ctx, path);
+    CGContextSetRGBFillColor(ctx, &red);
+    CGContextFillPath(ctx);
+    CHECK(count_px(fb, 64, 16, 16, 255, 0, 0, 255) == 32, "CGPath fill 32");
+    CGContextAddPath(ctx, path);
+    CGContextSetRGBFillColor(ctx, &blue);
+    CGContextFillPath(ctx);
+    CHECK(count_px(fb, 64, 16, 16, 0, 0, 255, 255) == 32, "CGPath add twice");
+    CGPathRelease(path);
+    CGPathRelease(path);
+
+    CGContextBeginPath(ctx);
+    CGContextMoveToPoint(ctx, &(CGPoint){ 0, 0 });
+    CGContextAddLineToPoint(ctx, &(CGPoint){ 10, 0 });
+    CGContextBeginPath(ctx);
+    CGContextSetRGBFillColor(ctx, &black);
+    CGContextFillPath(ctx);
+    CHECK(count_px(fb, 64, 16, 16, 0, 0, 255, 255) == 32, "BeginPath clears");
+    CGContextRelease(ctx);
+}
+
+static void test_line_style(void) {
+    unsigned char fb[32 * 32 * 4];
+    memset(fb, 0, sizeof(fb));
+    CGContextRef ctx = CGContextCreateWithBitmap(32, 32, 128, fb);
+    CHECK(ctx != NULL, "style ctx");
+    if (!ctx) return;
+    CGColorComponents black = { 0, 0, 0, 1 };
+    CGContextSetRGBStrokeColor(ctx, &black);
+    CGContextSetLineWidth(ctx, &(CGFloat){ 2.0 });
+    CGContextSetLineCap(ctx, kCGLineCapButt);
+    CGContextMoveToPoint(ctx, &(CGPoint){ 4, 10 });
+    CGContextAddLineToPoint(ctx, &(CGPoint){ 20, 10 });
+    CGContextStrokePath(ctx);
+    CHECK(count_px(fb, 128, 32, 32, 0, 0, 0, 255) == 32, "butt cap count");
+    CHECK(px_eq(fb, 128, 32, 32, 4, 21, 0, 0, 0, 255), "butt end pixel");
+    CHECK(px_eq(fb, 128, 32, 32, 3, 21, 0, 0, 0, 0), "butt no cap beyond");
+
+    clear_all(ctx, 32, 32);
+    CGContextSetLineCap(ctx, kCGLineCapSquare);
+    CGContextMoveToPoint(ctx, &(CGPoint){ 4, 10 });
+    CGContextAddLineToPoint(ctx, &(CGPoint){ 20, 10 });
+    CGContextStrokePath(ctx);
+    CHECK(count_px(fb, 128, 32, 32, 0, 0, 0, 255) == 36, "square cap count");
+    CHECK(px_eq(fb, 128, 32, 32, 3, 21, 0, 0, 0, 255), "square cap left");
+    CHECK(px_eq(fb, 128, 32, 32, 20, 21, 0, 0, 0, 255), "square cap right");
+
+    clear_all(ctx, 32, 32);
+    CGContextSetLineCap(ctx, kCGLineCapButt);
+    CGContextSetLineJoin(ctx, kCGLineJoinMiter);
+    CGContextMoveToPoint(ctx, &(CGPoint){ 4, 10 });
+    CGContextAddLineToPoint(ctx, &(CGPoint){ 12, 10 });
+    CGContextAddLineToPoint(ctx, &(CGPoint){ 12, 20 });
+    CGContextStrokePath(ctx);
+    CHECK(px_eq(fb, 128, 32, 32, 12, 22, 0, 0, 0, 255), "miter tip pixel");
+
+    clear_all(ctx, 32, 32);
+    CGContextSetLineJoin(ctx, kCGLineJoinBevel);
+    CGContextMoveToPoint(ctx, &(CGPoint){ 4, 10 });
+    CGContextAddLineToPoint(ctx, &(CGPoint){ 12, 10 });
+    CGContextAddLineToPoint(ctx, &(CGPoint){ 12, 20 });
+    CGContextStrokePath(ctx);
+    CHECK(px_eq(fb, 128, 32, 32, 12, 22, 0, 0, 0, 0), "bevel no tip pixel");
+
+    clear_all(ctx, 32, 32);
+    CGContextSetLineWidth(ctx, &(CGFloat){ 1.0 });
+    CGContextSetLineCap(ctx, kCGLineCapButt);
+    CGContextSetLineJoin(ctx, kCGLineJoinRound);
+    CGFloat lengths[2] = { 4.0, 4.0 };
+    CGContextSetLineDash(ctx, &(CGFloat){ 0.0 }, lengths, 2);
+    CGContextMoveToPoint(ctx, &(CGPoint){ 0, 10.5 });
+    CGContextAddLineToPoint(ctx, &(CGPoint){ 32, 10.5 });
+    CGContextStrokePath(ctx);
+    CHECK(count_px(fb, 128, 32, 32, 0, 0, 0, 255) == 16, "dash count 16");
+    CHECK(px_eq(fb, 128, 32, 32, 0, 21, 0, 0, 0, 255), "dash first on");
+    CHECK(px_eq(fb, 128, 32, 32, 4, 21, 0, 0, 0, 0), "dash gap start");
+    CHECK(px_eq(fb, 128, 32, 32, 8, 21, 0, 0, 0, 255), "dash second on");
+
+    clear_all(ctx, 32, 32);
+    CGContextSetLineDash(ctx, &(CGFloat){ 2.0 }, lengths, 2);
+    CGContextMoveToPoint(ctx, &(CGPoint){ 0, 10.5 });
+    CGContextAddLineToPoint(ctx, &(CGPoint){ 32, 10.5 });
+    CGContextStrokePath(ctx);
+    CHECK(px_eq(fb, 128, 32, 32, 0, 21, 0, 0, 0, 255), "dash phase first");
+    CHECK(px_eq(fb, 128, 32, 32, 2, 21, 0, 0, 0, 0), "dash phase gap");
+    CHECK(px_eq(fb, 128, 32, 32, 6, 21, 0, 0, 0, 255), "dash phase next on");
+    CGContextRelease(ctx);
+}
+
+static void test_blend_offscreen_colors(void) {
+    unsigned char fb[8 * 8 * 4];
+    memset(fb, 0, sizeof(fb));
+    CGContextRef ctx = CGContextCreateWithBitmap(8, 8, 32, fb);
+    CHECK(ctx != NULL, "blend ctx");
+    if (!ctx) return;
+    CGColorComponents red = { 1, 0, 0, 1 };
+    CGColorComponents blue = { 0, 0, 1, 1 };
+    CGColorComponents green = { 0, 1, 0, 1 };
+    CGRect all = { { 0, 0 }, { 8, 8 } };
+    CGContextSetRGBFillColor(ctx, &blue);
+    CGContextFillRect(ctx, &all);
+    CGContextSetRGBFillColor(ctx, &red);
+    CGContextSetBlendMode(ctx, kCGBlendModeMultiply);
+    CGContextFillRect(ctx, &all);
+    CHECK(count_px(fb, 32, 8, 8, 0, 0, 0, 255) == 64, "multiply blend black");
+    CGContextSetBlendMode(ctx, kCGBlendModeNormal);
+    clear_all(ctx, 8, 8);
+    CGContextSetRGBFillColor(ctx, &blue);
+    CGContextFillRect(ctx, &all);
+    CGContextSetRGBFillColor(ctx, &red);
+    CGContextSetBlendMode(ctx, kCGBlendModeScreen);
+    CGContextFillRect(ctx, &all);
+    CHECK(count_px(fb, 32, 8, 8, 255, 0, 255, 255) == 64, "screen blend magenta");
+    CGContextSetBlendMode(ctx, kCGBlendModeNormal);
+    clear_all(ctx, 8, 8);
+    CGContextSetRGBFillColor(ctx, &red);
+    CGContextFillRect(ctx, &all);
+    CGContextSetRGBFillColor(ctx, &green);
+    CGContextSetBlendMode(ctx, kCGBlendModePlusLighter);
+    CGContextFillRect(ctx, &all);
+    CHECK(count_px(fb, 32, 8, 8, 255, 255, 0, 255) == 64, "plus lighter yellow");
+    CGContextSetBlendMode(ctx, kCGBlendModeNormal);
+    clear_all(ctx, 8, 8);
+    CGContextSetRGBFillColor(ctx, &red);
+    CGContextFillRect(ctx, &all);
+    CGContextSetRGBFillColor(ctx, &blue);
+    CGContextSetBlendMode(ctx, kCGBlendModeCopy);
+    CGContextFillRect(ctx, &(CGRect){ { 0, 0 }, { 2, 2 } });
+    CHECK(px_eq(fb, 32, 8, 8, 0, 0, 0, 0, 255, 255), "copy blend");
+    CHECK(px_eq(fb, 32, 8, 8, 2, 2, 255, 0, 0, 255), "copy untouched");
+    CGContextSetBlendMode(ctx, kCGBlendModeNormal);
+    CGContextRelease(ctx);
+
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+    CHECK(rgb != NULL && gray != NULL, "color spaces");
+    CGFloat comps[4] = { 1.0, 0.5, 0.0, 1.0 };
+    CGColorRef c = CGColorCreate(rgb, comps);
+    CHECK(c != NULL, "CGColorCreate");
+    if (c) {
+        CGFloat out[4] = { 0, 0, 0, 0 };
+        CGColorGetComponents(c, out);
+        CHECK(out[0] == 1.0 && out[1] == 0.5 && out[2] == 0.0 &&
+              out[3] == 1.0, "CGColorGetComponents");
+        CGColorRef c2 = CGColorCreateCopyWithAlpha(c, &(CGFloat){ 0.25 });
+        CHECK(c2 != NULL, "copy with alpha");
+        if (c2) {
+            CGFloat a = 0;
+            CGColorGetAlpha(c2, &a);
+            CHECK(a == 0.25, "copy alpha read");
+            CGColorRelease(c2);
+        }
+        CGColorRelease(c);
+    }
+    CGFloat gcomp[2] = { 0.5, 1.0 };
+    CGColorRef gc = CGColorCreate(gray, gcomp);
+    CHECK(gc != NULL, "gray color create");
+    if (gc) {
+        CGFloat gout[4] = { 0, 0, 0, 0 };
+        CGColorGetComponents(gc, gout);
+        CHECK(gout[0] == 0.5 && gout[1] == 1.0, "gray components");
+        unsigned char gfb[4 * 4 * 4];
+        memset(gfb, 0, sizeof(gfb));
+        CGContextRef gctx = CGContextCreateWithBitmap(4, 4, 16, gfb);
+        CHECK(gctx != NULL, "gray ctx");
+        if (gctx) {
+            CGContextSetFillColorWithColor(gctx, gc);
+            CGRect gr = { { 0, 0 }, { 4, 4 } };
+            CGContextFillRect(gctx, &gr);
+            CHECK(count_px(gfb, 16, 4, 4, 128, 128, 128, 255) == 16,
+                  "gray color fill");
+            memset(gfb, 0, sizeof(gfb));
+            CGContextSetGrayFillColor(gctx, &(CGFloat[2]){ 0.25, 0.5 });
+            CGContextFillRect(gctx, &gr);
+            CHECK(count_px(gfb, 16, 4, 4, 32, 32, 32, 128) == 16,
+                  "gray fill alpha");
+            CGContextRelease(gctx);
+        }
+        CGColorRelease(gc);
+    }
+    if (rgb) CGColorSpaceRelease(rgb);
+    if (gray) CGColorSpaceRelease(gray);
+
+    CGContextRef off = CGBitmapContextCreate(NULL, 4, 4, 8, 0, NULL, 1);
+    CHECK(off != NULL, "offscreen create");
+    if (off) {
+        unsigned char *pix = CGContextGetPixels(off);
+        CHECK(pix != NULL && CGContextGetWidth(off) == 4 &&
+              CGContextGetHeight(off) == 4, "offscreen getters");
+        if (pix) {
+            int zeroed = 1;
+            for (int i = 0; i < 4 * 4 * 4; i++) if (pix[i]) zeroed = 0;
+            CHECK(zeroed, "offscreen zeroed");
+        }
+        CGContextSetRGBFillColor(off, &red);
+        CGContextFillRect(off, &(CGRect){ { 0, 0 }, { 2, 2 } });
+        CGImageRef snap = CGBitmapContextCreateImage(off);
+        CHECK(snap != NULL, "offscreen snapshot");
+        if (snap) {
+            clear_all(off, 4, 4);
+            CGContextDrawImage(off, NULL, snap);
+            CHECK(count_px(pix, 16, 4, 4, 255, 0, 0, 255) == 4,
+                  "snapshot copy back");
+            CGImageRelease(snap);
+        }
+        CGContextRelease(off);
+    }
+    CHECK(CGBitmapContextCreate(NULL, 4, 4, 16, 0, NULL, 1) == NULL,
+          "offscreen bits rejected");
+    CHECK(mb_cg_last_error()[0] != '\0', "offscreen error text");
+    unsigned char buf[64];
+    memset(buf, 0xAA, sizeof(buf));
+    CGContextRef borrowed = CGBitmapContextCreate(buf, 4, 4, 8, 16, NULL, 1);
+    CHECK(borrowed && CGContextGetPixels(borrowed) == buf &&
+          CGContextGetBytesPerRow(borrowed) == 16, "borrowed offscreen");
+    if (borrowed) CGContextRelease(borrowed);
+    mb_cg_clear_last_error();
+    CHECK(mb_cg_last_error()[0] == '\0', "clear last error");
+    CHECK(CGImageCreateWithPNGData((const unsigned char *)"x", 1) == NULL,
+          "PNG deferred returns NULL");
+    CHECK(mb_cg_last_error()[0] != '\0', "PNG deferred sets error");
+    mb_cg_clear_last_error();
+}
+
+static void test_gradients(void) {
+    unsigned char fb[16 * 4];
+    memset(fb, 0, sizeof(fb));
+    CGContextRef ctx = CGContextCreateWithBitmap(16, 1, 64, fb);
+    CHECK(ctx != NULL, "gradient ctx");
+    if (!ctx) return;
+    CGColorComponents black = { 0, 0, 0, 1 };
+    CGColorComponents white = { 1, 1, 1, 1 };
+    CGColorRef c0 = CGColorCreateRGBA(&black);
+    CGColorRef c1 = CGColorCreateRGBA(&white);
+    const CGColorRef cols[2] = { c0, c1 };
+    const CGFloat locs[2] = { 0.0, 1.0 };
+    CGGradientRef grad = CGGradientCreateWithColors(NULL, cols, locs, 2);
+    CHECK(grad != NULL, "linear gradient create");
+    if (grad) {
+        CGContextDrawLinearGradient(ctx, grad, &(CGPoint){ 0, 0.5 },
+                                    &(CGPoint){ 16, 0.5 }, 0);
+        CHECK(px_eq(fb, 64, 16, 1, 0, 0, 8, 8, 8, 255), "linear px0");
+        CHECK(px_eq(fb, 64, 16, 1, 7, 0, 120, 120, 120, 255), "linear px7");
+        CHECK(px_eq(fb, 64, 16, 1, 8, 0, 135, 135, 135, 255), "linear px8");
+        CHECK(px_eq(fb, 64, 16, 1, 15, 0, 247, 247, 247, 255), "linear px15");
+
+        memset(fb, 0, sizeof(fb));
+        CGContextDrawLinearGradient(ctx, grad, &(CGPoint){ 4, 0.5 },
+                                    &(CGPoint){ 12, 0.5 }, 0);
+        CHECK(px_eq(fb, 64, 16, 1, 0, 0, 0, 0, 0, 0), "linear outside before");
+        CHECK(px_eq(fb, 64, 16, 1, 15, 0, 0, 0, 0, 0), "linear outside after");
+        memset(fb, 0, sizeof(fb));
+        CGContextDrawLinearGradient(ctx, grad, &(CGPoint){ 4, 0.5 },
+                                    &(CGPoint){ 12, 0.5 },
+                                    kCGGradientDrawsBeforeStartLocation |
+                                    kCGGradientDrawsAfterEndLocation);
+        CHECK(px_eq(fb, 64, 16, 1, 0, 0, 0, 0, 0, 255), "linear before fill");
+        CHECK(px_eq(fb, 64, 16, 1, 15, 0, 255, 255, 255, 255), "linear after fill");
+        CGGradientRelease(grad);
+    }
+    CGColorRelease(c0);
+    CGColorRelease(c1);
+    CGContextRelease(ctx);
+
+    unsigned char one[4];
+    memset(one, 0, sizeof(one));
+    CGContextRef c1x = CGContextCreateWithBitmap(1, 1, 4, one);
+    CHECK(c1x != NULL, "gradient 1x1 ctx");
+    if (c1x) {
+        CGColorComponents r0 = { 1, 0, 0, 0.5 };
+        CGColorComponents b1 = { 0, 0, 1, 0.5 };
+        CGColorRef a0 = CGColorCreateRGBA(&r0);
+        CGColorRef a1 = CGColorCreateRGBA(&b1);
+        const CGColorRef ac[2] = { a0, a1 };
+        CGGradientRef ag = CGGradientCreateWithColors(NULL, ac, NULL, 2);
+        CHECK(ag != NULL, "alpha gradient create");
+        if (ag) {
+            CGContextDrawLinearGradient(c1x, ag, &(CGPoint){ 0, 0.5 },
+                                        &(CGPoint){ 1, 0.5 }, 0);
+            CHECK(px_eq(one, 4, 1, 1, 0, 0, 64, 0, 64, 128),
+                  "gradient alpha midpoint");
+            CGGradientRelease(ag);
+        }
+        CGColorRelease(a0);
+        CGColorRelease(a1);
+        CGContextRelease(c1x);
+    }
+
+    unsigned char rfb[8 * 8 * 4];
+    memset(rfb, 0, sizeof(rfb));
+    CGContextRef rctx = CGContextCreateWithBitmap(8, 8, 32, rfb);
+    CHECK(rctx != NULL, "radial ctx");
+    if (!rctx) return;
+    CGColorComponents red = { 1, 0, 0, 1 };
+    CGColorComponents blue = { 0, 0, 1, 1 };
+    CGColorRef rc0 = CGColorCreateRGBA(&red);
+    CGColorRef rc1 = CGColorCreateRGBA(&blue);
+    const CGColorRef rcols[2] = { rc0, rc1 };
+    CGGradientRef rg = CGGradientCreateWithColors(NULL, rcols, NULL, 2);
+    CHECK(rg != NULL, "radial gradient create");
+    if (rg) {
+        mb_cg_radial_gradient_t params;
+        params.start_center = &(CGPoint){ 4, 4 };
+        params.start_radius = &(CGFloat){ 0.0 };
+        params.end_center = &(CGPoint){ 4, 4 };
+        params.end_radius = &(CGFloat){ 4.0 };
+        CGContextDrawRadialGradient(rctx, rg, &params, 0);
+        CHECK(px_eq(rfb, 32, 8, 8, 4, 3, 210, 0, 45, 255), "radial mid pixel");
+        CHECK(px_eq(rfb, 32, 8, 8, 7, 7, 0, 0, 0, 0), "radial outside untouched");
+        memset(rfb, 0, sizeof(rfb));
+        CGContextDrawRadialGradient(rctx, rg, &params,
+                                    kCGGradientDrawsAfterEndLocation);
+        CHECK(px_eq(rfb, 32, 8, 8, 7, 7, 0, 0, 255, 255), "radial after fill");
+        params.start_radius = &(CGFloat){ 2.0 };
+        memset(rfb, 0, sizeof(rfb));
+        CGContextDrawRadialGradient(rctx, rg, &params, 0);
+        CHECK(px_eq(rfb, 32, 8, 8, 4, 3, 0, 0, 0, 0), "radial before untouched");
+        memset(rfb, 0, sizeof(rfb));
+        CGContextDrawRadialGradient(rctx, rg, &params,
+                                    kCGGradientDrawsBeforeStartLocation);
+        CHECK(px_eq(rfb, 32, 8, 8, 4, 3, 255, 0, 0, 255), "radial before fill");
+        CGGradientRelease(rg);
+    }
+    CGColorRelease(rc0);
+    CGColorRelease(rc1);
+    CGContextRelease(rctx);
+}
+
+static void test_attributed_framesetter(void) {
+    unsigned char fb[48 * 32 * 4];
+    memset(fb, 0, sizeof(fb));
+    CGContextRef ctx = CGContextCreateWithBitmap(48, 32, 192, fb);
+    CHECK(ctx != NULL, "attributed ctx");
+    if (!ctx) return;
+    CGColorComponents blue = { 0, 0, 1, 1 };
+    CGColorComponents red = { 1, 0, 0, 1 };
+    CGContextSetRGBFillColor(ctx, &blue);
+    CGColorComponents rc = { 1, 0, 0, 1 };
+    CGColorRef redc = CGColorCreateRGBA(&rc);
+
+    CFAttributedStringRef attr = mb_ct_attributed_create("A B");
+    CHECK(attr != NULL && mb_ct_attributed_length(attr) == 3, "attr create");
+    if (attr && redc) {
+        mb_ct_attributed_set_color(attr, redc, 2, 1);
+        CTLineRef line = CTLineCreateWithAttributedString(attr);
+        CHECK(line != NULL, "attributed line");
+        if (line) {
+            CGFloat a = 0, d = 0, l = 0, w = 0;
+            CTLineGetTypographicBounds(line, &a, &d, &l, &w);
+            CHECK(a == 7 && d == 1 && l == 2 && w == 18, "attributed bounds");
+            CGPoint o = { 1, 8 };
+            CTLineDraw(ctx, line, &o);
+            int red_count = count_px(fb, 192, 48, 32, 255, 0, 0, 255);
+            int blue_count = count_px(fb, 192, 48, 32, 0, 0, 255, 255);
+            CHECK(red_count > 0 && blue_count > 0, "attributed colors");
+            CTLineRelease(line);
+        }
+        clear_all(ctx, 48, 32);
+        line = CTLineCreateWithAttributedString(attr);
+        if (line) {
+            CGPoint o = { 1, 8 };
+            CTLineDraw(ctx, line, &o);
+            int blue_plain = count_px(fb, 192, 48, 32, 0, 0, 255, 255);
+            CTLineRelease(line);
+            clear_all(ctx, 48, 32);
+            mb_ct_attributed_set_underline(attr, 1, 0, 1);
+            line = CTLineCreateWithAttributedString(attr);
+            CGPoint o2 = { 1, 8 };
+            CTLineDraw(ctx, line, &o2);
+            int blue_ul = count_px(fb, 192, 48, 32, 0, 0, 255, 255);
+            CHECK(blue_ul == blue_plain + 6, "attributed underline delta");
+            CTLineRelease(line);
+        }
+        CGFloat size14 = 14.0;
+        CTFontRef big = CTFontCreateWithName("Helvetica", &size14);
+        CHECK(big != NULL, "attributed big font");
+        if (big) {
+            mb_ct_attributed_set_font(attr, big, 2, 1);
+            clear_all(ctx, 48, 32);
+            CTLineRef line = CTLineCreateWithAttributedString(attr);
+            CHECK(line != NULL, "attributed mixed line");
+            if (line) {
+                CGFloat a = 0, d = 0, l = 0, w = 0;
+                CTLineGetTypographicBounds(line, &a, &d, &l, &w);
+                CHECK(a == 14 && d == 2 && l == 4 && w == 24,
+                      "attributed mixed bounds");
+                CGPoint o = { 1, 1 };
+                CTLineDraw(ctx, line, &o);
+                CHECK(px_eq(fb, 192, 48, 32, 2, 24, 0, 0, 255, 255),
+                      "mixed A top");
+                CHECK(px_eq(fb, 192, 48, 32, 13, 18, 0, 0, 255, 255),
+                      "mixed B top");
+                CTLineRelease(line);
+            }
+            CTFontRelease(big);
+        }
+        mb_ct_attributed_release(attr);
+    }
+    if (redc) CGColorRelease(redc);
+    CGContextRelease(ctx);
+
+    unsigned char ffb[32 * 40 * 4];
+    memset(ffb, 0, sizeof(ffb));
+    CGContextRef fctx = CGContextCreateWithBitmap(32, 40, 128, ffb);
+    CHECK(fctx != NULL, "frame ctx");
+    if (!fctx) return;
+    CGContextSetRGBFillColor(fctx, &blue);
+    CFAttributedStringRef text = mb_ct_attributed_create("AAAA AAAA AAAA");
+    CHECK(text != NULL, "frame attr");
+    if (text) {
+        CTFramesetterRef fs = CTFramesetterCreateWithAttributedString(text);
+        CHECK(fs != NULL, "framesetter create");
+        mb_ct_attributed_release(text);
+        if (fs) {
+            CGPathRef path = CGPathCreateMutable();
+            CHECK(path != NULL, "frame path");
+            if (path) {
+                CGPathAddRect(path, NULL, &(CGRect){ { 0, 0 }, { 30, 40 } });
+                CTFrameRef frame = CTFramesetterCreateFrame(fs, path);
+                CHECK(frame != NULL && CTFrameGetLineCount(frame) == 3,
+                      "frame wraps to 3 lines");
+                if (frame) {
+                    CTFrameDraw(frame, fctx);
+                    CHECK(px_eq(ffb, 128, 32, 40, 1, 0, 0, 0, 255, 255),
+                          "frame line1 ink");
+                    CHECK(px_eq(ffb, 128, 32, 40, 1, 10, 0, 0, 255, 255),
+                          "frame line2 ink");
+                    CHECK(px_eq(ffb, 128, 32, 40, 1, 20, 0, 0, 255, 255),
+                          "frame line3 ink");
+                    CTFrameRelease(frame);
+                }
+                CGPathRef shortp = CGPathCreateMutable();
+                CGPathAddRect(shortp, NULL, &(CGRect){ { 0, 0 }, { 30, 15 } });
+                CTFrameRef shortf = CTFramesetterCreateFrame(fs, shortp);
+                CHECK(shortf != NULL && CTFrameGetLineCount(shortf) == 1,
+                      "frame clips vertically");
+                if (shortf) CTFrameRelease(shortf);
+                CGPathRelease(shortp);
+                CHECK(CTFramesetterCreateFrame(fs, NULL) == NULL,
+                      "frame NULL path");
+                CGPathRelease(path);
+            }
+            CTFramesetterRelease(fs);
+        }
+    }
+
+    /* Empty path (bbox zero) yields NULL. */
+    CFAttributedStringRef ax = mb_ct_attributed_create("A");
+    CTFramesetterRef fxs = CTFramesetterCreateWithAttributedString(ax);
+    CGPathRef emptyp = CGPathCreateMutable();
+    CHECK(fxs && emptyp &&
+          CTFramesetterCreateFrame(fxs, emptyp) == NULL, "frame empty path");
+    if (emptyp) CGPathRelease(emptyp);
+    if (fxs) CTFramesetterRelease(fxs);
+    if (ax) mb_ct_attributed_release(ax);
+    CGContextRelease(fctx);
+}
+
+static void test_real_fonts(void) {
+    unsigned char ttf[1024];
+    size_t n = build_synth_ttf(ttf, sizeof(ttf));
+    CHECK(n > 0, "synth TTF build");
+    if (!n) return;
+    CHECK(CTFontManagerRegisterFontData("SynthTest", ttf, n) == 1,
+          "register synth TTF");
+    CGFloat sz20 = 20.0;
+    CTFontRef font = CTFontCreateWithNameAndSize("SynthTest", &sz20);
+    CHECK(font != NULL, "create synth font");
+    if (!font) return;
+    CHECK(CTFontGetGlyphForChar(font, 'A') == 1, "synth glyph A");
+    CHECK(CTFontGetGlyphForChar(font, 'B') == 2, "synth glyph B");
+    CHECK(CTFontGetGlyphForChar(font, 'C') == 0, "synth glyph C missing");
+    CGFloat v = -1;
+    CTFontGetAscent(font, &v);
+    CHECK(v == 16.0, "synth ascent 16");
+    CTFontGetDescent(font, &v);
+    CHECK(v == 4.0, "synth descent 4");
+    CTFontGetLeading(font, &v);
+    CHECK(v == 0.0, "synth leading 0");
+    CTFontGetSize(font, &v);
+    CHECK(v == 20.0, "synth size 20");
+    CTFontGetAdvanceForGlyph(font, 1, &v);
+    CHECK(v == 12.0, "synth advance 12");
+
+    unsigned char fb[32 * 32 * 4];
+    memset(fb, 0, sizeof(fb));
+    CGContextRef ctx = CGContextCreateWithBitmap(32, 32, 128, fb);
+    CHECK(ctx != NULL, "realfont ctx");
+    if (ctx) {
+        CGColorComponents blue = { 0, 0, 1, 1 };
+        CGContextSetRGBFillColor(ctx, &blue);
+        CTLineRef line = CTLineCreateWithString(font, "A");
+        CHECK(line != NULL, "synth line A");
+        if (line) {
+            CGFloat a = 0, d = 0, l = 0, w = 0;
+            CTLineGetTypographicBounds(line, &a, &d, &l, &w);
+            CHECK(a == 16 && d == 4 && l == 0 && w == 12, "synth line bounds");
+            CGPoint o = { 2.25, 2.25 };
+            CTLineDraw(ctx, line, &o);
+            CHECK(px_eq(fb, 128, 32, 32, 4, 29, 0, 0, 143, 143),
+                  "synth AA corner 143");
+            CHECK(px_eq(fb, 128, 32, 32, 5, 29, 0, 0, 191, 191),
+                  "synth AA edge 191");
+            CHECK(px_eq(fb, 128, 32, 32, 10, 20, 0, 0, 255, 255),
+                  "synth interior full");
+            CHECK(px_eq(fb, 128, 32, 32, 21, 29, 0, 0, 0, 0),
+                  "synth outside transparent");
+            CTLineRelease(line);
+        }
+        clear_all(ctx, 32, 32);
+        line = CTLineCreateWithString(font, "B");
+        CHECK(line != NULL, "synth composite line B");
+        if (line) {
+            CGPoint o = { 2, 2 };
+            CTLineDraw(ctx, line, &o);
+            CHECK(count_px(fb, 128, 32, 32, 0, 0, 255, 255) == 224,
+                  "composite glyph count 224");
+            CTLineRelease(line);
+        }
+        CGContextRelease(ctx);
+    }
+    CTFontRelease(font);
+
+    unsigned char otto[28];
+    memset(otto, 0, sizeof(otto));
+    otto[0] = 'O'; otto[1] = 'T'; otto[2] = 'T'; otto[3] = 'O';
+    put16(otto + 4, 1);
+    put32(otto + 12, 0x68656164u);
+    put32(otto + 20, 28);
+    put32(otto + 24, 0);
+    CHECK(CTFontManagerRegisterFontData("OttoTest", otto, sizeof(otto)) == 0,
+          "CFF font fails explicitly");
+    CHECK(mb_cg_last_error()[0] != '\0', "CFF error text");
+
+    static const char *const paths[] = {
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        NULL
+    };
+    const char *djpath = getenv("MB_FONT_PATH");
+    int loaded = 0;
+    for (int i = -1; i < 3 && !loaded; i++) {
+        const char *p = (i < 0) ? djpath : paths[i];
+        if (!p || !p[0]) continue;
+        FILE *fp = fopen(p, "rb");
+        if (!fp) continue;
+        fclose(fp);
+        if (CTFontManagerRegisterFontsForURL(p, 0)) loaded = 1;
+    }
+    if (loaded) {
+        CGFloat sz24 = 24.0;
+        CTFontRef dj = CTFontCreateWithNameAndSize("DejaVu Sans", &sz24);
+        if (!dj) dj = CTFontCreateWithNameAndSize("DejaVuSans", &sz24);
+        CHECK(dj != NULL, "DejaVu real font create");
+        if (dj) {
+            CHECK(CTFontGetGlyphForChar(dj, 'H') != 0, "DejaVu glyph H");
+            unsigned char dfb[64 * 64 * 4];
+            memset(dfb, 0, sizeof(dfb));
+            CGContextRef dctx = CGContextCreateWithBitmap(64, 64, 256, dfb);
+            if (dctx) {
+                CGColorComponents white = { 1, 1, 1, 1 };
+                CGContextSetRGBFillColor(dctx, &white);
+                CTLineRef dl = CTLineCreateWithString(dj, "HH");
+                CHECK(dl != NULL, "DejaVu line");
+                if (dl) {
+                    CGFloat a = 0, d = 0, l = 0, w = 0;
+                    CTLineGetTypographicBounds(dl, &a, &d, &l, &w);
+                    CHECK(a > 0 && d > 0 && w > 0, "DejaVu bounds");
+                    CGPoint o = { 2.5, 4.5 };
+                    CTLineDraw(dctx, dl, &o);
+                    CHECK(count_px(dfb, 256, 64, 64, 255, 255, 255, 255) > 0,
+                          "DejaVu opaque glyph pixels");
+                    CHECK(count_partial_alpha(dfb, 256, 64, 64) > 0,
+                          "DejaVu antialiased edge pixels");
+                    CHECK(count_nonzero_alpha(dfb, 256, 64, 64) > 0,
+                          "DejaVu coverage present");
+                    CTLineRelease(dl);
+                }
+                CGContextRelease(dctx);
+            }
+            CTFontRelease(dj);
+        }
+    } else {
+        printf("note: DejaVu font not found; synthetic real-font checks only\n");
+    }
+}
+
 int main(void) {
     test_rects();
     test_stroke_and_paths();
     test_alpha_and_images();
     test_text();
     test_present_hook();
+    test_ctm_and_state();
+    test_clip_and_paths();
+    test_line_style();
+    test_blend_offscreen_colors();
+    test_gradients();
+    test_attributed_framesetter();
+    test_real_fonts();
     if (failures) {
         fprintf(stderr, "cg-host-test: %d failure(s)\n", failures);
         return 1;

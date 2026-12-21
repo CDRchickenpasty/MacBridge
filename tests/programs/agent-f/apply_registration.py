@@ -344,6 +344,23 @@ def main():
         ],
     )
 
+    ensure_manifest(
+        p("tests", "programs.manifest"),
+        "# Agent F Wave 3: real fonts, moderate CG/CT guest ARM64 programs.",
+        [
+            "agent-f-cg-path O2",
+            "agent-f-cg-dash O2",
+            "agent-f-cg-clip O2",
+            "agent-f-cg-ctm O2",
+            "agent-f-cg-gradient-linear O2",
+            "agent-f-cg-gradient-radial O2",
+            "agent-f-cg-byvalue O2",
+            "agent-f-ct-attributed O2",
+            "agent-f-ct-framesetter O2",
+            "agent-f-ct-realtext O2",
+        ],
+    )
+
     # 5. src/shims.c: look up and dispatch the CG/CT host exports.
     replace_once(
         p("src", "shims.c"),

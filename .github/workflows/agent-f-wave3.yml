@@ -40,7 +40,8 @@ jobs:
             src/ct/ct_font.c src/ct/ct_line.c src/ct/ct_glyphs.c \
             src/ct/ct_truetype.c src/ct/ct_attributed.c \
             src/ct/ct_framesetter.c -lm
-          ./build/cg-host-test
+          ./build/cg-host-test 2>&1 | tee cg-host-run.log
+          tail -n 30 cg-host-run.log
       - name: Run full suite (gcc + clang)
         run: |
           set -uo pipefail
