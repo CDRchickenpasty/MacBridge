@@ -263,7 +263,8 @@ static void test_alpha_and_images(void) {
     }
 
     memset(fb, 0, sizeof(fb));
-    CGContextSetRGBFillColor(ctx, &blue);
+    CGColorComponents bg = { 0.0, 0.0, 1.0, 1.0 };
+    CGContextSetRGBFillColor(ctx, &bg);
     CGContextFillRect(ctx, &all);
     unsigned char half_white[4] = { 128, 128, 128, 128 };
     CGImageRef img2 = CGImageCreateWithRGBA(1, 1, 4, half_white);

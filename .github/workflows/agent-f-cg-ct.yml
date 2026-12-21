@@ -72,6 +72,15 @@ jobs:
           tail -n 30 "$GITHUB_WORKSPACE/fresh.log"
           awk '/^Passed:/ { complete = ($2 >= 174 && $4 == 0 && $6 == 0) } END { exit !complete }' "$GITHUB_WORKSPACE/fresh.log"
           test "$(grep -c 'PASS.*JIT differential' "$GITHUB_WORKSPACE/fresh.log")" -ge 61
+      - name: Show compiler and test failure blocks
+        if: failure()
+        run: |
+          echo "--- compiler failures block ---"
+          sed -n '/--- compiler failures ---/,/--- end compiler failures ---/p' agent-f-tests.log || true
+          echo "--- end compiler failures block ---"
+          echo "--- agent-f FAIL lines ---"
+          grep -n 'FAIL.*agent-f\|FAIL: CoreGraphics' agent-f-tests.log || true
+          echo "--- end agent-f FAIL lines ---"
       - name: Upload failure logs
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
