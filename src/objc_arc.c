@@ -82,7 +82,7 @@ void *objc_retainAutorelease(void *obj) {
     objc_retain(obj);
     return objc_autorelease(obj);
 }
-void *objc_retainBlock(void *block) { return objc_retain(block); }
+void *objc_retainBlock(void *block) { return mb_blocks_retain(block); }
 void *objc_unsafeClaimAutoreleasedReturnValue(void *obj) { return obj; }
 
 void objc_storeStrong(void **location, void *obj) {
@@ -159,22 +159,26 @@ void objc_destroyWeak(void **location) {
 
 void *objc_loadWeakRetained(void **location) {
     if (!location) return NULL;
-    void *obj = NULL;
+    void *retained = NULL;
     mb_objc_lock();
-    if (*location) {
-        int found = 0;
-        for (int i = 0; i < g_nweaks; i++) {
-            if (g_weaks[i].location == location) {
-                found = 1;
-                obj = g_weaks[i].obj;
-                break;
-            }
+    void *obj = NULL;
+    int found = 0;
+    for (int i = 0; i < g_nweaks; i++) {
+        if (g_weaks[i].location == location) {
+            found = 1;
+            obj = g_weaks[i].obj;
+            break;
         }
-        if (!found) obj = *location;
-        else if (!obj) *location = NULL;
+    }
+    if (!found) obj = *location;
+    if (obj) {
+        /* Retain while holding the runtime lock so a concurrent last
+         * release (which zeroes weak slots) cannot free it first. */
+        retained = mb_objc_retain_locked(obj);
+        if (!retained) *location = NULL;
     }
     mb_objc_unlock();
-    return obj ? objc_retain(obj) : NULL;
+    return retained;
 }
 
 void *objc_storeWeak(void **location, void *obj) {

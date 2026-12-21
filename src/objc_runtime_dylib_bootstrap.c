@@ -87,6 +87,46 @@ static void *mb_lookup_core(const char *name) {
         S("_objc_storeWeak", objc_storeWeak),
         S("_objc_retainAutorelease", objc_retainAutorelease),
         S("_objc_retainBlock", objc_retainBlock),
+        /* blocks (libclosure; Mach-O names carry the leading _) */
+        S("__Block_copy", _Block_copy),
+        S("__Block_release", _Block_release),
+        S("_Block_copy", Block_copy),
+        S("_Block_release", Block_release),
+        S("__Block_object_assign", _Block_object_assign),
+        S("__Block_object_dispose", _Block_object_dispose),
+        /* protocols */
+        S("_objc_getProtocol", objc_getProtocol),
+        S("_protocol_getName", protocol_getName),
+        S("_protocol_conformsToProtocol", protocol_conformsToProtocol),
+        S("_protocol_isEqual", protocol_isEqual),
+        S("_class_conformsToProtocol", class_conformsToProtocol),
+        S("_object_conformsToProtocol", object_conformsToProtocol),
+        S("_protocol_getMethodDescription", protocol_getMethodDescription),
+        /* associated objects */
+        S("_objc_setAssociatedObject", objc_setAssociatedObject),
+        S("_objc_getAssociatedObject", objc_getAssociatedObject),
+        S("_objc_removeAssociatedObjects", objc_removeAssociatedObjects),
+        /* properties */
+        S("_objc_getProperty", objc_getProperty),
+        S("_objc_getProperty_nonatomic", objc_getProperty_nonatomic),
+        S("_objc_getProperty_nonatomic_copy",
+          objc_getProperty_nonatomic_copy),
+        S("_objc_setProperty", objc_setProperty),
+        S("_objc_setProperty_atomic", objc_setProperty_atomic),
+        S("_objc_setProperty_atomic_copy", objc_setProperty_atomic_copy),
+        S("_objc_setProperty_nonatomic", objc_setProperty_nonatomic),
+        S("_objc_setProperty_nonatomic_copy",
+          objc_setProperty_nonatomic_copy),
+        S("_class_getProperty", class_getProperty),
+        S("_class_getClassProperty", class_getClassProperty),
+        S("_class_copyPropertyList", class_copyPropertyList),
+        S("_property_getName", property_getName),
+        S("_property_getAttributes", property_getAttributes),
+        /* image registration / probes */
+        S("_mb_objc_register_image", mb_objc_register_image),
+        S("_mb_objc_register_sections", mb_objc_register_sections),
+        S("_mb_objc_class_count", mb_objc_class_count),
+        S("_mb_objc_protocol_count", mb_objc_protocol_count),
         /* introspection */
         S("_objc_getClass", objc_getClass),
         S("_objc_lookUpClass", objc_lookUpClass),
@@ -114,6 +154,7 @@ static void *mb_lookup_core(const char *name) {
         S("_object_setIvar", object_setIvar),
         /* Foundation C entry points */
         S("_NSLog", mb_nslog_shim),
+        S("_mb_nslog_va_shim", mb_nslog_va_shim),
         /* clang ObjC EH / personality imports */
         S("_objc_begin_catch", mb_objc_begin_catch),
         S("_objc_end_catch", mb_objc_end_catch),
@@ -171,6 +212,25 @@ void *mb_objc_lookup_symbol(const char *name) {
         }
         return NULL;
     }
+    static const char proto_prefix[] = "_OBJC_PROTOCOL_$_";
+    if (strncmp(name, proto_prefix, sizeof(proto_prefix) - 1) == 0) {
+        const char *pn = name + sizeof(proto_prefix) - 1;
+        void *proto = mb_objc_protocol_named(pn);
+        if (proto) return proto;
+        /* Reserved prefix: also try the plain protocol name as a symbol. */
+        return mb_lookup_core(pn);
+    }
+    /* Concrete block classes are data symbols whose value is the class
+     * object pointer placed directly into the GOT slot. */
+    if (strcmp(name, "__NSConcreteStackBlock") == 0 ||
+        strcmp(name, "_NSConcreteStackBlock") == 0)
+        return mb_blocks_class_named("NSConcreteStackBlock");
+    if (strcmp(name, "__NSConcreteMallocBlock") == 0 ||
+        strcmp(name, "_NSConcreteMallocBlock") == 0)
+        return mb_blocks_class_named("NSConcreteMallocBlock");
+    if (strcmp(name, "__NSConcreteGlobalBlock") == 0 ||
+        strcmp(name, "_NSConcreteGlobalBlock") == 0)
+        return mb_blocks_class_named("NSConcreteGlobalBlock");
     return mb_lookup_core(name);
 }
 

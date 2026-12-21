@@ -117,16 +117,35 @@ static void mb_sb_add(mb_sbuf_t *b, const char *s, size_t n) {
     b->buf[b->len] = '\0';
 }
 
-static uint64_t mb_next_int(uint64_t *iregs, int niregs, int *idx) {
-    if (iregs && *idx < niregs) return iregs[(*idx)++];
-    (*idx)++;
+/* Argument source for the formatter: separate integer/FP register files
+ * (dispatch without a captured caller SP) or unified 8-byte stack slots
+ * (Apple's ARM64 variadic ABI at the caller SP). */
+typedef struct {
+    uint64_t *iregs;
+    int niregs;
+    int iidx;
+    const mb_fp_snapshot_t *fp;
+    int fidx;
+    const uint64_t *slots;
+    int sidx;
+} mb_fmt_args_t;
+
+static uint64_t mb_next_int(mb_fmt_args_t *a) {
+    if (a->slots) return a->slots[a->sidx++];
+    if (a->iregs && a->iidx < a->niregs) return a->iregs[a->iidx++];
+    a->iidx++;
     return 0;
 }
 
-static double mb_next_fp(const mb_fp_snapshot_t *fp, int *idx) {
+static double mb_next_fp(mb_fmt_args_t *a) {
     double d = 0.0;
-    if (fp && *idx < 8) d = fp->d[(*idx)];
-    (*idx)++;
+    if (a->slots) {
+        uint64_t bits = a->slots[a->sidx++];
+        memcpy(&d, &bits, sizeof(d));
+        return d;
+    }
+    if (a->fp && a->fidx < 8) d = a->fp->d[a->fidx];
+    a->fidx++;
     return d;
 }
 
@@ -148,11 +167,17 @@ static void mb_append_snprintf(mb_sbuf_t *b, const char *conv, long long v,
     }
 }
 
-char *mb_format_build(const char *fmt, uint64_t *iregs, int niregs,
-                      const mb_fp_snapshot_t *fp, size_t *out_len) {
+static char *mb_format_build_core(const char *fmt, uint64_t *iregs, int niregs,
+                                  const mb_fp_snapshot_t *fp,
+                                  const uint64_t *slots, size_t *out_len) {
     mb_sbuf_t b = {0};
     if (!fmt) fmt = "";
-    int iidx = 0, fidx = 0;
+    mb_fmt_args_t a;
+    memset(&a, 0, sizeof(a));
+    a.iregs = iregs;
+    a.niregs = niregs;
+    a.fp = fp;
+    a.slots = slots;
     for (size_t i = 0; fmt[i]; ) {
         if (fmt[i] != '%') {
             size_t j = i;
@@ -173,7 +198,7 @@ char *mb_format_build(const char *fmt, uint64_t *iregs, int niregs,
         while (fmt[i] && strchr("-+ 0#", fmt[i]) && ci + 2 < sizeof(conv))
             conv[ci++] = fmt[i++];
         if (fmt[i] == '*') {
-            int w = (int)(int32_t)mb_next_int(iregs, niregs, &iidx);
+            int w = (int)(int32_t)mb_next_int(&a);
             ci += (size_t)snprintf(conv + ci, sizeof(conv) - ci, "%d", w);
             i++;
         } else {
@@ -183,7 +208,7 @@ char *mb_format_build(const char *fmt, uint64_t *iregs, int niregs,
         if (fmt[i] == '.') {
             if (ci + 2 < sizeof(conv)) conv[ci++] = fmt[i++];
             if (fmt[i] == '*') {
-                int p = (int)(int32_t)mb_next_int(iregs, niregs, &iidx);
+                int p = (int)(int32_t)mb_next_int(&a);
                 ci += (size_t)snprintf(conv + ci, sizeof(conv) - ci, "%d", p);
                 i++;
             } else {
@@ -207,38 +232,38 @@ char *mb_format_build(const char *fmt, uint64_t *iregs, int niregs,
             break;
         }
         if (spec == '@') {
-            uint64_t v = mb_next_int(iregs, niregs, &iidx);
+            uint64_t v = mb_next_int(&a);
             void *desc = mb_objc_object_description(P(v));
             if (!desc) { mb_sb_add(&b, "(null)", 6); continue; }
             size_t dl = 0;
             const char *ds = mb_nsstring_cstr(desc, &dl);
             mb_sb_add(&b, ds, dl);
         } else if (spec == 's') {
-            const char *s = (const char *)P(mb_next_int(iregs, niregs, &iidx));
+            const char *s = (const char *)P(mb_next_int(&a));
             if (!s) s = "(null)";
             /* honor a simple .precision limit if present (not required for
              * the basic surface, ignored). */
             mb_sb_add(&b, s, strlen(s));
         } else if (spec == 'c') {
-            char c = (char)mb_next_int(iregs, niregs, &iidx);
+            char c = (char)mb_next_int(&a);
             mb_sb_add(&b, &c, 1);
         } else if (spec == 'd' || spec == 'i') {
-            long long v = (long long)(int64_t)mb_next_int(iregs, niregs, &iidx);
+            long long v = (long long)(int64_t)mb_next_int(&a);
             if (len_mod == 4) v = (long long)(short)v;
             conv[ci++] = 'l'; conv[ci++] = 'l'; conv[ci++] = 'd';
             conv[ci] = '\0';
             mb_append_snprintf(&b, conv, v, 0, 0, 0.0, 0, NULL);
         } else if (spec == 'u' || spec == 'x' || spec == 'X' || spec == 'o') {
-            unsigned long long v = mb_next_int(iregs, niregs, &iidx);
+            unsigned long long v = mb_next_int(&a);
             conv[ci++] = 'l'; conv[ci++] = 'l'; conv[ci++] = spec;
             conv[ci] = '\0';
             mb_append_snprintf(&b, conv, 0, v, 1, 0.0, 0, NULL);
         } else if (strchr("fFeEgGaA", spec)) {
-            double v = mb_next_fp(fp, &fidx);
+            double v = mb_next_fp(&a);
             conv[ci++] = spec; conv[ci] = '\0';
             mb_append_snprintf(&b, conv, 0, 0, 0, v, 1, NULL);
         } else if (spec == 'p') {
-            void *v = P(mb_next_int(iregs, niregs, &iidx));
+            void *v = P(mb_next_int(&a));
             conv[ci++] = 'p'; conv[ci] = '\0';
             char tmp[64];
             int n = snprintf(tmp, sizeof(tmp), conv, v);
@@ -252,6 +277,24 @@ char *mb_format_build(const char *fmt, uint64_t *iregs, int niregs,
     if (!b.buf) { b.buf = (char *)calloc(1, 1); }
     if (out_len) *out_len = b.len;
     return b.buf;
+}
+
+char *mb_format_build(const char *fmt, uint64_t *iregs, int niregs,
+                      const mb_fp_snapshot_t *fp, size_t *out_len) {
+    return mb_format_build_core(fmt, iregs, niregs, fp, NULL, out_len);
+}
+
+char *mb_format_build_slots(const char *fmt, uint64_t sp, size_t *out_len) {
+    if (!sp) return mb_format_build_core(fmt, NULL, 0, NULL, NULL, out_len);
+    return mb_format_build_core(fmt, NULL, 0, NULL,
+                                (const uint64_t *)(uintptr_t)sp, out_len);
+}
+
+void *mb_nsstring_format_slots_owned(const char *fmt, uint64_t sp) {
+    size_t len = 0;
+    char *buf = mb_format_build_slots(fmt, sp, &len);
+    if (!buf) return NULL;
+    return mb_nsstring_new_owned(buf, len, len + 1);
 }
 
 void *mb_nsstring_format_owned(const char *fmt, uint64_t *iregs, int niregs,
@@ -344,17 +387,21 @@ static u64 ns_class_withFormat(ARGS6) {
     }
     /* Apple's ARM64 variadic ABI passes variadic arguments on the guest
      * stack (8-byte slots) at the caller's SP; the dispatch stub publishes
-     * that SP through its scratch struct.  Fall back to x3..x5 only when no
-     * stack pointer was captured (non-stub dispatch). */
-    uint64_t iregs[4] = { a3, a4, a5, 0 };
+     * that SP through its scratch struct.  In slot mode every conversion
+     * (including %f) reads its own 8-byte slot; fall back to x3..x5 and the
+     * FP snapshot only when no stack pointer was captured. */
     uint64_t vsp = mb_objc_vararg_stack();
     if (vsp) {
-        const uint64_t *args = (const uint64_t *)(uintptr_t)vsp;
-        for (int i = 0; i < 4; i++) iregs[i] = args[i];
+        if (getenv("MB_OBJC_DEBUG"))
+            fprintf(stderr, "nsfmtdbg fmt=%s vsp=%llx slots\n",
+                    fmt ? fmt : "(null)", (unsigned long long)vsp);
+        void *s = mb_nsstring_format_slots_owned(fmt ? fmt : "", vsp);
+        return U(s ? objc_autorelease(s) : NULL);
     }
+    uint64_t iregs[4] = { a3, a4, a5, 0 };
     if (getenv("MB_OBJC_DEBUG"))
-        fprintf(stderr, "nsfmtdbg fmt=%s vsp=%llx a0=%llx a1=%llx a2=%llx\n",
-                fmt ? fmt : "(null)", (unsigned long long)vsp,
+        fprintf(stderr, "nsfmtdbg fmt=%s regs a0=%llx a1=%llx a2=%llx\n",
+                fmt ? fmt : "(null)",
                 (unsigned long long)iregs[0], (unsigned long long)iregs[1],
                 (unsigned long long)iregs[2]);
     return U(mb_nsstring_format_from_regs(fmt ? fmt : "",

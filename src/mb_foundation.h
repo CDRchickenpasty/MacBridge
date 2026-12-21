@@ -14,6 +14,7 @@
 
 extern void *NSObject_class(void);
 extern void *NSString_class(void);
+extern void *NSMutableString_class(void);
 extern void *NSArray_class(void);
 extern void *NSMutableArray_class(void);
 extern void *NSDictionary_class(void);

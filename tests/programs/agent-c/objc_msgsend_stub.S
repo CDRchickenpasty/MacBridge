@@ -113,3 +113,18 @@ _objc_msgSend_fpret:
 .p2align 2
 _objc_msgSend_stret:
     b _objc_msgSend
+
+/* _NSLog guest trampoline: Apple's ARM64 variadic ABI passes variadic
+ * arguments on the guest stack at the caller's SP.  Capture SP into x1 and
+ * call the host mb_nslog_va_shim(fmt, sp), which formats from 8-byte stack
+ * slots (numeric, %@, %s and %f all read the stack). */
+.globl _NSLog
+.p2align 2
+_NSLog:
+    mov x1, sp
+    stp x29, x30, [sp, #-16]!
+    adrp x16, _mb_nslog_va_shim@GOTPAGE
+    ldr x16, [x16, _mb_nslog_va_shim@GOTPAGEOFF]
+    blr x16
+    ldp x29, x30, [sp], #16
+    ret

@@ -28,10 +28,10 @@ Shared-file anchors:
     after the hello_bind block ending "fi"; both are below that line, so the
     three anchors are disjoint and order-independent.
     The hook parses run-agent-c.sh's "RESULT <name> PASS|FAIL ..." lines and
-    calls ok/bad itself: 10 PASS for the checks (9 guest tests + NSLog
-    deterministic digest) and 9 "PASS: JIT differential <name> ==
-    interpreter" lines for the interp/JIT comparisons, i.e. +19 PASS and
-    +9 comparisons in the standard tests/run.sh summary.
+    calls ok/bad itself: 18 PASS for the checks (17 guest tests + NSLog
+    deterministic digest) and 17 "PASS: JIT differential <name> ==
+    interpreter" lines for the interp/JIT comparisons, i.e. +35 PASS and
+    +17 comparisons in the standard tests/run.sh summary.
   * src/main.c and src/shims.c are untouched by agents A and B.
   * No g_sysmap entries are added (no Darwin syscalls), so no key overlap
     with agent A's 286, 301-309, 334, 360, 361, 372, 610, 611.
@@ -268,6 +268,27 @@ def main():
         "src/shims.c mb_objc_shim_call fallback",
     )
 
+    # 4b. src/arm64.c: publish the caller SP for direct libSystem C shims
+    # (stack-passed NSLog varargs).  mb_shim_enter is weak and defined in
+    # src/objc_varargs.c (owned file), so a tree without the ObjC runtime
+    # still links.
+    replace_once_marker(
+        p("src", "arm64.c"),
+        "mb_shim_enter(c->sp);",
+        "    uint64_t ret = 0;\n"
+        "    if (!mb_shim_call((void *)(uintptr_t)target, args, &ret)) {\n",
+        "    uint64_t ret = 0;\n"
+        "    {\n"
+        "        /* agent C: publish the caller SP for stack-passed varargs\n"
+        "         * (direct _NSLog calls); weak so trees without the ObjC\n"
+        "         * runtime still link. */\n"
+        "        extern void mb_shim_enter(uint64_t) __attribute__((weak));\n"
+        "        if (mb_shim_enter) mb_shim_enter(c->sp);\n"
+        "    }\n"
+        "    if (!mb_shim_call((void *)(uintptr_t)target, args, &ret)) {\n",
+        "src/arm64.c do_branch caller SP hook",
+    )
+
     # 5. ARCHITECTURE.md: Objective-C runtime + Foundation module section.
     arch_block = """## Objective-C runtime and minimal Foundation (agent C)
 
@@ -305,11 +326,75 @@ contract when `MB_DYLD_OBJC_SECTIONS_AVAILABLE` is defined after the merge;
 the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
 
 """
-    replace_once(
+    replace_once_marker(
         p("ARCHITECTURE.md"),
+        "## Objective-C runtime and minimal Foundation (agent C)",
         "\n## Design rules\n",
         "\n" + arch_block + "## Design rules\n",
         "ARCHITECTURE.md ObjC runtime section",
+    )
+    gaps_block = """## Objective-C language gaps (agent C)
+
+- `@property`: clang-emitted accessors (nonatomic/atomic, strong/copy/weak/
+  assign, readonly, `getter=`/`setter=`, custom names) run through
+  `objc_getProperty*`/`objc_setProperty*`; accessors missing from the
+  method list (e.g. `@dynamic` or a property with no IMPs) are synthesized
+  during class registration from `property_list_t` into the class info
+  (`objc_properties.c`), keyed by (class, selector).  The ivar is located
+  through `V<ivar>` or the default `_<name>`; without an ivar the property
+  is not synthesized (normal nil/0 lookup).  Struct/union properties are
+  not synthesized.  ARC `.cxx_destruct` runs from the dealloc hook before
+  the object is destroyed, releasing strong/weak ivars.
+- Blocks (`objc_blocks.c`): `NSConcreteStackBlock` /
+  `NSConcreteMallocBlock` / `NSConcreteGlobalBlock` host classes (NSObject
+  roots), `_Block_copy`/`_Block_release` and
+  `_Block_object_assign`/`_Block_object_dispose`.  Heap block refcounts
+  live in the runtime refcount table so `objc_retain`/`objc_release` and
+  `_Block_copy`/`_Block_release` agree; `objc_retainBlock` copies stack
+  blocks.  Guest copy/dispose helpers cannot be re-entered from host C
+  (the ARM64 engine moves its global stack window), so `_Block_copy`
+  moves `__block` byrefs to the guest arena itself (updating the stack
+  byref's forwarding pointer), copies captured stack blocks and retains
+  captured guest-arena objects; retained captures are released from the
+  destroy path.  Byref keep/destroy helpers are a documented gap.
+- Protocols (`objc_protocol.c`): `protocol_t` structs are registered with
+  the host `Protocol` class as isa, adopted protocols are walked for
+  `protocol_conformsToProtocol`, `class_conformsToProtocol` walks the
+  superclass `baseProtocols` lists, `object_conformsToProtocol` handles
+  class objects, and `protocol_getMethodDescription` searches the
+  required/optional instance/class method lists (the types word is the
+  single-x0 shim-call gap).
+- Associated objects (`objc_assoc.c`): retain/copy/assign policies,
+  serialised by the runtime mutex, dropped from the destroy path
+  (`mb_objc_assoc_remove_all`); retain/copy/release happen outside the
+  lock.
+- Image registration: `mb_objc_register_image(handle_or_img)` is exported
+  in `mb_objc.h` (`objc_class_register.c`); NULL is the main image, an
+  `mb_image_t *` / dlopen handle is read strictly per handle through
+  `mb_dyld_objc_sections`/`mb_dyld_get_section` (no fallback to the main
+  image), and registration walks protocols -> selrefs -> classes
+  (superclass-first) -> categories -> queued `+load` (append).  It is
+  idempotent per handle and per classlist address.
+- Varargs: `stringWithFormat:` and `NSLog` use a unified 8-byte stack-slot
+  formatter (`mb_format_build_slots`) reading the caller SP published by
+  the dispatch stub; test binaries route `_NSLog` through a guest
+  trampoline in `objc_msgsend_stub.S`, and the registration script adds a
+  weak `mb_shim_enter(c->sp)` hook in `src/arm64.c` `do_branch` for direct
+  `_NSLog` calls in real apps.
+- `NSMutableString` (`src/foundation/ns_mutable_string.c`) shares the
+  NSString prefix layout, with buffers in the guest arena.
+- Thread safety: weak/refcount tables use the `mb_thread.h` mutex;
+  `objc_loadWeakRetained` retains under the lock
+  (`mb_objc_retain_locked`) so a concurrent last release cannot free the
+  object first.
+
+"""
+    replace_once_marker(
+        p("ARCHITECTURE.md"),
+        "## Objective-C language gaps (agent C)",
+        "\n## Design rules\n",
+        "\n" + gaps_block + "## Design rules\n",
+        "ARCHITECTURE.md agent C language gaps section",
     )
 
     # 6. ROADMAP.md: milestone 5 status + next work item.
@@ -330,6 +415,30 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
         "upstream); remaining: protocols, associated objects, blocks, `@throw` "
         "unwinding, stack-passed NSLog varargs, thread-safe weak refs.\n",
         "ROADMAP.md next work item 5",
+    )
+    replace_once(
+        p("ROADMAP.md"),
+        "| 5 | Basic Objective-C Foundation app | in development | ObjC runtime "
+        "+ minimal Foundation (agent C: ABI 2 metadata, dispatch stub, ARC/weak, "
+        "NSString/NSArray/NSDictionary/NSNumber/NSData/NSException/NSError/"
+        "NSLog; `tests/programs/agent-c/`) |\n",
+        "| 5 | Basic Objective-C Foundation app | in development | ObjC runtime "
+        "+ minimal Foundation + language gaps (agent C: ABI 2 metadata, dispatch "
+        "stub, ARC/weak, @property synthesis, blocks, protocols, associated "
+        "objects, NSMutableString, stack-passed varargs, register_image; "
+        "`tests/programs/agent-c/`) |\n",
+        "ROADMAP.md milestone 5 row update",
+    )
+    replace_once(
+        p("ROADMAP.md"),
+        "5. ObjC runtime + minimal Foundation in-tree (from-scratch, no "
+        "upstream); remaining: protocols, associated objects, blocks, `@throw` "
+        "unwinding, stack-passed NSLog varargs, thread-safe weak refs.\n",
+        "5. ObjC runtime + minimal Foundation in-tree (from-scratch, no "
+        "upstream): @property synthesis, blocks, protocols, associated objects, "
+        "NSMutableString, stack-passed varargs and register_image landed; "
+        "remaining: `@throw` unwinding, guest block copy/dispose helpers.\n",
+        "ROADMAP.md next work item 5 update",
     )
 
     # 7. COMPATIBILITY.md: ObjC metadata row + agent C matrix.
@@ -352,22 +461,105 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
 | ARC (`objc_retain`/`release`/`autorelease`/`storeStrong`) | CI-tested | guest `dealloc` runs through the hook protocol before the first message after release |
 | Weak references | CI-tested | single-threaded weak table; zeroed at dealloc |
 | Autorelease pools | CI-tested | `objc_autoreleasePoolPush`/`Pop` stack |
-| Ivars / properties | implemented | ivar list parse + `class_getInstanceVariable`/`object_getIvar`/`object_setIvar`; no `@property` accessor synthesis |
-| NSString / NSConstantString / `stringWithFormat:` | CI-tested | `%s %d %@` and `%f` (guest stack FP snapshot) formats |
+| Ivars / properties | CI-tested | ivar list parse + `class_getInstanceVariable`/`object_getIvar`/`object_setIvar`; `@property` synthesis from `property_list_t` (`@dynamic`/missing accessors, strong/copy/weak/assign, atomic/nonatomic, `getter=`/`setter=`, `V` ivar; no ivar -> not synthesized); `objc_getProperty*`/`objc_setProperty*`; introspection `class_getProperty`/`class_copyPropertyList`/`property_getName`/`property_getAttributes`/`class_getClassProperty`; ARC `.cxx_destruct` runs from the dealloc hook |
+| NSString / NSMutableString / NSConstantString / `stringWithFormat:` | CI-tested | `%s %d %@ %f` stack-slot formats; NSMutableString `string`/`stringWithString:`/`stringWithCapacity:`/`appendString:`/`appendFormat:`/`setString:`/`copy` snapshot |
 | NSArray / NSMutableArray / NSDictionary / NSMutableDictionary | CI-tested | literal constant collections + dynamic mutable collections |
 | NSNumber (+ constant int/float/double classes) | CI-tested | int/bool/double values, `getValue:` |
 | NSData | CI-tested | guest-arena bytes |
 | NSException / NSError | CI-tested | object API; `@throw` records and returns (no unwinding) |
 | NSThread / NSRunLoop | implemented | single-threaded singletons and no-op run/runMode |
-| NSLog | CI-tested | constant formats; varargs beyond fixed registers are an explicit gap |
-| Exception unwinding / `@try`/`@catch` landing pads | missing | personality entries are stubs; `@throw` does not unwind |
-| Protocols, associated objects, blocks, `@property` synthesis, mutable strings | missing | no silent no-op: absent methods return nil/0 through normal lookup |
+| NSLog | CI-tested | stack-passed varargs (8-byte slots at the caller SP): `%d %@ %s %f` via the guest `_NSLog` trampoline and the `arm64.c` `mb_shim_enter` hook |
+| Exception unwinding / `@try`/`@catch` landing pads | missing | personality entries are stubs; `@throw` does not unwind (DC-E1 c deferred) |
+| Protocols (`protocol_t`, `conformsToProtocol`) | CI-tested | protocol registration (`Protocol` isa), adopted-protocol walk, class/object conformance, `protocol_getMethodDescription` (name in x0; types word is the single-x0 gap) |
+| Blocks (libclosure ABI) | CI-tested | `NSConcreteStackBlock`/`NSConcreteMallocBlock`/`NSConcreteGlobalBlock` classes, `_Block_copy`/`_Block_release`, `__block` byref move/forwarding, captured block/object retain; guest copy/dispose helpers are a documented gap |
+| Associated objects | CI-tested | retain/copy/assign policies, dropped on object destroy, mutex-serialised |
+| `mb_objc_register_image(handle_or_img)` | CI-tested | NULL = main image; idempotent per image/handle/classlist; strict per-handle section reads; protocols -> selrefs -> classes -> categories -> queued `+load` |
+| Thread-safe weak references | CI-tested | weak/refcount tables under the `mb_thread.h` mutex; `objc_loadWeakRetained` retains under the lock; concurrent release/load/store/destroy test |
+| Documented gaps | explicit | guest block copy/dispose helper invocation and byref keep/destroy helpers, guest `copy` IMPs under COPY policy (retain fallback), `protocol_getMethodDescription` types word (single-x0 shim return), struct/union `@property` synthesis, `@throw` unwinding (DC-E1 c) |
 """
-    replace_once(
+    replace_once_marker(
         p("COMPATIBILITY.md"),
+        "## Objective-C runtime + minimal Foundation (agent C)",
         "CoreAudio, Metal.",
         "CoreAudio, Metal.\n" + compat_block,
         "COMPATIBILITY.md agent C section",
+    )
+    # Row updates for a tree where the previous agent C section was already
+    # applied (the marker skips the block insert above; these replace the
+    # old status rows with the current CI-tested rows).
+    replace_once(
+        p("COMPATIBILITY.md"),
+        "| Ivars / properties | implemented | ivar list parse + "
+        "`class_getInstanceVariable`/`object_getIvar`/`object_setIvar`; no "
+        "`@property` accessor synthesis |\n",
+        "| Ivars / properties | CI-tested | ivar list parse + "
+        "`class_getInstanceVariable`/`object_getIvar`/`object_setIvar`; "
+        "`@property` synthesis from `property_list_t` (`@dynamic`/missing "
+        "accessors, strong/copy/weak/assign, atomic/nonatomic, "
+        "`getter=`/`setter=`, `V` ivar; no ivar -> not synthesized); "
+        "`objc_getProperty*`/`objc_setProperty*`; introspection "
+        "`class_getProperty`/`class_copyPropertyList`/`property_getName`/"
+        "`property_getAttributes`/`class_getClassProperty`; ARC "
+        "`.cxx_destruct` runs from the dealloc hook |\n",
+        "COMPATIBILITY.md ivars/properties row update",
+    )
+    replace_once(
+        p("COMPATIBILITY.md"),
+        "| NSString / NSConstantString / `stringWithFormat:` | CI-tested | "
+        "`%s %d %@` and `%f` (guest stack FP snapshot) formats |\n",
+        "| NSString / NSMutableString / NSConstantString / "
+        "`stringWithFormat:` | CI-tested | `%s %d %@ %f` stack-slot formats; "
+        "NSMutableString `string`/`stringWithString:`/`stringWithCapacity:`/"
+        "`appendString:`/`appendFormat:`/`setString:`/`copy` snapshot |\n",
+        "COMPATIBILITY.md string row update",
+    )
+    replace_once(
+        p("COMPATIBILITY.md"),
+        "| NSLog | CI-tested | constant formats; varargs beyond fixed "
+        "registers are an explicit gap |\n",
+        "| NSLog | CI-tested | stack-passed varargs (8-byte slots at the "
+        "caller SP): `%d %@ %s %f` via the guest `_NSLog` trampoline and the "
+        "`arm64.c` `mb_shim_enter` hook |\n",
+        "COMPATIBILITY.md NSLog row update",
+    )
+    replace_once(
+        p("COMPATIBILITY.md"),
+        "| Exception unwinding / `@try`/`@catch` landing pads | missing | "
+        "personality entries are stubs; `@throw` does not unwind |\n",
+        "| Exception unwinding / `@try`/`@catch` landing pads | missing | "
+        "personality entries are stubs; `@throw` does not unwind (DC-E1 c "
+        "deferred) |\n"
+        "| Protocols (`protocol_t`, `conformsToProtocol`) | CI-tested | "
+        "protocol registration (`Protocol` isa), adopted-protocol walk, "
+        "class/object conformance, `protocol_getMethodDescription` (name in "
+        "x0; types word is the single-x0 gap) |\n"
+        "| Blocks (libclosure ABI) | CI-tested | "
+        "`NSConcreteStackBlock`/`NSConcreteMallocBlock`/"
+        "`NSConcreteGlobalBlock` classes, `_Block_copy`/`_Block_release`, "
+        "`__block` byref move/forwarding, captured block/object retain; guest "
+        "copy/dispose helpers are a documented gap |\n"
+        "| Associated objects | CI-tested | retain/copy/assign policies, "
+        "dropped on object destroy, mutex-serialised |\n"
+        "| `mb_objc_register_image(handle_or_img)` | CI-tested | NULL = main "
+        "image; idempotent per image/handle/classlist; strict per-handle "
+        "section reads; protocols -> selrefs -> classes -> categories -> "
+        "queued `+load` |\n"
+        "| Thread-safe weak references | CI-tested | weak/refcount tables "
+        "under the `mb_thread.h` mutex; `objc_loadWeakRetained` retains under "
+        "the lock; concurrent release/load/store/destroy test |\n",
+        "COMPATIBILITY.md status rows update",
+    )
+    replace_once(
+        p("COMPATIBILITY.md"),
+        "| Protocols, associated objects, blocks, `@property` synthesis, "
+        "mutable strings | missing | no silent no-op: absent methods return "
+        "nil/0 through normal lookup |\n",
+        "| Documented gaps | explicit | guest block copy/dispose helper "
+        "invocation and byref keep/destroy helpers, guest `copy` IMPs under "
+        "COPY policy (retain fallback), `protocol_getMethodDescription` types "
+        "word (single-x0 shim return), struct/union `@property` synthesis, "
+        "`@throw` unwinding (DC-E1 c) |\n",
+        "COMPATIBILITY.md old missing row replacement",
     )
 
     # 8. CHANGELOG.md: agent C entry under 0.3.6.
@@ -390,11 +582,68 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
   stack-passed NSLog variadics, protocols, associated objects, blocks,
   `@property` synthesis, mutable strings, thread-safe weak references.
 """
-    replace_once(
+    replace_once_marker(
         p("CHANGELOG.md"),
+        "from-scratch Objective-C runtime for ARM64 guests",
         "## 0.3.6 (in development)\n\n",
         "## 0.3.6 (in development)\n\n" + changelog_block,
         "CHANGELOG.md agent C entry",
+    )
+    gaps_changelog = """- objc: @property accessor synthesis from `property_list_t` (`@dynamic` and
+  missing accessors: strong/copy/weak/assign, atomic/nonatomic,
+  `getter=`/`setter=`, `V` ivar; no ivar -> not synthesized),
+  `objc_getProperty*`/`objc_setProperty*`, property introspection
+  (`class_getProperty`, `class_copyPropertyList`, `property_getName`/
+  `Attributes`, `class_getClassProperty`) and ARC `.cxx_destruct` from the
+  dealloc hook.
+- objc: blocks ABI (Apple libclosure): `NSConcreteStackBlock`/
+  `NSConcreteMallocBlock`/`NSConcreteGlobalBlock` objects,
+  `_Block_copy`/`_Block_release`/`_Block_object_assign`/
+  `_Block_object_dispose`, generic `__block` byref move/forwarding and
+  captured block/object retain/release.
+- objc: protocols as runtime types: `protocol_t` registration (`Protocol`
+  isa), adopted-protocol walk (`protocol_conformsToProtocol`),
+  `class_conformsToProtocol`/`object_conformsToProtocol`,
+  `protocol_getMethodDescription` (name; types word is the single-x0 gap).
+- objc: associated objects (`objc_setAssociatedObject`/`getAssociatedObject`/
+  `removeAssociatedObjects`, retain/copy/assign policies, dropped on object
+  destroy).
+- objc: `mb_objc_register_image(handle_or_img)` export (NULL = main image;
+  idempotent per image/handle/classlist; strict per-handle section reads;
+  protocols -> selrefs -> classes -> categories -> queued `+load`).
+- foundation: `NSMutableString` (`string`, `stringWithString:`,
+  `stringWithCapacity:`, `appendString:`, `appendFormat:`, `setString:`,
+  `copy` snapshot).
+- objc/foundation: stack-passed varargs for NSLog and `stringWithFormat:`
+  (unified 8-byte stack-slot formatter including `%f`; guest `_NSLog`
+  trampoline and the `arm64.c` `mb_shim_enter` hook for direct calls);
+  thread-safe weak references (`objc_loadWeakRetained` retains under the
+  runtime lock).
+- tests: eight more clang `-fobjc-arc` guest tests (`agent-c-properties`,
+  `agent-c-blocks`, `agent-c-protocols`, `agent-c-assoc`, `agent-c-varargs`,
+  `agent-c-mutable-string`, `agent-c-weak-concurrent`,
+  `agent-c-register-image`).
+"""
+    replace_once(
+        p("CHANGELOG.md"),
+        "## 0.3.6 (in development)\n\n- objc: from-scratch Objective-C runtime",
+        "## 0.3.6 (in development)\n\n" + gaps_changelog +
+        "- objc: from-scratch Objective-C runtime",
+        "CHANGELOG.md agent C language gaps entry",
+    )
+    replace_once(
+        p("CHANGELOG.md"),
+        "- known gaps (explicit, not silent): `@throw` unwinding (personality "
+        "stubs),\n"
+        "  stack-passed NSLog variadics, protocols, associated objects, blocks,\n"
+        "  `@property` synthesis, mutable strings, thread-safe weak references.\n",
+        "- known gaps (explicit, not silent): `@throw` unwinding (personality "
+        "stubs),\n"
+        "  guest block copy/dispose helper invocation and byref keep/destroy\n"
+        "  helpers, guest `copy` IMPs under COPY policy (retain fallback), the\n"
+        "  `protocol_getMethodDescription` types word (single-x0 shim return)\n"
+        "  and struct/union `@property` synthesis.\n",
+        "CHANGELOG.md known gaps update",
     )
 
     print("registration check passed (dry run)" if CHECK

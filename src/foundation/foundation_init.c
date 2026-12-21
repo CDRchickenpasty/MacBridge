@@ -17,7 +17,7 @@ typedef uint64_t u64;
 #define UNUSED6 (void)sel; (void)a2; (void)a3; (void)a4; (void)a5
 
 static mb_class_t *g_NSObject;
-static mb_class_t *g_NSString, *g_NSConstantString;
+static mb_class_t *g_NSString, *g_NSConstantString, *g_NSMutableString;
 static mb_class_t *g_NSArray, *g_NSConstantArray, *g_NSMutableArray;
 static mb_class_t *g_NSDictionary, *g_NSConstantDictionary, *g_NSMutableDictionary;
 static mb_class_t *g_NSNumber, *g_NSConstantIntegerNumber;
@@ -240,6 +240,12 @@ void mb_foundation_init(void) {
         mb_objc_host_add_methods(g_NSString, 1, mb_nsstring_class_methods());
     g_NSConstantString = mb_objc_host_class_create(
         "NSConstantString", g_NSString, 24, NULL);
+    g_NSMutableString = mb_objc_host_class_create(
+        "NSMutableString", g_NSString, 32,
+        mb_nsmutablestring_instance_methods());
+    if (g_NSMutableString)
+        mb_objc_host_add_methods(g_NSMutableString, 1,
+                                 mb_nsmutablestring_class_methods());
 
     g_NSArray = mb_objc_host_class_create("NSArray", g_NSObject, 24,
                                           mb_nsarray_instance_methods());
@@ -303,6 +309,7 @@ void *mb_foundation_class_named(const char *name) {
     if (strcmp(name, "NSObject") == 0) return g_NSObject;
     if (strcmp(name, "NSString") == 0) return g_NSString;
     if (strcmp(name, "NSConstantString") == 0) return g_NSConstantString;
+    if (strcmp(name, "NSMutableString") == 0) return g_NSMutableString;
     if (strcmp(name, "NSArray") == 0) return g_NSArray;
     if (strcmp(name, "NSConstantArray") == 0) return g_NSConstantArray;
     if (strcmp(name, "NSMutableArray") == 0) return g_NSMutableArray;
@@ -330,6 +337,10 @@ mb_class_t *mb_foundation_get_class(const char *name) {
 
 mb_class_t *mb_foundation_nsobject_class(void) { mb_foundation_init(); return g_NSObject; }
 mb_class_t *mb_foundation_nsstring_class(void) { mb_foundation_init(); return g_NSString; }
+mb_class_t *mb_foundation_nsmutablestring_class(void) {
+    mb_foundation_init();
+    return g_NSMutableString;
+}
 mb_class_t *mb_foundation_nsarray_class(void) { mb_foundation_init(); return g_NSArray; }
 mb_class_t *mb_foundation_nsmutablearray_class(void) { mb_foundation_init(); return g_NSMutableArray; }
 mb_class_t *mb_foundation_nsdictionary_class(void) { mb_foundation_init(); return g_NSDictionary; }
@@ -343,6 +354,7 @@ mb_class_t *mb_foundation_nsthread_class(void) { mb_foundation_init(); return g_
 
 void *NSObject_class(void) { return mb_foundation_nsobject_class(); }
 void *NSString_class(void) { return mb_foundation_nsstring_class(); }
+void *NSMutableString_class(void) { return mb_foundation_nsmutablestring_class(); }
 void *NSArray_class(void) { return mb_foundation_nsarray_class(); }
 void *NSMutableArray_class(void) { return mb_foundation_nsmutablearray_class(); }
 void *NSDictionary_class(void) { return mb_foundation_nsdictionary_class(); }

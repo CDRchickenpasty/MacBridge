@@ -102,6 +102,24 @@ mb_class_info_t *mb_objc_info_for_class(mb_class_t *cls) {
     return NULL;
 }
 
+/* The class whose metaclass is `meta` (used for class property ivars). */
+mb_class_t *mb_objc_meta_owner(mb_class_t *meta) {
+    if (!meta) return NULL;
+    for (size_t i = 0; i < g_ninfos; i++) {
+        mb_class_info_t *ci = g_infos[i];
+        if (!ci || ci->is_meta || !ci->cls) continue;
+        if (ci->cls->isa == meta) return ci->cls;
+    }
+    return NULL;
+}
+
+long mb_objc_class_count(void) {
+    long n = 0;
+    for (size_t i = 0; i < g_ninfos; i++)
+        if (!g_infos[i]->is_meta && !g_infos[i]->host) n++;
+    return n;
+}
+
 mb_class_info_t *mb_objc_info_for_name(const char *name, int is_meta) {
     if (!name) return NULL;
     for (size_t i = 0; i < g_ninfos; i++) {
@@ -145,6 +163,10 @@ mb_class_info_t *mb_objc_register_info(mb_class_t *cls) {
 
     if (!info->host && ro->baseMethods)
         mb_objc_parse_method_list(info, ro->baseMethods, 1, 0, 0);
+    if (!info->host && ro->baseProtocols)
+        mb_objc_register_protocols(ro->baseProtocols);
+    if (!info->host)
+        mb_objc_property_synthesize(info);
 
     if (cls->isa && cls->isa != cls)
         mb_objc_register_info(cls->isa);
@@ -442,8 +464,25 @@ static void mb_objc_free_raw(void *obj) {
 
 void mb_objc_destroy_object(void *obj) {
     if (!obj) return;
+    mb_objc_assoc_remove_all(obj);
+    mb_blocks_object_cleanup(obj);
     mb_objc_object_cleanup(obj);
     mb_objc_free_raw(obj);
+}
+
+/* After the (optional) guest -dealloc, ARC's hidden `.cxx_destruct` method
+ * releases the object's strong ivars; then the object is destroyed. */
+void mb_objc_schedule_destruct(void *obj) {
+    if (!obj) return;
+    mb_class_t *cls = NULL;
+    memcpy(&cls, obj, sizeof(cls));
+    mb_method_entry_t *d =
+        cls ? mb_objc_lookup_method_entry(cls, ".cxx_destruct") : NULL;
+    if (d && d->imp_kind == MB_IMP_GUEST) {
+        mb_objc_set_destruct_hook(obj, d);
+        return;
+    }
+    mb_objc_destroy_object(obj);
 }
 
 void mb_objc_dealloc_enqueue(void *obj) {
@@ -465,7 +504,7 @@ void mb_objc_dealloc_enqueue(void *obj) {
         mb_objc_set_dealloc_hook(obj, cls, m);
         return;
     }
-    mb_objc_destroy_object(obj);
+    mb_objc_schedule_destruct(obj);
 }
 
 void mb_objc_release_internal(void *obj) {
@@ -487,6 +526,17 @@ long mb_objc_refcount(void *obj) {
     long rc = s ? (long)s->rc : -1;
     mb_objc_unlock();
     return rc;
+}
+
+/* Retain while mb_objc_lock() is held (objc_loadWeakRetained): fails when
+ * the object is already at refcount 0; untracked objects stay as-is. */
+void *mb_objc_retain_locked(void *obj) {
+    if (!obj) return NULL;
+    mb_ref_slot_t *s = mb_ref_find_locked(obj);
+    if (!s) return obj;
+    if (s->rc <= 0) return NULL;
+    s->rc++;
+    return obj;
 }
 
 /* Guest-visible bump arena at the bottom of the guest stack. The interpreter's
@@ -566,6 +616,8 @@ void mb_objc_runtime_init(void) {
     inited = 1;
     mb_objc_lock_init();
     mb_foundation_init();
+    mb_blocks_init();
+    mb_objc_protocols_init();
     mb_objc_properties_init();
 }
 
@@ -576,18 +628,25 @@ int mb_objc_eq(void *a, void *b) {
 }
 
 /* Rewrite __objc_selrefs entries from cstring pointers to canonical SELs. */
-int mb_objc_selreg_rewrite_selrefs(void *img) {
-    uint64_t addr = 0, count = 0;
-    if (mb_objc_objc_sections(img, NULL, NULL, &addr, &count,
-                              NULL, NULL, NULL, NULL) != 0 ||
-        !addr || !count)
-        return 0;
+int mb_objc_selreg_rewrite_selrefs_at(uint64_t addr, uint64_t count) {
+    if (!addr && count) return -1;
+    if (count > 65536) return -1;
     for (uint64_t i = 0; i < count; i++) {
         char **slot = (char **)(uintptr_t)(addr + i * 8);
         char *name = *slot;
         if (!name) continue;
         *slot = (char *)mb_objc_intern_sel(name);
     }
+    return 0;
+}
+
+int mb_objc_selreg_rewrite_selrefs(void *img) {
+    uint64_t addr = 0, count = 0;
+    if (mb_objc_objc_sections(img, NULL, NULL, &addr, &count,
+                              NULL, NULL, NULL, NULL) != 0 ||
+        !addr || !count)
+        return 0;
+    mb_objc_selreg_rewrite_selrefs_at(addr, count);
     return 0;
 }
 

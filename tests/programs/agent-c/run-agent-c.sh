@@ -24,7 +24,7 @@ if ! command -v "$CLANG" >/dev/null 2>&1 || ! command -v "$LD" >/dev/null 2>&1; 
 fi
 
 TARGET=(--target=arm64-apple-macos11)
-CFLAGS=(-O0 -fobjc-arc -fobjc-exceptions -fno-constant-cfstrings
+CFLAGS=(-O0 -fobjc-arc -fobjc-exceptions -fblocks -fno-constant-cfstrings
         -fobjc-runtime=macosx-11.0 -fno-stack-protector -ffreestanding
         -fno-builtin -I "$HERE")
 LDFLAGS=(-arch arm64 -platform_version macos 11.0 11.0 -e _main
@@ -168,6 +168,14 @@ check_test agent-c-foundation-collections "OK foundation-collections"
 check_test agent-c-foundation-nslog "OK foundation-nslog"
 check_test agent-c-foundation-exception "OK foundation-exception"
 check_test agent-c-objc-leak "OK objc-leak"
+check_test agent-c-properties "OK objc-properties"
+check_test agent-c-blocks "OK objc-blocks"
+check_test agent-c-protocols "OK objc-protocols"
+check_test agent-c-assoc "OK objc-assoc"
+check_test agent-c-varargs "OK objc-varargs"
+check_test agent-c-mutable-string "OK objc-mutable-string"
+check_test agent-c-weak-concurrent "OK objc-weak-concurrent"
+check_test agent-c-register-image "OK objc-register-image"
 
 if [[ -x "$OUT/agent-c-foundation-nslog" ]]; then
   d1=$(MB_JIT=0 "$LOADER" "$OUT/agent-c-foundation-nslog" 2>&1 | sha256sum | cut -d' ' -f1)
