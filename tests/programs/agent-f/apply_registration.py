@@ -1,0 +1,451 @@
+#!/usr/bin/env python3
+r"""Apply agent F's registration requests to a coordinator-owned MacBridge tree.
+
+Usage:
+    python3 tests/programs/agent-f/apply_registration.py [--check] [repo-root]
+
+Agent F owns src/cg/*, src/ct/*, src/mb_cg.h, src/mb_ct.h,
+tests/programs/agent-f/* and this script.  Shared files (Makefile,
+tests/run.sh, tests/programs.manifest, scripts/build-clang-programs.sh,
+src/shims.c, .github/workflows/ci.yml and the docs) are patched only here.
+Every edit is anchored on exact existing text and fails loudly when the
+tree has moved on.  The script is idempotent: if the marker/replacement is
+already present the edit is skipped.  --check is a dry run that fails only
+when an edit is neither applied nor applicable.
+
+Registration order: F composes after A-D.  Its anchors target the tree at
+045fc0d (A-D registered); in particular the host test block is inserted
+before the final summary, after agent D's AppKit block.
+"""
+import os
+import sys
+
+CHECK = False
+
+
+def read_text(path):
+    with open(path, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+def write_text(path, text):
+    if not CHECK:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+
+def replace_once(path, old, new, label):
+    text = read_text(path)
+    if new in text:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    count = text.count(old)
+    if count != 1:
+        raise SystemExit(
+            f"{path}: anchor for {label} found {count} times "
+            "(neither old nor new state matches)"
+        )
+    write_text(path, text.replace(old, new, 1))
+    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+
+
+def edit_line_merge(path, predicate, transform, label):
+    lines = read_text(path).splitlines(keepends=True)
+    hits = [i for i, line in enumerate(lines) if predicate(line)]
+    if len(hits) != 1:
+        raise SystemExit(
+            f"{path}: line anchor for {label} found {len(hits)} times "
+            "(neither old nor new state matches)"
+        )
+    i = hits[0]
+    old = lines[i]
+    new = transform(old)
+    if new == old:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    lines[i] = new
+    write_text(path, "".join(lines))
+    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+
+
+def insert_before(path, anchor, insert, marker, label):
+    text = read_text(path)
+    if marker in text:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    count = text.count(anchor)
+    if count != 1:
+        raise SystemExit(
+            f"{path}: anchor for {label} found {count} times "
+            "(neither old nor new state matches)"
+        )
+    write_text(path, text.replace(anchor, insert + anchor, 1))
+    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+
+
+def insert_after(path, anchor, insert, marker, label):
+    text = read_text(path)
+    if marker in text:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    count = text.count(anchor)
+    if count != 1:
+        raise SystemExit(
+            f"{path}: anchor for {label} found {count} times "
+            "(neither old nor new state matches)"
+        )
+    write_text(path, text.replace(anchor, anchor + insert, 1))
+    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+
+
+def append_once(path, block, marker, label):
+    text = read_text(path)
+    if marker in text:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    write_text(path, text.rstrip("\n") + "\n\n" + block)
+    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+
+
+def ensure_manifest(path, header, entries):
+    text = read_text(path)
+    present = set()
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            present.add(stripped.split()[0])
+    missing = [e for e in entries if e.split()[0] not in present]
+    if not missing:
+        print(f"ok {path}: agent F manifest entries (already applied)")
+        return
+    if CHECK:
+        print(f"would patch {path}: agent F manifest entries {missing}")
+        return
+    with open(path, "a", encoding="utf-8") as f:
+        if header not in text:
+            f.write("\n" + header + "\n")
+        for entry in missing:
+            f.write(entry + "\n")
+    print(f"patched {path}: agent F manifest entries {missing}")
+
+
+def main():
+    global CHECK
+    root = None
+    for arg in sys.argv[1:]:
+        if arg == "--check":
+            CHECK = True
+        elif arg.startswith("-"):
+            raise SystemExit(f"unknown option: {arg}")
+        elif root is None:
+            root = arg
+        else:
+            raise SystemExit(f"unexpected argument: {arg}")
+    root = os.path.abspath(root if root is not None else ".")
+    p = lambda *parts: os.path.join(root, *parts)
+    f_srcs = (
+        "src/cg/cg_context.c src/cg/cg_path.c src/cg/cg_color.c "
+        "src/cg/cg_image.c src/ct/ct_font.c src/ct/ct_line.c "
+        "src/ct/ct_glyphs.c"
+    )
+
+    # 1. Makefile: build the CG/CT implementation into mb-loader.
+    def add_srcs(line):
+        missing = [t for t in f_srcs.split() if t not in line]
+        if not missing:
+            return line
+        idx = line.find("src/main.c")
+        if idx < 0:
+            raise SystemExit("Makefile SRCS has no src/main.c anchor")
+        return line[:idx] + " ".join(missing) + " " + line[idx:]
+
+    edit_line_merge(
+        p("Makefile"),
+        lambda l: l.startswith("SRCS :="),
+        add_srcs,
+        "Makefile SRCS",
+    )
+
+    def add_hdrs(line):
+        missing = [t for t in ("src/mb_cg.h", "src/mb_ct.h") if t not in line]
+        if not missing:
+            return line
+        body = line.rstrip("\n")
+        if body.endswith("\\"):
+            body = body[:-1].rstrip()
+            return body + " " + " ".join(missing) + " \\\n"
+        return body + " " + " ".join(missing) + "\n"
+
+    edit_line_merge(
+        p("Makefile"),
+        lambda l: l.startswith("HDRS :="),
+        add_hdrs,
+        "Makefile HDRS",
+    )
+    replace_once(
+        p("Makefile"),
+        "build/obj/%.o: src/%.c $(HDRS)\n\t@mkdir -p build/obj\n",
+        "build/obj/%.o: src/%.c $(HDRS)\n\t@mkdir -p $(dir $@)\n",
+        "Makefile object directory rule",
+    )
+
+    # 2. tests/run.sh: host build source list, ObjC bridge host-check list,
+    #    and the agent F host pixel-test hook.
+    run_srcs = (
+        '"$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" '
+        '"$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" '
+        '"$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" '
+        '"$HERE/src/ct/ct_glyphs.c"'
+    )
+
+    def add_run_srcs(line):
+        missing = [
+            t for t in (
+                '"$HERE/src/cg/cg_context.c"',
+                '"$HERE/src/cg/cg_path.c"',
+                '"$HERE/src/cg/cg_color.c"',
+                '"$HERE/src/cg/cg_image.c"',
+                '"$HERE/src/ct/ct_font.c"',
+                '"$HERE/src/ct/ct_line.c"',
+                '"$HERE/src/ct/ct_glyphs.c"',
+            ) if t not in line
+        ]
+        if not missing:
+            return line
+        idx = line.find('"$HERE/src/main.c"')
+        if idx < 0:
+            raise SystemExit("tests/run.sh build line has no src/main.c anchor")
+        return line[:idx] + " ".join(missing) + " " + line[idx:]
+
+    edit_line_merge(
+        p("tests", "run.sh"),
+        lambda l: l.startswith('      "$HERE/src/thread.c"')
+        and '"$HERE/src/main.c"' in l,
+        add_run_srcs,
+        "tests/run.sh build sources",
+    )
+    replace_once(
+        p("tests", "run.sh"),
+        '         -lm -lX11 2>"$BUILD/objc-bridge-build.log"; then\n',
+        '         "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \\\n'
+        '         "$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" \\\n'
+        '         "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\\n'
+        '         "$HERE/src/ct/ct_glyphs.c" \\\n'
+        '         -lm -lX11 2>"$BUILD/objc-bridge-build.log"; then\n',
+        "tests/run.sh ObjC bridge host-check sources",
+    )
+
+    host_block = """  # ---- agent F: CoreGraphics/software rasterizer + CoreText host checks
+  if gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \\
+       -o "$BUILD/cg-host-test" \\
+       "$HERE/tests/programs/agent-f/cg_host_test.c" \\
+       "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \\
+       "$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" \\
+       "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\
+       "$HERE/src/ct/ct_glyphs.c" -lm 2>"$BUILD/cg-host-build.log"; then
+    if timeout 10 "$BUILD/cg-host-test" >"$BUILD/cg-host.log" 2>&1; then
+      ok "CoreGraphics/CT host pixel checks"
+    else
+      bad "CoreGraphics/CT host checks (see build/cg-host.log)"
+      tail -30 "$BUILD/cg-host.log"
+    fi
+  else
+    bad "CoreGraphics/CT host check build (see build/cg-host-build.log)"
+    tail -30 "$BUILD/cg-host-build.log"
+  fi
+
+"""
+    summary_anchor = (
+        'echo\n'
+        'echo "Passed: $PASS  Failed: $FAIL  Skipped: $SKIP"\n'
+    )
+    insert_before(
+        p("tests", "run.sh"),
+        summary_anchor,
+        host_block,
+        "agent F: CoreGraphics/software rasterizer + CoreText host checks",
+        "tests/run.sh agent F host test hook",
+    )
+
+    # 3. scripts/build-clang-programs.sh: find agent-f guest sources.
+    fallback = (
+        '  if [ ! -f "$src" ] && [ -f "$HERE/tests/programs/agent-a/$base.c" ]; then\n'
+        '    src="$HERE/tests/programs/agent-a/$base.c"\n'
+        '  fi\n'
+    )
+    replace_once(
+        p("scripts", "build-clang-programs.sh"),
+        fallback,
+        fallback
+        + '  if [ ! -f "$src" ] && [ -f "$HERE/tests/programs/agent-f/$base.c" ]; then\n'
+        '    src="$HERE/tests/programs/agent-f/$base.c"\n'
+        '  fi\n',
+        "build-clang-programs.sh agent-f source fallback",
+    )
+
+    # 4. tests/programs.manifest: eight deterministic O2 guest programs.
+    ensure_manifest(
+        p("tests", "programs.manifest"),
+        "# Agent F: CoreGraphics/CoreText guest ARM64 programs.",
+        [
+            "agent-f-cg-rect O2",
+            "agent-f-cg-line O2",
+            "agent-f-cg-bezier O2",
+            "agent-f-cg-fill-stroke O2",
+            "agent-f-cg-alpha O2",
+            "agent-f-cg-image O2",
+            "agent-f-ct-text O2",
+            "agent-f-ct-measure O2",
+        ],
+    )
+
+    # 5. src/shims.c: look up and dispatch the CG/CT host exports.
+    replace_once(
+        p("src", "shims.c"),
+        '#include "shims.h"\n',
+        '#include "mb_cg.h"\n'
+        '#include "mb_ct.h"\n'
+        '#include "shims.h"\n',
+        "shims.c CG/CT includes",
+    )
+    replace_once(
+        p("src", "shims.c"),
+        '    void *d = mb_cf_shim_lookup(name);\n'
+        '    if (!d) d = mb_appkit_shim_lookup(name);\n'
+        '    if (d) return d;\n',
+        '    void *d = mb_cf_shim_lookup(name);\n'
+        '    if (!d) d = mb_appkit_shim_lookup(name);\n'
+        '    if (!d) d = mb_cg_shim_lookup(name);\n'
+        '    if (!d) d = mb_ct_shim_lookup(name);\n'
+        '    if (d) return d;\n',
+        "shims.c CG/CT lookup wiring",
+    )
+    replace_once(
+        p("src", "shims.c"),
+        '    if (mb_appkit_shim_call(fn, args, ret)) return 1;\n',
+        '    if (mb_appkit_shim_call(fn, args, ret)) return 1;\n'
+        '    if (mb_cg_shim_call(fn, args, ret)) return 1;\n'
+        '    if (mb_ct_shim_call(fn, args, ret)) return 1;\n',
+        "shims.c CG/CT call wiring",
+    )
+
+    # 6. .github/workflows/ci.yml: branch gate counts and Python syntax.
+    replace_once(
+        p(".github", "workflows", "ci.yml"),
+        "          awk '/^Passed:/ { complete = ($2 >= 157 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log\n",
+        "          awk '/^Passed:/ { complete = ($2 >= 174 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log\n",
+        "ci.yml clang-arm64 pass gate (>= 174)",
+    )
+    replace_once(
+        p(".github", "workflows", "ci.yml"),
+        "          test \"$(grep -c 'PASS.*JIT differential' clang-program-tests.log)\" -eq 53\n",
+        "          test \"$(grep -c 'PASS.*JIT differential' clang-program-tests.log)\" -ge 61\n",
+        "ci.yml clang-arm64 comparison gate (>= 61)",
+    )
+    replace_once(
+        p(".github", "workflows", "ci.yml"),
+        "        run: python3 -m py_compile scripts/gen-fixtures.py src/macho_parse.py\n",
+        "        run: python3 -m py_compile scripts/gen-fixtures.py src/macho_parse.py tests/programs/agent-f/apply_registration.py\n",
+        "ci.yml Python syntax list",
+    )
+
+    # 7. Docs blocks.
+    arch_block = """## Software CoreGraphics and minimal CoreText (agent F)
+
+`src/cg/` is a from-scratch RGBA8888 software rasterizer: `cg_context.c`
+(bitmap context lifecycle/state, immediate rect fill/clear, source-over
+blending, present hook), `cg_path.c` (move/line/cubic bezier with 0.25 px
+flattening, non-zero scanline fill, round stroke expansion, rect stroke),
+`cg_color.c` (CGColor) and `cg_image.c` (own RGBA image copy and
+nearest-neighbor draw). `src/ct/` adds `ct_font.c` (CGFont/CTFont),
+`ct_line.c` (UTF-8 decoding, CTLine, bitmap draw, typographic bounds) and
+`ct_glyphs.c` (built-in 5x7 ASCII glyph table; non-ASCII/invalid UTF-8 maps
+to '?'). Geometry uses CG user space (bottom-left, +y up); pixel storage is
+premultiplied RGBA8888 with row 0 at the top. All CGFloat-valued arguments
+are pointer-form because the guest shim dispatch forwards only x0..x5/RAX.
+`mb_cg.h` and `mb_ct.h` publish the contracts and shim tables; the present
+hook (`mb_cg_present_hook_t`, `mb_cg_present`) is the integration point for
+agent D's X11 backend when it draws a CG-backed view. No CoreAnimation,
+Metal, Quartz, ICC/CMYK, compressed images, font shaping or anti-aliased
+coverage are claimed. See tests/programs/agent-f/DESIGN.md.
+"""
+    insert_before(
+        p("ARCHITECTURE.md"),
+        "\n## Design rules\n",
+        "\n" + arch_block,
+        "## Software CoreGraphics and minimal CoreText (agent F)",
+        "ARCHITECTURE.md CG/CT section",
+    )
+
+    compat_block = """## CoreGraphics and CoreText subset (agent F)
+
+| Feature | Status | Notes |
+|---|---|---|
+| RGBA8888 bitmap context, source-over alpha | implemented | premultiplied RGBA8888; row 0 top; pixel-center coverage, no anti-aliasing |
+| Rects, lines, cubic beziers; fill + stroke | implemented | non-zero fill; 0.25 px flattening; round joins/caps; non-zero line width only |
+| CGColor | implemented | RGBA components; SetRGB*Color and *ColorWithColor |
+| CGImage + CGContextDrawImage | implemented | own RGBA buffer copy; nearest-neighbor scaling; top row maps to rect top |
+| CGFont/CTFont/CTLine + built-in 5x7 bitmap font | implemented | printable ASCII 0x20..0x7E; non-ASCII/invalid UTF-8 -> '?'; integer pixel scale from font size |
+| Present hook for X11 backend | implemented | mb_cg_present_hook_t / mb_cg_set_present_hook / mb_cg_present (host callback, not implicit) |
+| Anti-aliased coverage, CTM/transforms, clipping paths | missing | deferred; not claimed |
+| ICC/CMYK, compressed image formats, CoreAnimation, Metal | missing | deferred; not claimed |
+| Font faces/shaping, ligatures, bidi, IME, attributed strings | missing | every font name uses the single built-in bitmap face |
+"""
+    append_once(
+        p("COMPATIBILITY.md"),
+        compat_block,
+        "## CoreGraphics and CoreText subset (agent F)",
+        "COMPATIBILITY.md CG/CT table",
+    )
+
+    changelog_block = (
+        "- CoreGraphics software rasterizer + minimal CoreText (agent F):\n"
+        "  `src/cg/*` (RGBA8888 bitmap context, fill/stroke rects/lines/cubic\n"
+        "  beziers, alpha, `CGColor`, `CGImage` + nearest-neighbor draw) and\n"
+        "  `src/ct/*` (`CGFont`/`CTFont`/`CTLine`, own 5x7 ASCII bitmap glyph\n"
+        "  table, typographic bounds); `mb_cg.h`/`mb_ct.h`, shim dispatch and\n"
+        "  the `mb_cg_present_hook_t` present hook for agent D's X11 backend;\n"
+        "  tests in `tests/programs/agent-f/` (host pixel assertions + eight\n"
+        "  guest interp/JIT programs); registration script\n"
+        "  `tests/programs/agent-f/apply_registration.py`.\n"
+    )
+    insert_after(
+        p("CHANGELOG.md"),
+        "## 0.3.6 (in development)\n\n",
+        changelog_block,
+        "CoreGraphics software rasterizer + minimal CoreText (agent F)",
+        "CHANGELOG.md agent F entry",
+    )
+
+    def update_roadmap(line):
+        if "agent F" in line:
+            return line
+        old_note = (
+            "AppKit subset + X11/Xvfb + .app loader (agent D); "
+            "CoreGraphics/CoreAnimation deferred"
+        )
+        new_note = (
+            "AppKit subset + X11/Xvfb + .app loader (agent D); software "
+            "CoreGraphics + minimal CoreText (agent F, own 5x7 bitmap font); "
+            "CoreAnimation/Metal deferred"
+        )
+        if old_note in line:
+            return line.replace(old_note, new_note, 1)
+        body = line.rstrip("\n")
+        if body.endswith(" |"):
+            return body[:-2] + "; software CoreGraphics + minimal CoreText (agent F) |\n"
+        return line
+
+    edit_line_merge(
+        p("ROADMAP.md"),
+        lambda l: l.startswith("| 6 | First GUI app in a native Linux window |"),
+        update_roadmap,
+        "ROADMAP.md milestone 6 note",
+    )
+
+    print("registration check passed (dry run)" if CHECK
+          else "registration applied successfully")
+
+
+if __name__ == "__main__":
+    main()
