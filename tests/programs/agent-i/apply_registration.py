@@ -165,6 +165,18 @@ def main():
         "tests/run.sh build sources",
         "src/xpc/xpc_transport.c",
     )
+    # The AppKit <-> ObjC bridge host-test also links src/shims.c, which now
+    # references mb_xpc_shim_lookup/mb_xpc_shim_call; add the XPC sources to
+    # that host compile too (distinct line: it has app_bundle.c but no main.c).
+    edit_line(
+        p("tests", "run.sh"),
+        lambda l: ('"$HERE/src/app_bundle.c"' in l and
+                   '"$HERE/src/main.c"' not in l and "gcc" not in l),
+        lambda l: l.replace('"$HERE/src/app_bundle.c"',
+                            run_srcs + '"$HERE/src/app_bundle.c"', 1),
+        "tests/run.sh ObjC bridge host-test XPC sources",
+        "src/xpc/xpc_transport.c",
+    )
     agent_i_block = """  # ---- agent I: XPC and CFMessagePort over the cross-process transport
   # run-xpc-test.sh emits one PASS line per check and a final
   # "Agent I: Passed: N  Failed: M" line; the counters are folded into the
