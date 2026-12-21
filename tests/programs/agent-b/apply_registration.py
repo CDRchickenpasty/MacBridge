@@ -20,10 +20,13 @@ import sys
 CHECK = False
 
 
-def replace_once(path, old, new, label):
+def replace_once(path, old, new, label, marker=None):
     with open(path, "r", encoding="utf-8") as f:
         text = f.read()
-    if new in text:
+    # ``marker`` recognizes a block that is already present after later
+    # agents appended their own sections between this block and the next
+    # anchor (for example main 045fc0d has C/D sections after the B block).
+    if new in text or (marker is not None and marker in text):
         print(f"ok {path}: {label} (already applied)")
         return
     count = text.count(old)
@@ -98,6 +101,7 @@ def main():
         run_anchor_tail,
         run_prefix + "\n" + agent_b_run_block + "fi\n",
         "tests/run.sh agent B suite hook",
+        marker="# ---- agent B dyld: image graph, two-level symbols, rpath, weak, ObjC sections",
     )
 
     # 2. ARCHITECTURE.md: image graph section after the module list.
@@ -137,6 +141,7 @@ images stay mapped for the process lifetime.
         arch_anchor,
         arch_old_tail + arch_block + "\n## Design rules\n",
         "ARCHITECTURE.md dyld image graph section",
+        marker="## dyld image graph (agent B, `src/dyld.c`, `src/mb_dyld.h`)",
     )
 
     # 3. ROADMAP.md: append the milestone 3 notes column text.
@@ -151,6 +156,7 @@ images stay mapped for the process lifetime.
         roadmap_old_note,
         roadmap_new_note,
         "ROADMAP.md milestone 3 notes",
+        marker=roadmap_new_note,
     )
 
     # 4. COMPATIBILITY.md: add the agent B load-command matrix after the
@@ -181,6 +187,7 @@ images stay mapped for the process lifetime.
         compat_anchor,
         compat_prefix + compat_block + "\n## AArch64 instruction engine (`src/arm64.c`)\n",
         "COMPATIBILITY.md load command matrix",
+        marker="| `LC_DYLD_CHAINED_FIXUPS` |",
     )
 
     # 5. CHANGELOG.md: add the entry under the current in-development release.
@@ -201,6 +208,7 @@ images stay mapped for the process lifetime.
         changelog_anchor,
         changelog_prefix + changelog_block + "\n- JIT: fix the W^X page fault regression introduced in 0.3.5. Blocks share pages,\n",
         "CHANGELOG.md dyld entry",
+        marker="- dyld: image graph loader with eager binding, two-level namespace and",
     )
 
     # The optional separate-compilation block in REGISTRATION.md is left for

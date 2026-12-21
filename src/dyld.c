@@ -115,6 +115,7 @@ struct mb_dyld_node {
     int appended;
     int state;
     int topo_state;
+    int objc_registered;     /* B guard; C's register call is also idempotent */
     char load_name[512];
     char install_name[512];
     char resolved[4096];
@@ -963,6 +964,45 @@ static int dyld_link_node_fixups(dyld_env_t *env, mb_dyld_node_t *node) {
     return dyld_selfcheck_chained_pointers(env, node);
 }
 
+/* DB-E1 (b): after every image's fixups and the weak-bind pass, register
+ * every image's ObjC metadata in dependency-first order with main last.
+ * C exposes mb_objc_register_image(); until DC-E5 lands, this weak fallback
+ * keeps the loader linkable and reports success. C's routine owns the
+ * per-image idempotency and queues +load methods; B never executes guest
+ * code during linking. */
+#if defined(__has_include)
+#  if __has_include("mb_objc.h")
+/* MB-STUB: agent-c mb_objc_register_image */
+__attribute__((weak)) int mb_objc_register_image(void *handle_or_img) {
+    (void)handle_or_img;
+    return MB_OK;
+}
+#  endif
+#endif
+
+static int dyld_register_objc_images(dyld_env_t *env) {
+    for (size_t i = 0; i < g_dyld.norder; i++) {
+        mb_dyld_node_t *node = g_dyld.order[i];
+        if (!node || node->objc_registered) continue;
+        int rc = MB_OK;
+#if defined(__has_include)
+#  if __has_include("mb_objc.h")
+        /* MB-STUB: agent-c mb_objc_register_image */
+        rc = mb_objc_register_image(node->img);
+#  endif
+#endif
+        if (rc != MB_OK) {
+            dyld_seterr(env, rc,
+                        "\"%s\": mb_objc_register_image failed (%d)",
+                        node->resolved, rc);
+            return rc;
+        }
+        node->objc_registered = 1;
+        dyld_logf(env->verbose, "objc registered \"%s\"", node->resolved);
+    }
+    return MB_OK;
+}
+
 static int dyld_link_pending(dyld_env_t *env) {
     int rc = dyld_build_order();
     if (rc != MB_OK) {
@@ -977,6 +1017,8 @@ static int dyld_link_pending(dyld_env_t *env) {
         node->state = DYLD_STATE_LINKED;
     }
     rc = dyld_apply_weak_binds(env);
+    if (rc != MB_OK) return rc;
+    rc = dyld_register_objc_images(env);
     if (rc != MB_OK) return rc;
     return MB_OK;
 }

@@ -499,6 +499,395 @@ static int dyld_chained_ordinal(uint32_t lib_ordinal) {
     return (int)lib_ordinal;
 }
 
+/* ------------------------------------------------ DB-E2 zlib symbol pool
+ * Self-contained DEFLATE decoder for symbols_format == 1 (zlib wrapper).
+ * No external zlib dependency: MB_TEXT_BASE only links -lm. Supports stored,
+ * fixed and dynamic Huffman blocks, growing the output pool on demand. */
+typedef struct {
+    const uint8_t *in;
+    size_t in_size, in_pos;
+    uint32_t bits;
+    int nbits;
+    uint8_t *out;
+    size_t out_len, out_cap;
+    int err;
+} mb_inf_t;
+
+typedef struct {
+    uint16_t count[16];
+    uint16_t symbol[288];
+} mb_huff_t;
+
+static void inf_drop(mb_inf_t *s) { s->err = 1; }
+
+static int inf_bits(mb_inf_t *s, int n) {
+    if (n <= 0) return 0;
+    while (s->nbits < n) {
+        if (s->in_pos >= s->in_size) { inf_drop(s); return 0; }
+        s->bits |= (uint32_t)s->in[s->in_pos++] << s->nbits;
+        s->nbits += 8;
+    }
+    int v = (int)(s->bits & ((1u << n) - 1u));
+    s->bits >>= n;
+    s->nbits -= n;
+    return v;
+}
+
+static void inf_align(mb_inf_t *s) {
+    int drop = s->nbits & 7;
+    s->bits >>= drop;
+    s->nbits -= drop;
+}
+
+static int inf_byte(mb_inf_t *s) {
+    if (s->nbits >= 8) {
+        int v = (int)(s->bits & 0xffu);
+        s->bits >>= 8;
+        s->nbits -= 8;
+        return v;
+    }
+    if (s->in_pos >= s->in_size) { inf_drop(s); return 0; }
+    return s->in[s->in_pos++];
+}
+
+static int inf_put(mb_inf_t *s, uint8_t b) {
+    if (s->out_len == s->out_cap) {
+        size_t cap = s->out_cap ? s->out_cap * 2 : 256;
+        if (cap < s->out_cap || cap > (64u * 1024u * 1024u)) {
+            inf_drop(s);
+            return -1;
+        }
+        uint8_t *n = realloc(s->out, cap);
+        if (!n) { inf_drop(s); return -1; }
+        s->out = n;
+        s->out_cap = cap;
+    }
+    s->out[s->out_len++] = b;
+    return 0;
+}
+
+static int huff_build(mb_huff_t *h, const uint8_t *len, int n) {
+    memset(h->count, 0, sizeof(h->count));
+    memset(h->symbol, 0, sizeof(h->symbol));
+    if (n <= 0 || n > 288) return -1;
+    for (int i = 0; i < n; i++) {
+        if (len[i] > 15) return -1;
+        h->count[len[i]]++;
+    }
+    h->count[0] = 0;
+    uint16_t offs[16];
+    offs[1] = 0;
+    for (int i = 1; i < 15; i++) {
+        if ((int)offs[i] + (int)h->count[i] > 288) return -1;
+        offs[i + 1] = (uint16_t)(offs[i] + h->count[i]);
+    }
+    if ((int)offs[15] + (int)h->count[15] > 288) return -1;
+    for (int i = 0; i < n; i++) {
+        if (!len[i]) continue;
+        if (offs[len[i]] >= 288) return -1;
+        h->symbol[offs[len[i]]++] = (uint16_t)i;
+    }
+    return 0;
+}
+
+static int huff_decode(mb_inf_t *s, const mb_huff_t *h) {
+    int code = 0, first = 0, index = 0;
+    for (int len = 1; len <= 15; len++) {
+        code |= inf_bits(s, 1);
+        if (s->err) return -1;
+        int count = h->count[len];
+        if (code >= first && code - first < count)
+            return h->symbol[index + (code - first)];
+        index += count;
+        first = (first + count) << 1;
+        code <<= 1;
+    }
+    inf_drop(s);
+    return -1;
+}
+
+static int inf_block(mb_inf_t *s, const mb_huff_t *lit, const mb_huff_t *dist) {
+    static const uint16_t lb[29] = {
+        3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51,
+        59, 67, 83, 99, 115, 131, 163, 195, 227, 258
+    };
+    static const uint8_t le[29] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4,
+        4, 5, 5, 5, 5, 0
+    };
+    static const uint16_t db[30] = {
+        1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385,
+        513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577
+    };
+    static const uint8_t de[30] = {
+        0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10,
+        10, 11, 11, 12, 12, 13, 13
+    };
+    for (;;) {
+        int sym = huff_decode(s, lit);
+        if (sym < 0) return -1;
+        if (sym < 256) {
+            if (inf_put(s, (uint8_t)sym) != 0) return -1;
+            continue;
+        }
+        if (sym == 256) return 0;
+        if (sym < 257 || sym > 285) { inf_drop(s); return -1; }
+        int li = sym - 257;
+        int length = lb[li] + (le[li] ? inf_bits(s, le[li]) : 0);
+        if (s->err) return -1;
+        int dsym = huff_decode(s, dist);
+        if (dsym < 0 || dsym > 29) { inf_drop(s); return -1; }
+        int distance = db[dsym] + (de[dsym] ? inf_bits(s, de[dsym]) : 0);
+        if (s->err || distance <= 0 || (size_t)distance > s->out_len) {
+            inf_drop(s);
+            return -1;
+        }
+        for (int i = 0; i < length; i++) {
+            uint8_t b = s->out[s->out_len - (size_t)distance];
+            if (inf_put(s, b) != 0) return -1;
+        }
+    }
+}
+
+static int inf_dynamic(mb_inf_t *s) {
+    static const uint8_t order[19] = {
+        16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15
+    };
+    int hlit = inf_bits(s, 5) + 257;
+    int hdist = inf_bits(s, 5) + 1;
+    int hclen = inf_bits(s, 4) + 4;
+    if (s->err || hlit > 286 || hdist > 30) { inf_drop(s); return -1; }
+    uint8_t clen[19];
+    memset(clen, 0, sizeof(clen));
+    for (int i = 0; i < hclen; i++) {
+        int v = inf_bits(s, 3);
+        if (s->err) return -1;
+        clen[order[i]] = (uint8_t)v;
+    }
+    mb_huff_t clh;
+    if (huff_build(&clh, clen, 19) != 0) { inf_drop(s); return -1; }
+    uint8_t lens[320];
+    int n = hlit + hdist;
+    int i = 0;
+    while (i < n) {
+        int sym = huff_decode(s, &clh);
+        if (sym < 0) return -1;
+        if (sym < 16) {
+            lens[i++] = (uint8_t)sym;
+        } else if (sym == 16) {
+            if (i == 0) { inf_drop(s); return -1; }
+            int rep = inf_bits(s, 2) + 3;
+            if (s->err || rep > n - i) { inf_drop(s); return -1; }
+            uint8_t v = lens[i - 1];
+            while (rep--) lens[i++] = v;
+        } else if (sym == 17) {
+            int rep = inf_bits(s, 3) + 3;
+            if (s->err || rep > n - i) { inf_drop(s); return -1; }
+            while (rep--) lens[i++] = 0;
+        } else if (sym == 18) {
+            int rep = inf_bits(s, 7) + 11;
+            if (s->err || rep > n - i) { inf_drop(s); return -1; }
+            while (rep--) lens[i++] = 0;
+        } else {
+            inf_drop(s);
+            return -1;
+        }
+    }
+    if (lens[256] == 0) { inf_drop(s); return -1; }
+    mb_huff_t lit, dist;
+    if (huff_build(&lit, lens, hlit) != 0 ||
+        huff_build(&dist, lens + hlit, hdist) != 0) {
+        inf_drop(s);
+        return -1;
+    }
+    return inf_block(s, &lit, &dist);
+}
+
+static int inf_fixed(mb_inf_t *s) {
+    uint8_t ll[288];
+    int i;
+    for (i = 0; i < 144; i++) ll[i] = 8;
+    for (; i < 256; i++) ll[i] = 9;
+    for (; i < 280; i++) ll[i] = 7;
+    for (; i < 288; i++) ll[i] = 8;
+    uint8_t dl[32];
+    for (i = 0; i < 32; i++) dl[i] = 5;
+    mb_huff_t lit, dist;
+    if (huff_build(&lit, ll, 288) != 0 ||
+        huff_build(&dist, dl, 32) != 0) {
+        inf_drop(s);
+        return -1;
+    }
+    return inf_block(s, &lit, &dist);
+}
+
+static int inf_stored(mb_inf_t *s) {
+    inf_align(s);
+    if (s->err) return -1;
+    int b0 = inf_byte(s), b1 = inf_byte(s);
+    int b2 = inf_byte(s), b3 = inf_byte(s);
+    if (s->err) return -1;
+    uint16_t len = (uint16_t)(b0 | (b1 << 8));
+    uint16_t nlen = (uint16_t)(b2 | (b3 << 8));
+    if ((uint16_t)(len ^ nlen) != 0xffffu) { inf_drop(s); return -1; }
+    for (uint16_t i = 0; i < len; i++) {
+        int b = inf_byte(s);
+        if (s->err || inf_put(s, (uint8_t)b) != 0) return -1;
+    }
+    return 0;
+}
+
+static int dyld_inflate_symbols(const uint8_t *src, size_t src_size,
+                                 uint8_t **out, size_t *out_len) {
+    *out = NULL;
+    *out_len = 0;
+    if (!src || src_size < 2) return -1;
+    uint8_t cmf = src[0], flg = src[1];
+    if ((cmf & 0x0f) != 8 || (cmf >> 4) > 7 ||
+        ((((unsigned)cmf << 8) | flg) % 31u) != 0)
+        return -1;
+    size_t start = 2;
+    if (flg & 0x20) {
+        if (src_size < 6) return -1;
+        start = 6;
+    }
+    mb_inf_t s;
+    memset(&s, 0, sizeof(s));
+    s.in = src + start;
+    s.in_size = src_size - start;
+    int final = 0;
+    while (!final && !s.err) {
+        final = inf_bits(&s, 1);
+        int type = inf_bits(&s, 2);
+        if (s.err) break;
+        int rc;
+        if (type == 0) rc = inf_stored(&s);
+        else if (type == 1) rc = inf_fixed(&s);
+        else if (type == 2) rc = inf_dynamic(&s);
+        else { inf_drop(&s); rc = -1; }
+        if (rc != 0) break;
+    }
+    if (s.err || !final) {
+        free(s.out);
+        return -1;
+    }
+    inf_align(&s);
+    int c0 = inf_byte(&s), c1 = inf_byte(&s);
+    int c2 = inf_byte(&s), c3 = inf_byte(&s);
+    if (s.err) {
+        free(s.out);
+        return -1;
+    }
+    uint32_t want = ((uint32_t)c0 << 24) | ((uint32_t)c1 << 16) |
+                    ((uint32_t)c2 << 8) | (uint32_t)c3;
+    uint32_t a = 1, b = 0;
+    for (size_t i = 0; i < s.out_len; i++) {
+        a = (a + s.out[i]) % 65521u;
+        b = (b + a) % 65521u;
+    }
+    if (((b << 16) | a) != want) {
+        free(s.out);
+        return -1;
+    }
+    *out = s.out;
+    *out_len = s.out_len;
+    return 0;
+}
+
+static int dyld_chained_ptr_format(uint16_t ptr_format) {
+    /* MachO.h: ARM64E=1 (legacy fixture alias), PTR_64=2, PTR_64_OFFSET=6.
+     * Formats 1 and 2 hold an absolute preferred target (add slide); 6 holds
+     * an offset from the image base. */
+    return ptr_format == 1 || ptr_format == 2 || ptr_format == 6;
+}
+
+static int dyld_chained_ptr_is_offset(uint16_t ptr_format) {
+    return ptr_format == 6;
+}
+
+/* Walk one chained-fixup chain starting at seg_off (segment-relative bytes).
+ * Formats 1 (legacy PTR_64 fixtures) and 2 (DYLD_CHAINED_PTR_64) hold an
+ * absolute vmaddr target and add the image slide; format 6
+ * (DYLD_CHAINED_PTR_64_OFFSET) holds a vm offset and adds the image base.
+ * All three use a 12-bit next field counted in 4-byte strides and 24-bit bind
+ * ordinals. */
+static int dyld_chained_walk(dyld_env_t *env, mb_dyld_node_t *node,
+                               mb_seg_map_t *seg, uint64_t seg_off,
+                               uint16_t ptr_format,
+                               const mb_chained_import_t *imports,
+                               uint32_t imports_count) {
+    uint64_t image_base = node->base;
+    uint64_t off = seg_off;
+    uint64_t guard = 0;
+    for (;;) {
+        uint64_t addr = seg->vmaddr + off;
+        if (off + 8 > seg->vmsize) {
+            dyld_seterr(env, MB_ERR_FORMAT,
+                        "\"%s\": LC_DYLD_CHAINED_FIXUPS chain node at 0x%llx outside segment %s",
+                        node->resolved, (unsigned long long)addr, seg->segname);
+            return MB_ERR_FORMAT;
+        }
+        uint64_t raw = 0;
+        memcpy(&raw, (const void *)(uintptr_t)addr, 8);
+        int is_bind = (int)((raw >> 63) & 1ULL);
+        uint64_t next = (raw >> 51) & 0xFFFULL;
+        int rc = MB_OK;
+        if (is_bind) {
+            uint32_t ordinal = (uint32_t)(raw & 0xFFFFFFULL);
+            uint64_t inline_addend = (raw >> 24) & 0xFFULL;
+            if (ordinal >= imports_count) {
+                dyld_seterr(env, MB_ERR_FORMAT,
+                            "\"%s\": LC_DYLD_CHAINED_FIXUPS bind ordinal %u >= imports_count %u",
+                            node->resolved, ordinal, imports_count);
+                return MB_ERR_FORMAT;
+            }
+            uint64_t value = 0;
+            int st = dyld_resolve_ordinal(env, node,
+                                           dyld_chained_ordinal(imports[ordinal].lib_ordinal),
+                                           imports[ordinal].name,
+                                           imports[ordinal].weak,
+                                           (void **)&value);
+            if (st == 3) return MB_ERR_FORMAT;
+            if (st == 2) {
+                dyld_missing_add(env, imports[ordinal].name);
+                env->failed = 1;
+                value = 0;
+            } else if (st == 1) {
+                value = 0;
+                if (env->ctx) env->ctx->weak_bind_count++;
+            }
+            uint64_t v = value + (uint64_t)imports[ordinal].addend + inline_addend;
+            rc = dyld_write_u64(env, node, addr, v, "chained fixup bind");
+            if (rc != MB_OK) return rc;
+            if (env->ctx) env->ctx->chained_fixups_count++;
+        } else {
+            uint64_t target = raw & 0xFFFFFFFFFULL;      /* 36 bits */
+            uint64_t high8 = (raw >> 36) & 0xFFULL;
+            uint64_t v = 0;
+            if (target != 0 || high8 != 0) {
+                uint64_t base_target;
+                if (dyld_chained_ptr_is_offset(ptr_format))
+                    base_target = image_base + target;
+                else
+                    base_target = target + node->slide;
+                v = (base_target & 0x00FFFFFFFFFFFFFFULL) | (high8 << 56);
+            }
+            rc = dyld_write_u64(env, node, addr, v, "chained fixup rebase");
+            if (rc != MB_OK) return rc;
+            if (env->ctx) env->ctx->chained_fixups_count++;
+        }
+        if (next == 0) break;
+        off += next * 4;                     /* 4-byte stride, PTR_64 */
+        if (++guard > 1000000ULL) {
+            dyld_seterr(env, MB_ERR_FORMAT,
+                        "\"%s\": LC_DYLD_CHAINED_FIXUPS chain too long (loop?)",
+                        node->resolved);
+            return MB_ERR_FORMAT;
+        }
+    }
+    return MB_OK;
+}
+
 static int dyld_apply_chained_fixups(dyld_env_t *env, mb_dyld_node_t *node) {
     if (!node || !node->img || !node->lc.has_chained_fixups) return MB_OK;
     mb_dyld_lc_t *lc = &node->lc;
@@ -522,7 +911,7 @@ static int dyld_apply_chained_fixups(dyld_env_t *env, mb_dyld_node_t *node) {
     uint32_t imports_count = rd32(fix + 16);
     uint32_t imports_format = rd32(fix + 20);
     uint32_t symbols_format = rd32(fix + 24);
-    if (symbols_format != 0) {
+    if (symbols_format != 0 && symbols_format != 1) {
         dyld_seterr(env, MB_ERR_FORMAT,
                     "\"%s\": LC_DYLD_CHAINED_FIXUPS compressed symbol pool format %u unsupported",
                     node->resolved, symbols_format);
@@ -541,13 +930,30 @@ static int dyld_apply_chained_fixups(dyld_env_t *env, mb_dyld_node_t *node) {
                     node->resolved);
         return MB_ERR_FORMAT;
     }
-    const char *strpool = (const char *)(fix + symbols_off);
-    size_t strpool_size = fix_size - symbols_off;
+    uint8_t *inflated = NULL;
+    size_t inflated_len = 0;
+    const char *strpool;
+    size_t strpool_size;
+    if (symbols_format == 1 && imports_count > 0) {
+        if (dyld_inflate_symbols(fix + symbols_off, fix_size - symbols_off,
+                                  &inflated, &inflated_len) != 0) {
+            dyld_seterr(env, MB_ERR_FORMAT,
+                        "\"%s\": LC_DYLD_CHAINED_FIXUPS compressed symbol pool zlib inflate failed",
+                        node->resolved);
+            return MB_ERR_FORMAT;
+        }
+        strpool = (const char *)inflated;
+        strpool_size = inflated_len;
+    } else {
+        strpool = (const char *)(fix + symbols_off);
+        strpool_size = fix_size - symbols_off;
+    }
 
     mb_chained_import_t *imports = calloc(imports_count ? imports_count : 1,
                                            sizeof(*imports));
     if (!imports) {
         dyld_seterr(env, MB_ERR_MAP, "out of memory (chained imports)");
+        free(inflated);
         return MB_ERR_MAP;
     }
     size_t io = imports_off;
@@ -638,6 +1044,7 @@ static int dyld_apply_chained_fixups(dyld_env_t *env, mb_dyld_node_t *node) {
             rc = MB_ERR_FORMAT; goto out;
         }
         const uint8_t *ss = starts + so;
+        uint32_t ss_size = rd32(ss);
         uint16_t page_size = rd16(ss + 4);
         uint16_t ptr_format = rd16(ss + 6);
         uint16_t page_count = rd16(ss + 20);
@@ -647,16 +1054,17 @@ static int dyld_apply_chained_fixups(dyld_env_t *env, mb_dyld_node_t *node) {
                         node->resolved, page_size);
             rc = MB_ERR_FORMAT; goto out;
         }
-        if (ptr_format != 1 && ptr_format != 6) {
+        if (!dyld_chained_ptr_format(ptr_format)) {
             dyld_seterr(env, MB_ERR_FORMAT,
-                        "\"%s\": LC_DYLD_CHAINED_FIXUPS pointer format %u not supported (only DYLD_CHAINED_PTR_64/_64_OFFSET)",
+                        "\"%s\": LC_DYLD_CHAINED_FIXUPS pointer format %u not supported (only DYLD_CHAINED_PTR_64 (2)/_64_OFFSET (6)/legacy 1)",
                         node->resolved, ptr_format);
             rc = MB_ERR_FORMAT; goto out;
         }
-        if (22u + (size_t)page_count * 2 > starts_size - so) {
+        if (ss_size < 22u + (size_t)page_count * 2 ||
+            (size_t)ss_size > starts_size - so) {
             dyld_seterr(env, MB_ERR_FORMAT,
-                        "\"%s\": LC_DYLD_CHAINED_FIXUPS page_start table out of bounds",
-                        node->resolved);
+                        "\"%s\": LC_DYLD_CHAINED_FIXUPS starts_in_segment size %u out of bounds",
+                        node->resolved, ss_size);
             rc = MB_ERR_FORMAT; goto out;
         }
         if (si >= img->nsegs || dyld_seg_is_pagezero(&img->segs[si])) {
@@ -666,93 +1074,61 @@ static int dyld_apply_chained_fixups(dyld_env_t *env, mb_dyld_node_t *node) {
             rc = MB_ERR_FORMAT; goto out;
         }
         mb_seg_map_t *seg = &img->segs[si];
-        uint64_t image_base = node->base;
+        uint32_t overflow_max = (ss_size - 22u) / 2u;
         for (uint16_t pg = 0; pg < page_count; pg++) {
             uint16_t ps = rd16(ss + 22 + (size_t)pg * 2);
             if (ps == 0xFFFF) continue;                 /* PTR_START_NONE */
-            if (ps & 0x8000) {
-                dyld_seterr(env, MB_ERR_FORMAT,
-                            "\"%s\": LC_DYLD_CHAINED_FIXUPS multi-start chain (page_start 0x%x) unsupported",
-                            node->resolved, ps);
-                rc = MB_ERR_FORMAT; goto out;
-            }
-            uint64_t off = (uint64_t)pg * page_size + ps;
-            if (off >= seg->vmsize) {
-                dyld_seterr(env, MB_ERR_FORMAT,
-                            "\"%s\": LC_DYLD_CHAINED_FIXUPS chain at 0x%llx outside segment %s",
-                            node->resolved,
-                            (unsigned long long)(seg->vmaddr + off), seg->segname);
-                rc = MB_ERR_FORMAT; goto out;
-            }
-            uint64_t guard = 0;
-            for (;;) {
-                uint64_t addr = seg->vmaddr + off;
-                if (off + 8 > seg->vmsize) {
-                    dyld_seterr(env, MB_ERR_FORMAT,
-                                "\"%s\": LC_DYLD_CHAINED_FIXUPS chain node at 0x%llx outside segment %s",
-                                node->resolved, (unsigned long long)addr, seg->segname);
-                    rc = MB_ERR_FORMAT; goto out;
-                }
-                uint64_t raw = 0;
-                memcpy(&raw, (const void *)(uintptr_t)addr, 8);
-                int is_bind = (int)((raw >> 63) & 1ULL);
-                uint64_t next = (raw >> 51) & 0xFFFULL;
-                if (is_bind) {
-                    uint32_t ordinal = (uint32_t)(raw & 0xFFFFFFULL);
-                    if (ordinal >= imports_count) {
+            if (ps & 0x8000) {                          /* PTR_START_MULTI */
+                uint32_t idx = ps & 0x7FFFu;
+                int closed = 0;
+                while (!closed) {
+                    if (idx >= overflow_max) {
                         dyld_seterr(env, MB_ERR_FORMAT,
-                                    "\"%s\": LC_DYLD_CHAINED_FIXUPS bind ordinal %u >= imports_count %u",
-                                    node->resolved, ordinal, imports_count);
+                                    "\"%s\": LC_DYLD_CHAINED_FIXUPS multi-start index %u out of bounds (segment %s, page %u)",
+                                    node->resolved, idx, seg->segname, pg);
                         rc = MB_ERR_FORMAT; goto out;
                     }
-                    uint64_t value = 0;
-                    int st = dyld_resolve_ordinal(env, node,
-                                                   dyld_chained_ordinal(imports[ordinal].lib_ordinal),
-                                                   imports[ordinal].name,
-                                                   imports[ordinal].weak,
-                                                   (void **)&value);
-                    if (st == 3) { rc = MB_ERR_FORMAT; goto out; }
-                    if (st == 2) {
-                        dyld_missing_add(env, imports[ordinal].name);
-                        env->failed = 1;
-                        value = 0;
-                    } else if (st == 1) {
-                        value = 0;
-                        if (env->ctx) env->ctx->weak_bind_count++;
+                    uint16_t e = rd16(ss + 22 + (size_t)idx * 2);
+                    closed = (e & 0x8000) != 0;          /* PTR_START_LAST */
+                    uint16_t start = (uint16_t)(e & 0x7FFFu);
+                    if (start > page_size) {
+                        dyld_seterr(env, MB_ERR_FORMAT,
+                                    "\"%s\": LC_DYLD_CHAINED_FIXUPS multi-start offset 0x%x exceeds page size (segment %s, page %u)",
+                                    node->resolved, start, seg->segname, pg);
+                        rc = MB_ERR_FORMAT; goto out;
                     }
-                    uint64_t v = value + (uint64_t)imports[ordinal].addend;
-                    rc = dyld_write_u64(env, node, addr, v, "chained fixup bind");
-                    if (rc != MB_OK) goto out;
-                    if (env->ctx) env->ctx->chained_fixups_count++;
-                } else {
-                    uint64_t target = raw & 0xFFFFFFFFFULL;      /* 36 bits */
-                    uint64_t high8 = (raw >> 36) & 0xFFULL;
-                    uint64_t v = 0;
-                    if (target != 0 || high8 != 0) {
-                        uint64_t base_target;
-                        if (ptr_format == 1)
-                            base_target = target + node->slide;
-                        else
-                            base_target = image_base + target; /* PTR_64_OFFSET */
-                        v = (base_target & 0x00FFFFFFFFFFFFFFULL) | (high8 << 56);
+                    uint64_t off = (uint64_t)pg * page_size + start;
+                    if (off >= seg->vmsize) {
+                        dyld_seterr(env, MB_ERR_FORMAT,
+                                    "\"%s\": LC_DYLD_CHAINED_FIXUPS multi-start chain at 0x%llx outside segment %s",
+                                    node->resolved,
+                                    (unsigned long long)(seg->vmaddr + off),
+                                    seg->segname);
+                        rc = MB_ERR_FORMAT; goto out;
                     }
-                    rc = dyld_write_u64(env, node, addr, v, "chained fixup rebase");
+                    rc = dyld_chained_walk(env, node, seg, off, ptr_format,
+                                             imports, imports_count);
                     if (rc != MB_OK) goto out;
-                    if (env->ctx) env->ctx->chained_fixups_count++;
+                    idx++;
                 }
-                if (next == 0) break;
-                off += next * 4;                     /* 4-byte stride, PTR_64 */
-                if (++guard > 1000000ULL) {
+            } else {
+                uint64_t off = (uint64_t)pg * page_size + ps;
+                if (off >= seg->vmsize) {
                     dyld_seterr(env, MB_ERR_FORMAT,
-                                "\"%s\": LC_DYLD_CHAINED_FIXUPS chain too long (loop?)",
-                                node->resolved);
+                                "\"%s\": LC_DYLD_CHAINED_FIXUPS chain at 0x%llx outside segment %s",
+                                node->resolved,
+                                (unsigned long long)(seg->vmaddr + off), seg->segname);
                     rc = MB_ERR_FORMAT; goto out;
                 }
+                rc = dyld_chained_walk(env, node, seg, off, ptr_format,
+                                         imports, imports_count);
+                if (rc != MB_OK) goto out;
             }
         }
     }
 out:
     free(imports);
+    free(inflated);
     if (rc == MB_OK && env->failed) rc = MB_ERR_SYMBOL;
     return rc;
 }
