@@ -12,8 +12,8 @@
  * __MB_DISP_STK stack segment and (when available) the outer main stack
  * window as __MB_DISP_OSTK.  This keeps mem_ok() valid for every thread
  * stack after mb_build_stack() moves the process-wide stack window.  Workers
- * run interpreter-only (MB_JIT=0) so the main thread's JIT cache is not
- * touched by another thread.
+ * share the engine mode the main run started with (including JIT; the JIT
+ * cache is locked in arm64.c).
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -160,8 +160,6 @@ static int g_pool_started;
 static pthread_mutex_t g_once_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_once_cond = PTHREAD_COND_INITIALIZER;
 
-static pthread_once_t g_interp_once = PTHREAD_ONCE_INIT;
-
 static long g_test_queue_count;
 static long g_test_nsop_completed;
 static long g_test_nsopqueue_count;
@@ -285,13 +283,6 @@ static uint64_t dq_block_invoke(void *block) {
 
 /* ------------------------------------------------ guest call (mb_a64_run) */
 
-static void dq_force_interp_once(void) {
-    /* Workers run interpreter-only: the main run keeps the mode it started
-     * with (it already read MB_JIT) while all dispatch workers avoid the
-     * unlocked JIT cache.  Mirrors agent A's worker policy. */
-    setenv("MB_JIT", "0", 1);
-}
-
 static void dq_snapshot_outer(void) {
     if (g_outer_lo) return;
     uint64_t lo = 0, hi = 0;
@@ -355,7 +346,6 @@ static int dq_guest_call(uint64_t fn, uint64_t x0, uint64_t x1) {
     }
     mb_link_ctx_t *ctx = (mb_link_ctx_t *)g_link_ctx;
     if (!ctx->img) return 0;
-    pthread_once(&g_interp_once, dq_force_interp_once);
 
     void *stk = mmap(NULL, MB_DQ_GUEST_STACK, PROT_READ | PROT_WRITE,
                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);

@@ -84,6 +84,17 @@ jobs:
           done
           echo "=== agent-e log tail ==="
           tail -40 build/agent-e.log 2>/dev/null || true
+          echo "=== JIT differential count ==="
+          grep -c 'PASS.*JIT differential' wave2-tests.log 2>/dev/null || true
+          if [ -x build/mb-loader ] && [ -x tests/fixtures/agent-e/agent-e-dispatch-serial ]; then
+            echo "=== E worker JIT stats (dispatch-serial) ==="
+            env -u MB_NO_JIT MB_JIT=1 MB_JIT_STATS=1 timeout 20 \
+              build/mb-loader tests/fixtures/agent-e/agent-e-dispatch-serial \
+              > /tmp/e-jit.out 2> /tmp/e-jit.err || true
+            cat /tmp/e-jit.out || true
+            grep 'mb-loader: jit stats:' /tmp/e-jit.err || true
+            echo "stats_lines=$(grep -c 'mb-loader: jit stats:' /tmp/e-jit.err || true)"
+          fi
           if [ -f tests/fixtures/clang/agent-e-operation-queue-O2 ]; then
             echo "=== operation-queue disassembly around 100000d7c ==="
             llvm-objdump -d tests/fixtures/clang/agent-e-operation-queue-O2 > /tmp/op.dis 2>&1 || true
