@@ -25,6 +25,7 @@
 
 #include "objc_internal.h"
 #include "mb_objc_kvc.h"
+#include "mb_objc_invocation.h"
 
 typedef uint64_t u64;
 #define U(x) ((u64)(uintptr_t)(x))
