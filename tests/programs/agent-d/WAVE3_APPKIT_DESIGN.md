@@ -425,12 +425,18 @@ Planned tests and attribution:
 ## 7. CI result (branch-local; T3 state)
 
 T3 is a declaration/design pass, with no new tests and no T4–T10
-implementation.  Branch gate remains the main baseline **302 passed /
-107 comparisons / 0 failed / 0 skipped**; the new headers are checked
-by the existing ObjCApp/ObjC test builds through `AppKit.h`.  The
-re-validation base is main `054dec2` with Wave 1 and Wave 2 already
-merged; no shared-file registration is needed for T3.  T4–T10 CI and
-the `N_D`/`M_D` counts are deferred until owner signoff.
+implementation.  Branch validation job `156545202354` at `b335c58`
+passed in 1m17s: all new headers compiled with clang
+`-fsyntax-only -x objective-c --target=arm64-apple-macos11 -fobjc-arc
+-fobjc-runtime=macosx-11.0 -fno-constant-cfstrings -ffreestanding
+-I src/objc_headers`; `BUILD TestApp rc=0 ObjCApp rc=0 ObjCTests rc=0
+make rc=0`; `RUN tests/run.sh rc=0`; **Passed: 302  Failed: 0
+Skipped: 0**, **107 comparisons**, 0 failures, 0 skips.  The branch gate
+(`>=302+N / >=107+M`) therefore passes with N=0, M=0.  The re-validation
+base is main `054dec2` with Wave 1 and Wave 2 already merged; no
+shared-file registration is needed for T3.  T4–T10 CI and the N_D/M_D
+counts are deferred until owner signoff.  The temporary validation
+workflow is removed from the final branch head.
 
 ---
 
