@@ -35,5 +35,9 @@ jobs:
           git config user.name "MacBridge CI"
           git config user.email "actions@github.com"
           git add -A
-          git commit -m "integration: apply Wave 1 registration scripts"
-          git push
+          if git diff --cached --quiet; then
+            echo "tree already applied; nothing to commit"
+          else
+            git commit -m "integration: apply Wave 1 registration scripts"
+            git push
+          fi
