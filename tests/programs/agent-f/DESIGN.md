@@ -372,6 +372,38 @@ branch suite again reports 174/0/0 and 61 comparisons, and the
 fresh-base check passes.  (The doc-only commit after it does not change
 code or registration.)
 
+### Merge-eligibility close-out measurements
+
+- **PR #19** (https://github.com/CDRchickenpasty/MacBridge/pull/19,
+  `feat/agent-f-cg-ct` → `main`, head `3f9f0e0`): shared `ci.yml`
+  **15 passed / 0 failed / 0 skipped**.  Clang + LLVM ARM64 job:
+  `Passed: 157 Failed: 0 Skipped: 0`, 53 JIT differentials; pinned
+  fresh-tree run `156/0/0`, 53 differentials; benchmark speedup 11.34x.
+  Branch diff is additions-only (21 files: the F-owned sources, headers,
+  tests/design and `apply_registration.py`), with the branch-only
+  workflow removed.
+- **F-only tree** (`045fc0d` + F, scratch copy): `--check` #1 lists the
+  exact `would patch` lines for Makefile SRCS/HDRS, tests/run.sh build /
+  ObjC host-check / agent F hook, build-clang-programs fallback,
+  manifest entries, shims includes/lookup/call, the additive `ci.yml`
+  Python syntax line, and the four docs blocks, ending with
+  `registration check passed (dry run)`.  Apply #1 then `--check` #2 and
+  apply #2 report only `ok ... (already applied)`;
+  **Passed: 174 Failed: 0 Skipped: 0**, **61 comparisons**.
+- **Integrated tree** (`045fc0d` + A/B/C/D/F, scratch copy on a separate
+  branch): A/B/C/D scripts applied, then F `--check` #1 listed the same
+  anchors; F apply #1, `--check` #2 and apply #2 were all idempotent;
+  no duplicate blocks (8 `agent-f-` manifest entries; `cg_context.c` once
+  in Makefile and three times in tests/run.sh; one each for
+  `mb_cg_shim_lookup`, `mb_ct_shim_lookup`, `mb_cg_shim_call`,
+  `mb_ct_shim_call`, the host block and the COMPAT section).  Result:
+  **Passed: 209 Failed: 1 Skipped: 0**, **75 comparisons** (A/B/C/D
+  folding reconciles with the expected 210/75 once D's own
+  `agent-d-imp-returns-test` host-check build is fixed).  That single
+  failure is D's host test build in the scratch integrated overlay, not an
+  F test: all eight F guest tests, their 61 JIT differentials and the F
+  host test passed; the scratch workflow is not part of this PR diff.
+
 ## 8. Known gaps
 
 **ABI limitation (prominent):** the guest shim dispatch forwards only
