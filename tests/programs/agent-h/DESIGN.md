@@ -577,3 +577,117 @@ known gaps. Until signoff, no T4-T6 code has been written.
 
 Owner signoff requested for DH-E1(a), DH-E2, DH-E3, DH-E4, DH-E5, DH-E6
 above. T4-T8 remain unstarted until that signoff (hard stop).
+
+
+
+---
+
+# ADDENDUM — T4-T8 IMPLEMENTED (post-signoff)
+
+Owner signoff received on DH-E1(a), DH-E2, DH-E3, DH-E4, DH-E5 and DH-E6
+("Approved all recommendations as stated, proceed with T4-T8"). Implementation
+is complete on branch `feat/agent-h-foundation-io` (commits `3731210`,
+`b6c483d`, `b87f7bb`, plus this documentation update). No existing Foundation
+or CF file is edited on the branch; shared edits are applied only by
+`tests/programs/agent-h/apply_registration.py` in the branch-local workflow.
+
+## Actual implementation files (new files only)
+
+| File | Lines (approx.) | Contents |
+|---|---:|---|
+| `src/mb_foundation_io.h` | 295 | public class accessors, lookup/init hooks, constants, C helper API, internal declarations under `MB_FOUNDATION_IO_IMPL` |
+| `src/foundation/ns_file_manager.c` | 1044 | shared runtime/UTF-8/error helpers, NSFileManager, NSData file operations, top-level init and Mach-O lookup resolver |
+| `src/foundation/ns_url.c` | 102 | NSURL file URLs (`fileURLWithPath:*`, `path`, `isFileURL`) |
+| `src/foundation/ns_plist.c` | 1809 | XML plist parser/emitter, bplist00 parse via D's `CFBinaryPListCreate`, bplist00 emitter, CF→NS conversion |
+| `src/foundation/ns_json.c` | 861 | strict JSON parser/emitter and NSNull singleton class |
+| `src/foundation/ns_user_defaults.c` | 282 | NSUserDefaults singleton, registered defaults and XML plist persistence |
+| `src/foundation/ns_bundle.c` | 204 | NSBundle mainBundle/bundlePath/pathForResource:ofType: |
+| `src/foundation/ns_date.c` | 224 | NSDate epoch/description/equality plus UTC helpers |
+| `src/foundation/ns_regex.c` | 213 | NSRegularExpression POSIX regcomp/regexec wrapper |
+| `tests/programs/agent-h/foundation_io_test.h` | 144 | test ObjC declarations, constants and NSRange |
+| `tests/programs/agent-h/run-agent-h.sh` | 134 | builds/runs 8 ObjC guest tests in interpreter and JIT, emits RESULT lines |
+| `tests/programs/agent-h/agent-h-*.m` | 8 files (~650 total) | one focused test each |
+| `tests/programs/agent-h/apply_registration.py` | ~260 | idempotent shared-file registration script |
+| `.github/workflows/agent-h-foundation-io.yml` | 51 | branch-local CI: registration, make, TestApp/Xvfb, full `tests/run.sh` |
+
+## Measured validation (commit `b87f7bb`)
+
+Branch-local run:
+https://github.com/CDRchickenpasty/MacBridge/actions/runs/50713413589/job/156488872550
+
+- Workflow **Agent H Foundation I/O + serialization: PASS** (55s).
+- `tests/run.sh`: **Passed: 173  Failed: 0  Skipped: 0** — baseline
+  `157/53/0/0` plus 16 PASS checks (8 tests + 8 JIT differential lines) and
+  8 JIT comparison checks (53 + 8 = 61 comparisons).
+- `run-agent-h.sh`: **agent-h: Passed: 8  Failed: 0  Skipped: 0**.
+- Per-test results (all `interp=0 jit=0 eq=yes marker=yes`):
+  `agent-h-file-ops`, `agent-h-plist-xml`, `agent-h-plist-binary`,
+  `agent-h-json`, `agent-h-userdefaults`, `agent-h-bundle`,
+  `agent-h-date`, `agent-h-regex`.
+- The workflow applies `apply_registration.py` before `make` and
+  `tests/run.sh`; `make` and the `tests/run.sh` loader build both compiled
+  every new source with `-Wall -Wextra` (gcc on the runner) and the guest
+  tests compiled with clang `-fobjc-arc` and the agent C ARM64 dispatch stub.
+
+## Registration API actually used
+
+- Host-class creation/add-method path from `src/objc_internal.h`:
+  `mb_objc_host_class_create`, `mb_objc_host_add_methods` (which use
+  `mb_objc_register_info`, `mb_objc_info_add_method` and
+  `mb_imp_kind_from_types`).
+- Runtime introspection/dispatch: `class_getClassMethod`,
+  `class_getInstanceMethod`, `method_getImplementation`,
+  `object_getClass`, `object_respondsToSelector`, `sel_registerName`,
+  `mb_objc_alloc_raw`, `objc_retain`, `objc_release`, `objc_autorelease`.
+- Existing Foundation cross-file helpers: `mb_foundation_nsobject_class`,
+  `mb_foundation_nsstring_class`, `mb_foundation_nsarray_class`,
+  `mb_foundation_nsmutablearray_class`, `mb_foundation_nsdictionary_class`,
+  `mb_foundation_nsmutabledictionary_class`, `mb_foundation_nsnumber_class`,
+  `mb_foundation_nsdata_class`, `mb_foundation_nserror_class`,
+  `mb_nsstring_from_cstr`, `mb_nsstring_from_bytes`, `mb_nsstring_cstr`,
+  `mb_nsstring_is_obj`, `mb_nsarray_is_obj`, `mb_nsdictionary_is_obj`,
+  `mb_nsdata_is_obj`, `mb_nsnumber_is_obj`, `mb_nsnumber_double_value`,
+  `mb_nsstring_object_equal`, `mb_objc_guest_alloc`.
+- Agent D public CF API: `CFBinaryPListCreate`, `CFGetTypeID`,
+  `CFString*`, `CFArray*`, `CFNumber*`, `CFBoolean*`, `CFData*`, `CFDate*`,
+  `CFRelease`, `mb_cf_last_error`; plus the one isolated `MB_CF_IMPL`
+  `struct __CFDictionary` keys/values/count field read in `ns_plist.c`
+  (no D internal functions called; public enumeration request remains).
+
+Shared-file edits made by the registration script (not on the branch files):
+`src/shims.c` include/`mb_foundation_io_init`/`mb_foundation_io_lookup_symbol`;
+`tests/run.sh` agent H hook; `tests/programs.manifest` comment only;
+`ARCHITECTURE.md`, `COMPATIBILITY.md`, `CHANGELOG.md` and `ROADMAP.md`
+blocks. `Makefile` needed no edit because `$(wildcard src/foundation/*.c)`
+and `$(wildcard src/mb_*.h)` already pick up the new files (the script
+checks both wildcards).
+
+## Implementation notes and remaining gaps
+
+- All new host classes store immutable fields in the guest bump arena and
+  live to process/autorelease-pool lifetime; agent C's
+  `mb_objc_object_cleanup` dispatch is not edited. `NSRegularExpression`
+  compiles and `regfree`s its `regex_t` per call to avoid a cleanup hook.
+- `NSURL -fileURLWithPath:isDirectory:` accepts the flag for ABI/source
+  compatibility and does not store it (documented minimal).
+- `NSRegularExpression` accepts options 0 and CaseInsensitive only;
+  matching options other than 0 return 0; other regex option bits are
+  explicit nil+NSError errors. POSIX C-locale byte semantics; no ICU, named
+  groups, capture result objects or replacement APIs.
+- JSON/plist options and streaming are not implemented; nonzero options are
+  explicit errors where an NSError ** exists. XML has no `<null>`; binary
+  parse inherits D limits (no bplist null, sets as arrays, UID as number);
+  binary emit supports Foundation plist types only.
+- `NSBundle` has no nib/storyboard loading, localized resources or
+  `bundleIdentifier`/`infoDictionary`; `MB_BUNDLE_PATH` is the documented
+  test override, with `/proc/self/cmdline` launch-path derivation otherwise.
+- `NSUserDefaults` has no command-line/suite domains or notifications;
+  malformed persistence starts an empty store; non-plist values fail
+  `synchronize`.
+- The isolated `MB_CF_IMPL` `__CFDictionary` access should be replaced
+  when coordinator/D adds a public `CFDictionaryGetKeysAndValues`; CFString
+  conversion uses UTF-8 C strings (embedded NUL is not preserved).
+- Objective-C `@interface` headers for guest source compatibility remain a
+  request to coordinator/D's `src/objc_headers/`; guest tests use
+  `tests/programs/agent-h/foundation_io_test.h`, and runtime callers can use
+  `mb_foundation_io.h` / `objc_getClass` immediately.
