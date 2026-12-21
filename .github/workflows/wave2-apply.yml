@@ -1,0 +1,91 @@
+name: Wave 2 apply registration (temporary)
+
+on:
+  push:
+    branches: [integration/agent-e-wave-2]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y make python3 gcc clang lld llvm libx11-dev xvfb x11-utils >/dev/null
+      - name: Start Xvfb
+        run: |
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp > xvfb.log 2>&1 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          echo "MB_APPKIT_TESTS=1" >> "$GITHUB_ENV"
+          for i in $(seq 1 50); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 0.1; done
+          xdpyinfo -display :99 >/dev/null
+      - name: Apply Wave 2 registration E G I
+        run: |
+          set -euo pipefail
+          : > wave2-registration.log
+          for a in e g i; do
+            script="tests/programs/agent-$a/apply_registration.py"
+            echo "=== agent $a --check before ===" >> wave2-registration.log
+            python3 "$script" --check . >> wave2-registration.log
+            echo "=== agent $a apply ===" >> wave2-registration.log
+            python3 "$script" . >> wave2-registration.log
+            echo "=== agent $a --check after ===" >> wave2-registration.log
+            python3 "$script" --check . > /tmp/w2-check.log
+            cat /tmp/w2-check.log >> wave2-registration.log
+            if grep -q 'would patch' /tmp/w2-check.log; then
+              echo "registration agent $a is not idempotent after apply"
+              cat /tmp/w2-check.log
+              exit 1
+            fi
+            echo "=== agent $a apply twice ===" >> wave2-registration.log
+            python3 "$script" . > /tmp/w2-apply2.log
+            cat /tmp/w2-apply2.log >> wave2-registration.log
+            if grep -q '^patched ' /tmp/w2-apply2.log; then
+              echo "second registration apply for agent $a changed files"
+              cat /tmp/w2-apply2.log
+              exit 1
+            fi
+          done
+      - name: Build and run full test suite
+        run: |
+          set +e
+          bash tests/programs/agent-d/build-test-app.sh > wave2-testapp.log 2>&1
+          echo "testapp_rc=$?"
+          make > wave2-make.log 2>&1
+          echo "make_rc=$?"
+          bash tests/run.sh > wave2-tests.log 2>&1
+          echo "tests_rc=$?"
+          echo "--- summary ---"
+          grep -E '^FAIL:|^Passed:' wave2-tests.log || true
+          echo "--- JIT differential count ---"
+          grep -c 'PASS.*JIT differential' wave2-tests.log || true
+          echo "--- agent E lines ---"
+          grep -E 'agent E|dispatch|NSOperation' wave2-tests.log | tail -80 || true
+          echo "--- agent G lines ---"
+          grep -E 'agent G|unwind|@throw|@try|@catch|exception' wave2-tests.log | tail -80 || true
+          echo "--- agent I lines ---"
+          grep -E 'agent I|XPC|CFMessagePort|xpc|cfport|no-server' wave2-tests.log | tail -80 || true
+          echo "--- registration log tail ---"
+          tail -80 wave2-registration.log
+      - name: Save ci diff and commit registration
+        run: |
+          set -euo pipefail
+          git diff -- .github/workflows/ci.yml > wave2-ci.diff
+          echo "--- ci.yml diff ---"
+          cat wave2-ci.diff
+          git checkout -- .github/workflows/ci.yml
+          git status --short
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -m "Apply Wave 2 registrations E, G, I"
+            git push
+          fi
