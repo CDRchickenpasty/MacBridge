@@ -63,6 +63,7 @@ jobs:
             libc6-dev libx11-dev xvfb x11-utils
       - name: "1. Branch tree + G registration: expect 185 / 0 / 0, 58"
         run: |
+          set +e
           set -uo pipefail
           R=/tmp/mb-g
           rm -rf "$R" && mkdir -p "$R"
@@ -99,7 +100,14 @@ jobs:
           fi
           bash tests/programs/agent-g/run-agent-g.sh > /tmp/agent-g-direct.log 2>&1 || true
           cat /tmp/agent-g-direct.log
+          bash tests/programs/agent-d/build-test-app.sh > /tmp/branch-testapp.log 2>&1 || true
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp > /tmp/xvfb-branch.log 2>&1 &
+          XPID=$!
+          export DISPLAY=:99
+          export MB_APPKIT_TESTS=1
+          for i in $(seq 1 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
           bash tests/run.sh > /tmp/g-tests.log 2>&1 || true
+          kill $XPID 2>/dev/null || true
           tail -40 /tmp/g-tests.log
           grep '^FAIL' /tmp/g-tests.log | head -20 || true
           line=$(grep '^Passed:' /tmp/g-tests.log | tail -1 || true)
@@ -107,6 +115,7 @@ jobs:
           exit 0
       - name: "2. 045fc0d + A + C overlay + G registration: expect 209 / 0 / 0, 68"
         run: |
+          set +e
           set -uo pipefail
           R=/tmp/ov-ac
           rm -rf "$R" && mkdir -p "$R"
@@ -177,7 +186,14 @@ jobs:
             echo "AC_MAKE=fail" >> /tmp/summary.txt
             tail -40 /tmp/ac-make.log
           fi
+          bash tests/programs/agent-d/build-test-app.sh > /tmp/ac-testapp.log 2>&1 || true
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp > /tmp/xvfb-ac.log 2>&1 &
+          XPID=$!
+          export DISPLAY=:99
+          export MB_APPKIT_TESTS=1
+          for i in $(seq 1 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
           bash tests/run.sh > /tmp/ac-tests.log 2>&1 || true
+          kill $XPID 2>/dev/null || true
           tail -40 /tmp/ac-tests.log
           grep '^FAIL' /tmp/ac-tests.log | head -20 || true
           line=$(grep '^Passed:' /tmp/ac-tests.log | tail -1 || true)
@@ -185,6 +201,7 @@ jobs:
           exit 0
       - name: "3. Order probe: A -> G -> C (C anchor after G)"
         run: |
+          set +e
           set -uo pipefail
           R=/tmp/order-gc
           cd "$R" 2>/dev/null || { echo "ORDER_A_G_C=SKIPPED" >> /tmp/summary.txt; exit 0; }
@@ -200,6 +217,7 @@ jobs:
           exit 0
       - name: "4. Wave 1 integrated tree + G registration: expect 254 / 0 / 0, 88"
         run: |
+          set +e
           set -uo pipefail
           R=/tmp/wave1-g
           rm -rf "$R" && mkdir -p "$R"

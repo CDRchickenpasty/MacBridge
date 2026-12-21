@@ -44,6 +44,34 @@ def replace_once(path, old, new, label):
     print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
 
 
+def replace_any(path, options, label):
+    """Like replace_once, but accepts several anchor states for the same
+    shared line: agent C's language-gap registration rewords the ROADMAP
+    work item and the COMPATIBILITY exception row in place.  The edit counts
+    as applied when any option's replacement is already present; otherwise
+    exactly one of the accepted anchors must occur once."""
+    text = read_text(path)
+    for _, new in options:
+        if new in text:
+            print(f"ok {path}: {label} (already applied)")
+            return
+    matches = [(old, new) for old, new in options if text.count(old) == 1]
+    if not matches:
+        counts = "/".join(str(text.count(old)) for old, _ in options)
+        raise SystemExit(
+            f"{path}: anchor for {label} found {counts} times across "
+            f"{len(options)} accepted states (neither old nor new matches)"
+        )
+    if len(matches) > 1:
+        raise SystemExit(
+            f"{path}: anchor for {label} matches {len(matches)} accepted states"
+        )
+    old, new = matches[0]
+    if not CHECK:
+        write_text(path, text.replace(old, new, 1))
+    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+
+
 def main():
     global CHECK
     root = None
@@ -286,21 +314,50 @@ landing-pad redirect.
         "| NSException / NSError | CI-tested | object API and `@throw`/`@catch` through the agent G unwinder |\n",
         "COMPATIBILITY.md NSException row",
     )
-    replace_once(
+    compat_unwinding_new = (
+        "| Exception unwinding / `@try`/`@catch` landing pads | CI-tested | "
+        "compact `__unwind_info` + DWARF `.eh_frame` unwinder, LSDA catch "
+        "matching, cross-frame throw, cleanups/`_Unwind_Resume`, rethrow "
+        "(`tests/programs/agent-g/`) |\n"
+    )
+    # Agent C's registration rewords this row ("(DC-E1 c deferred)"); accept
+    # both states so G applies after C (A -> C -> G) and on a bare base.
+    replace_any(
         p("COMPATIBILITY.md"),
-        "| Exception unwinding / `@try`/`@catch` landing pads | missing | personality entries are stubs; `@throw` does not unwind |\n",
-        "| Exception unwinding / `@try`/`@catch` landing pads | CI-tested | compact `__unwind_info` + DWARF `.eh_frame` unwinder, LSDA catch matching, cross-frame throw, cleanups/`_Unwind_Resume`, rethrow (`tests/programs/agent-g/`) |\n",
+        [
+            ("| Exception unwinding / `@try`/`@catch` landing pads | missing | "
+             "personality entries are stubs; `@throw` does not unwind "
+             "(DC-E1 c deferred) |\n", compat_unwinding_new),
+            ("| Exception unwinding / `@try`/`@catch` landing pads | missing | "
+             "personality entries are stubs; `@throw` does not unwind |\n",
+             compat_unwinding_new),
+        ],
         "COMPATIBILITY.md exception unwinding row",
     )
-    replace_once(
+    g_roadmap_base = (
+        "5. ObjC runtime + minimal Foundation in-tree (from-scratch, no "
+        "upstream)"
+    )
+    replace_any(
         p("ROADMAP.md"),
-        "5. ObjC runtime + minimal Foundation in-tree (from-scratch, no upstream); "
-        "remaining: protocols, associated objects, blocks, `@throw` unwinding, "
-        "stack-passed NSLog varargs, thread-safe weak refs.\n",
-        "5. ObjC runtime + minimal Foundation in-tree (from-scratch, no upstream); "
-        "remaining: protocols, associated objects, blocks, stack-passed NSLog "
-        "varargs, thread-safe weak refs.  `@throw`/`@try`/`@catch` unwinding "
-        "is implemented (agent G, `tests/programs/agent-g/`).\n",
+        [
+            (g_roadmap_base + ": @property synthesis, blocks, protocols, "
+             "associated objects, NSMutableString, stack-passed varargs and "
+             "register_image landed; remaining: `@throw` unwinding, guest "
+             "block copy/dispose helpers.\n",
+             g_roadmap_base + ": @property synthesis, blocks, protocols, "
+             "associated objects, NSMutableString, stack-passed varargs and "
+             "register_image landed; `@throw`/`@try`/`@catch` unwinding is "
+             "implemented (agent G, `tests/programs/agent-g/`); remaining: "
+             "guest block copy/dispose helpers.\n"),
+            (g_roadmap_base + "; remaining: protocols, associated objects, "
+             "blocks, `@throw` unwinding, stack-passed NSLog varargs, "
+             "thread-safe weak refs.\n",
+             g_roadmap_base + "; remaining: protocols, associated objects, "
+             "blocks, stack-passed NSLog varargs, thread-safe weak refs.  "
+             "`@throw`/`@try`/`@catch` unwinding is implemented (agent G, "
+             "`tests/programs/agent-g/`).\n"),
+        ],
         "ROADMAP.md next work item 5",
     )
     changelog_block = """- unwind/objc: ARM64 DWARF EH unwinder (`src/unwind.c`, `_Unwind_*`) parsing
