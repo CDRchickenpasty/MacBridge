@@ -18,6 +18,7 @@ import os
 import sys
 
 CHECK = False
+PENDING = set()
 
 
 def replace_once(path, old, new, label):
@@ -36,6 +37,88 @@ def replace_once(path, old, new, label):
         text = text.replace(old, new, 1)
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
+    else:
+        PENDING.add(os.path.abspath(path))
+    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+
+
+def replace_after_step(path, old, new, label):
+    """Like replace_once, but the anchor may only exist once an earlier edit
+    in the same run has been applied (for example the loop inserted together
+    with the agent A block).  In --check dry-run mode a pending earlier edit
+    on the same file is accepted; after the real apply the anchor is found."""
+    with open(path, "r", encoding="utf-8") as f:
+        text = f.read()
+    if new in text:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    count = text.count(old)
+    if count == 1:
+        if not CHECK:
+            text = text.replace(old, new, 1)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+        else:
+            PENDING.add(os.path.abspath(path))
+        print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+        return
+    if count == 0 and CHECK and os.path.abspath(path) in PENDING:
+        print(f"would patch {path}: {label} (after earlier step)")
+        return
+    raise SystemExit(
+        f"{path}: anchor for {label} found {count} times "
+        "(neither old nor new state matches)"
+    )
+
+
+def ensure_once(path, present, old, new, label):
+    """Idempotent edit for lines that later integrations may have extended
+    (the Makefile source lists, the tests/run.sh build line): if every
+    `present` marker is already in the file the edit counts as applied;
+    otherwise the anchored old -> new replacement must match exactly once."""
+    with open(path, "r", encoding="utf-8") as f:
+        text = f.read()
+    if all(marker in text for marker in present):
+        print(f"ok {path}: {label} (already applied)")
+        return
+    count = text.count(old)
+    if count != 1:
+        raise SystemExit(
+            f"{path}: anchor for {label} found {count} times "
+            "(neither old nor new state matches)"
+        )
+    if not CHECK:
+        text = text.replace(old, new, 1)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+    else:
+        PENDING.add(os.path.abspath(path))
+    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+
+
+def add_doc_section(path, marker, text, label, before=None):
+    """Documentation section request for a shared doc (COMPATIBILITY.md,
+    ARCHITECTURE.md): appended at the end (or before `before` when given and
+    present).  Appending keeps the anchors used by the B/C/D registration
+    scripts (around `## Design rules` and the existing headings) intact.
+    Idempotent through `marker`; the branch itself never edits the shared
+    doc."""
+    with open(path, "r", encoding="utf-8") as f:
+        doc = f.read()
+    if marker in doc:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    if not CHECK:
+        if before and before in doc:
+            doc = doc.replace(before, text + "\n" + before, 1)
+        else:
+            if doc and not doc.endswith("\n"):
+                doc += "\n"
+            doc += "\n" + text
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(doc)
+    else:
+        PENDING.add(os.path.abspath(path))
     print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
 
 
@@ -55,16 +138,18 @@ def main():
     p = lambda *parts: os.path.join(root, *parts)
 
     # 1. Makefile: build and link the new sources.
-    replace_once(
+    ensure_once(
         p("Makefile"),
+        ("src/thread.c", "src/tls.c", "src/mach_ipc.c"),
         "SRCS := src/macho.c src/dyld.c src/shims.c src/darwin_syscall.c "
         "src/arm64.c src/main.c",
         "SRCS := src/macho.c src/dyld.c src/shims.c src/darwin_syscall.c "
         "src/arm64.c src/thread.c src/tls.c src/mach_ipc.c src/main.c",
         "Makefile SRCS",
     )
-    replace_once(
+    ensure_once(
         p("Makefile"),
+        ("src/mb_thread.h", "src/mb_tls.h", "src/mb_mach_ipc.h"),
         "HDRS := src/macho.h src/dyld.h src/shims.h src/darwin_syscall.h "
         "src/arm64.h",
         "HDRS := src/macho.h src/dyld.h src/shims.h src/darwin_syscall.h "
@@ -73,8 +158,9 @@ def main():
     )
 
     # 2. tests/run.sh: build the new sources and add the agent A checks.
-    replace_once(
+    ensure_once(
         p("tests", "run.sh"),
+        ('"$HERE/src/thread.c"', '"$HERE/src/tls.c"', '"$HERE/src/mach_ipc.c"'),
         '      "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" '
         '"$HERE/src/main.c" -lm \\\n',
         '      "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \\\n'
@@ -99,12 +185,27 @@ def main():
   done
 
 """
-    replace_once(
+    ensure_once(
         p("tests", "run.sh"),
+        ("# ---- Agent A: threading, TLS and local Mach IPC guest binaries.",
+         'run_expect "$t-O2 interpreter exits 0"',
+         '"$t-O2 JIT alone prints OK $t"'),
         "  # ---- syscall translation: hello writes 14 bytes; check exact stdout only\n",
         agent_a_block
         + "  # ---- syscall translation: hello writes 14 bytes; check exact stdout only\n",
         "tests/run.sh agent A block",
+    )
+    # 2b. Extend the agent A loop with the rights and worker-JIT tests
+    #     (anchored separately so a tree that already has the block is
+    #     updated in place instead of duplicating it).
+    replace_after_step(
+        p("tests", "run.sh"),
+        "  for t in agent-a-pthread-basic agent-a-tls agent-a-mach-port \\\n"
+        "           agent-a-mach-errors; do\n",
+        "  for t in agent-a-pthread-basic agent-a-tls agent-a-mach-port \\\n"
+        "           agent-a-mach-errors agent-a-mach-rights \\\n"
+        "           agent-a-jit-threads; do\n",
+        "tests/run.sh agent A loop new tests",
     )
 
     # 3. tests/programs.manifest: register the compiled guest programs.
@@ -118,6 +219,8 @@ def main():
         "agent-a-tls           O2",
         "agent-a-mach-port     O2",
         "agent-a-mach-errors   O2",
+        "agent-a-mach-rights   O2",
+        "agent-a-jit-threads   O2",
     ]
     present_names = set()
     for line in manifest_lines:
@@ -293,12 +396,102 @@ def main():
     F("dyld_stub_binder", mb_darwin_dyld_stub_binder),
 };
 """
-    replace_once(
+    ensure_once(
         p("src", "shims.c"),
+        ('F("_pthread_create", mb_darwin_pthread_create)',
+         'F("_mach_msg", mb_darwin_mach_msg)',
+         'F("dyld_stub_binder", mb_darwin_dyld_stub_binder)'),
         '    /* stack protector */\n'
         '    F("___stack_chk_fail", shim_stack_chk_fail),\n};\n',
         shim_entries,
         "shims.c guest ABI bridge entries",
+    )
+    # 8. _mach_port_mod_refs guest bridge (DA-E3 option a).  Anchored on the
+    #    existing entries so a tree that already has the A block is updated
+    #    in place instead of re-anchoring the whole table.
+    replace_after_step(
+        p("src", "shims.c"),
+        '    F("_mach_port_deallocate", mb_darwin_mach_port_deallocate),\n'
+        '    F("dyld_stub_binder", mb_darwin_dyld_stub_binder),\n',
+        '    F("_mach_port_deallocate", mb_darwin_mach_port_deallocate),\n'
+        '    F("_mach_port_mod_refs", mb_darwin_mach_port_mod_refs),\n'
+        '    F("dyld_stub_binder", mb_darwin_dyld_stub_binder),\n',
+        "shims.c _mach_port_mod_refs bridge",
+    )
+
+    # 9. ARCHITECTURE.md / COMPATIBILITY.md: document the threading, JIT
+    #    locking and local Mach IPC model and its explicit gaps.  Both docs
+    #    are shared files, so the sections are requests here, not branch
+    #    edits.
+    arch_section = """## Threading, TLS and local Mach IPC (agent A)
+
+`src/thread.c` wraps host pthreads for the Darwin `pthread_*` surface
+(Darwin arm64 opaque object sizes, static/zero initialisers lazily
+initialised, one process-local registry lock). Spawned guest threads run
+their ARM64 start routine through `mb_a64_run()` with a private image copy
+whose synthetic segments (`__MB_STACK`, `__MB_STUB`) keep the worker
+stack, TLV area and trampoline valid for `mem_ok()` and capture the full
+64-bit return value (DA1 option c). `src/tls.c` holds the per-thread
+Darwin TLV/TLS state.
+
+`src/mach_ipc.c` is the DA2(b) local-port bridge: a 64-entry
+process-local port table under one lock, an AF_UNIX SOCK_DGRAM socketpair
+per port, inline payload, reply ports and per-name SEND/RECEIVE/SEND_ONCE
+right refcounts. `mach_port_mod_refs` adds/releases rights; msgh_bits
+type names are validated on send, MOVE_*/COPY_*/MAKE_* dispositions
+adjust counts, and the reply-port disposition is reported in the
+received header's bits (DA-E3 option a: rights/refcounts only).
+
+The x86-64 JIT in `src/arm64.c` is shared by all guest threads: one
+global JIT lock (DA-E1 option a) serialises block-cache lookup/insert,
+lazy code-cache setup, code-buffer reservation, emission, `mprotect` and
+the published cache stats; generated blocks execute outside the lock and
+the block/fallback counters are atomic. Each cached block owns whole
+fresh pages sealed `PROT_READ|PROT_EXEC` before publication and never
+reopened (DA-E2, W^X).
+
+Known gaps (explicit, not silent): the `macho.c` stack-bounds window
+write in `mb_build_stack()` races when workers start (bypassed by the
+synthetic stack segments); `shims.c` exit globals are unlocked; there is
+no negative JIT block cache (PR #7 unmerged); concurrent receivers on
+one port name race between the peek and the consume; OOL/complex
+messages, cross-process ports and notification ports are deferred
+(DA-E3 option a). Thread-safety is claimed only for the locked JIT paths
+and the locked port table, not globally. The temporary branch-only
+`.github/workflows/agent-a.yml` validation workflow has been removed
+before merge; shared CI is the merge gate.
+"""
+    compat_section = """## Threading, TLS and local Mach IPC (agent A)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Guest threads (`pthread_create`/join/exit/detach; host pthreads) | CI-tested | `src/thread.c`; synthetic `__MB_STACK`/`__MB_STUB` segments; workers run the same engine mode as the main thread |
+| Mutexes / condition variables / rwlocks / once / TLV | CI-tested | Darwin arm64 opaque sizes, static/zero initialisers, lazy init; one process-local registry lock |
+| JIT with multiple guest threads | CI-tested | one global lock around block-cache lookup/insert, emission, mprotect and stats; blocks execute outside the lock; W^X whole fresh pages |
+| Local Mach ports (`mach_msg`, allocate/deallocate, reply ports) | CI-tested | 64-entry process-local port table over AF_UNIX SOCK_DGRAM socketpairs under one lock |
+| Mach port rights/refcounts (`mach_port_mod_refs`, MOVE_*/COPY_*/MAKE_* dispositions) | CI-tested | SEND/RECEIVE/SEND_ONCE counts, reply-port disposition reporting, refcount dealloc |
+| Cross-process (task) ports, port sets, notification ports | missing | deferred (DA-E3 option a) |
+| Out-of-line / complex messages | missing | OOL structs published ABI only; not interpreted |
+| Negative JIT block cache | missing | PR #7 unmerged; misses re-probe and fall back to the interpreter |
+| Concurrent receivers on one port name | limited | race between the peek and the consuming recvmsg (pre-existing local bridge) |
+| `macho.c` stack-bounds window (`g_stack_lo/hi`) | limited | `mb_build_stack()` writes the process-wide window unlocked when workers start; worker stacks resolve through the synthetic segments |
+| `shims.c` exit globals (`mb_guest_exit_requested`/`mb_guest_exit_code`) | limited | unlocked; only the main guest exits in current tests |
+| Branch-only validation workflow | removed | `.github/workflows/agent-a.yml` removed before merge; shared CI gates the branch |
+
+Thread-safety is claimed only for the locked JIT paths (`src/arm64.c`)
+and the locked local port table (`src/mach_ipc.c`), not globally.
+"""
+    add_doc_section(
+        p("ARCHITECTURE.md"),
+        "## Threading, TLS and local Mach IPC (agent A)",
+        arch_section,
+        "ARCHITECTURE.md agent A section",
+    )
+    add_doc_section(
+        p("COMPATIBILITY.md"),
+        "## Threading, TLS and local Mach IPC (agent A)",
+        compat_section,
+        "COMPATIBILITY.md agent A section",
     )
 
     print("registration check passed (dry run)" if CHECK

@@ -17,9 +17,13 @@
  * Engine constraint (no edits to shared arm64.c/macho.c): mb_a64_run() always
  * calls mb_build_stack(), which replaces the process-wide stack-bounds window
  * used by mem_ok().  The synthetic segments keep each guest thread's stack
- * valid regardless of that window.  Spawned guest threads run interpreter-only
- * (MB_JIT is set to "0" before the first worker is created) so the unlocked
- * JIT cache statics in arm64.c are only mutated by the main thread.
+ * valid regardless of that window.
+ * Spawned guest threads run the same engine mode as the main thread: with
+ * MB_JIT=1 workers execute JIT blocks too.  The JIT cache and code buffer
+ * in arm64.c are shared and serialised by one global lock (DA-E1 option a);
+ * cached blocks execute outside the lock, so workers run generated code
+ * concurrently.  The macho.c stack-bounds window write stays a documented
+ * gap, semantically bypassed by each worker's synthetic stack segment.
  *
  * Scope: local threads only; no TLS destructors for the main thread (loader
  * does not call teardown on process exit); pthread attributes are accepted as
@@ -429,14 +433,9 @@ static void *guest_thread_entry(void *p) {
     return (void *)(uintptr_t)t->guest_ret;
 }
 
-/* Guest worker threads run interpreter-only: the first worker creation
- * switches MB_JIT off for workers (the main thread already read its value). */
-static pthread_once_t g_worker_jit_once = PTHREAD_ONCE_INIT;
-static void disable_jit_for_workers(void) {
-    const char *j = getenv("MB_JIT");
-    if (j && j[0] && j[0] != '0') setenv("MB_JIT", "0", 1);
-}
-
+/* Guest worker threads run the same engine mode as the main thread; the
+ * shared JIT state in arm64.c is thread-safe (global JIT lock), so workers
+ * are not forced to the interpreter. */
 static int guest_thread_create(uint64_t *thread_out, uint64_t start, uint64_t arg) {
     if (!start) return EINVAL;
     mb_thread_impl *t = (mb_thread_impl *)calloc(1, sizeof(*t));
@@ -461,7 +460,6 @@ static int guest_thread_create(uint64_t *thread_out, uint64_t start, uint64_t ar
     *((volatile uint64_t *)(uintptr_t)t->guest_result_slot) = 0;
 
     registry_add(t);
-    pthread_once(&g_worker_jit_once, disable_jit_for_workers);
     if (pthread_create(&t->host, NULL, thread_entry, t) != 0) {
         registry_remove(t);
         guest_resources_free(t);
