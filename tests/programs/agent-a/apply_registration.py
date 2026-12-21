@@ -18,6 +18,7 @@ import os
 import sys
 
 CHECK = False
+PENDING = set()
 
 
 def replace_once(path, old, new, label):
@@ -36,7 +37,38 @@ def replace_once(path, old, new, label):
         text = text.replace(old, new, 1)
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
+    else:
+        PENDING.add(os.path.abspath(path))
     print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+
+
+def replace_after_step(path, old, new, label):
+    """Like replace_once, but the anchor may only exist once an earlier edit
+    in the same run has been applied (for example the loop inserted together
+    with the agent A block).  In --check dry-run mode a pending earlier edit
+    on the same file is accepted; after the real apply the anchor is found."""
+    with open(path, "r", encoding="utf-8") as f:
+        text = f.read()
+    if new in text:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    count = text.count(old)
+    if count == 1:
+        if not CHECK:
+            text = text.replace(old, new, 1)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+        else:
+            PENDING.add(os.path.abspath(path))
+        print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+        return
+    if count == 0 and CHECK and os.path.abspath(path) in PENDING:
+        print(f"would patch {path}: {label} (after earlier step)")
+        return
+    raise SystemExit(
+        f"{path}: anchor for {label} found {count} times "
+        "(neither old nor new state matches)"
+    )
 
 
 def main():
@@ -106,6 +138,18 @@ def main():
         + "  # ---- syscall translation: hello writes 14 bytes; check exact stdout only\n",
         "tests/run.sh agent A block",
     )
+    # 2b. Extend the agent A loop with the rights and worker-JIT tests
+    #     (anchored separately so a tree that already has the block is
+    #     updated in place instead of duplicating it).
+    replace_after_step(
+        p("tests", "run.sh"),
+        "  for t in agent-a-pthread-basic agent-a-tls agent-a-mach-port \\\n"
+        "           agent-a-mach-errors; do\n",
+        "  for t in agent-a-pthread-basic agent-a-tls agent-a-mach-port \\\n"
+        "           agent-a-mach-errors agent-a-mach-rights \\\n"
+        "           agent-a-jit-threads; do\n",
+        "tests/run.sh agent A loop new tests",
+    )
 
     # 3. tests/programs.manifest: register the compiled guest programs.
     manifest_path = p("tests", "programs.manifest")
@@ -118,6 +162,8 @@ def main():
         "agent-a-tls           O2",
         "agent-a-mach-port     O2",
         "agent-a-mach-errors   O2",
+        "agent-a-mach-rights   O2",
+        "agent-a-jit-threads   O2",
     ]
     present_names = set()
     for line in manifest_lines:
@@ -299,6 +345,18 @@ def main():
         '    F("___stack_chk_fail", shim_stack_chk_fail),\n};\n',
         shim_entries,
         "shims.c guest ABI bridge entries",
+    )
+    # 8. _mach_port_mod_refs guest bridge (DA-E3 option a).  Anchored on the
+    #    existing entries so a tree that already has the A block is updated
+    #    in place instead of re-anchoring the whole table.
+    replace_after_step(
+        p("src", "shims.c"),
+        '    F("_mach_port_deallocate", mb_darwin_mach_port_deallocate),\n'
+        '    F("dyld_stub_binder", mb_darwin_dyld_stub_binder),\n',
+        '    F("_mach_port_deallocate", mb_darwin_mach_port_deallocate),\n'
+        '    F("_mach_port_mod_refs", mb_darwin_mach_port_mod_refs),\n'
+        '    F("dyld_stub_binder", mb_darwin_dyld_stub_binder),\n',
+        "shims.c _mach_port_mod_refs bridge",
     )
 
     print("registration check passed (dry run)" if CHECK

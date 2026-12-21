@@ -1,0 +1,132 @@
+name: Agent A branch validation
+
+# Branch-only validation for feat/agent-a-jit-threads (worker-thread JIT,
+# Mach IPC rights).  Temporary: removed before merge; the shared ci.yml gates
+# are updated by the coordinator with the new registration counts.
+on:
+  push:
+    branches: [feat/agent-a-jit-threads]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-a-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: JIT threads + Mach rights (branch tree, registration, fresh base)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install clang + lld + llvm + X11
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang lld llvm libx11-dev xvfb x11-utils
+      - name: Build AppKit TestApp.app bundle
+        run: bash tests/programs/agent-d/build-test-app.sh
+      - name: Start Xvfb display :99
+        run: |
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >xvfb.log 2>&1 &
+          echo $! > xvfb.pid
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          echo "MB_APPKIT_TESTS=1" >> "$GITHUB_ENV"
+          for i in $(seq 1 50); do
+            xdpyinfo -display :99 >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          xdpyinfo -display :99 >/dev/null || { echo "error: Xvfb :99 unavailable"; cat xvfb.log; exit 1; }
+      - name: Branch tree suite (shared hooks unchanged: 157 checks / 53 comparisons)
+        run: |
+          set -o pipefail
+          make
+          bash tests/run.sh 2>&1 | tee branch-tests.log
+          awk '/^Passed:/ { complete = ($2 >= 157 && $4 == 0 && $6 == 0) } END { exit !complete }' branch-tests.log
+          test "$(grep -c 'PASS.*JIT differential' branch-tests.log)" -eq 53
+      - name: Agent A validation (host rights API, worker JIT stats proof)
+        run: |
+          set -o pipefail
+          bash tests/programs/agent-a/run-validation.sh 2>&1 | tee agent-a-validation.log
+          awk '/^agent-a validation: Passed:/ { complete = ($6 == 0) } END { exit !complete }' agent-a-validation.log
+          test "$(grep -c 'PASS.*JIT differential' agent-a-validation.log)" -eq 1
+      - name: Registration on a scratch copy (apply, idempotent, 165 checks / 55 comparisons)
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/mb-reg
+          cp -r . /tmp/mb-reg
+          cd /tmp/mb-reg
+          python3 tests/programs/agent-a/apply_registration.py --check . > "$GITHUB_WORKSPACE/reg-scratch-check1.log"
+          python3 tests/programs/agent-a/apply_registration.py . > "$GITHUB_WORKSPACE/reg-scratch-apply1.log"
+          python3 tests/programs/agent-a/apply_registration.py --check . > "$GITHUB_WORKSPACE/reg-scratch-check2.log"
+          if grep -q 'would patch' "$GITHUB_WORKSPACE/reg-scratch-check2.log"; then
+            echo "registration agent a is not idempotent after apply"
+            cat "$GITHUB_WORKSPACE/reg-scratch-check2.log"
+            exit 1
+          fi
+          python3 tests/programs/agent-a/apply_registration.py . > "$GITHUB_WORKSPACE/reg-scratch-apply2.log"
+          if grep -q '^patched ' "$GITHUB_WORKSPACE/reg-scratch-apply2.log"; then
+            echo "second registration apply changed files"
+            cat "$GITHUB_WORKSPACE/reg-scratch-apply2.log"
+            exit 1
+          fi
+          test "$(grep -c '^agent-a-' tests/programs.manifest)" -eq 6
+          test "$(grep -c 'F("_mach_port_mod_refs", mb_darwin_mach_port_mod_refs)' src/shims.c)" -eq 1
+          make
+          bash tests/run.sh > "$GITHUB_WORKSPACE/reg-scratch-run.log" 2>&1 || true
+          tail -n 12 "$GITHUB_WORKSPACE/reg-scratch-run.log"
+          awk '/^Passed:/ { complete = ($2 >= 165 && $4 == 0 && $6 == 0) } END { exit !complete }' "$GITHUB_WORKSPACE/reg-scratch-run.log"
+          test "$(grep -c 'PASS.*JIT differential' "$GITHUB_WORKSPACE/reg-scratch-run.log")" -eq 55
+      - name: Fresh base 1f30019 + registration scripts (164 checks / 55 comparisons, 6 agent-a)
+        run: |
+          set -euo pipefail
+          base=1f300193d91ea7d16515227dbd6fb04721cdf23d
+          git fetch --no-tags --depth=1 origin "$base"
+          rm -rf /tmp/mb-fresh && mkdir -p /tmp/mb-fresh
+          git archive FETCH_HEAD | tar -x -C /tmp/mb-fresh
+          cp tests/programs/agent-a/apply_registration.py /tmp/mb-fresh/tests/programs/agent-a/
+          cp tests/programs/agent-b/apply_registration.py /tmp/mb-fresh/tests/programs/agent-b/
+          cp tests/programs/agent-b/run-agent-b.sh /tmp/mb-fresh/tests/programs/agent-b/
+          cp tests/programs/agent-d/apply_registration.py /tmp/mb-fresh/tests/programs/agent-d/
+          cd /tmp/mb-fresh
+          for a in a b c d; do
+            script="tests/programs/agent-$a/apply_registration.py"
+            python3 "$script" --check . > "$GITHUB_WORKSPACE/reg-fresh-check-$a.log"
+            python3 "$script" . >> "$GITHUB_WORKSPACE/reg-fresh-apply.log"
+            python3 "$script" --check . > /tmp/reg-check.log
+            cat /tmp/reg-check.log >> "$GITHUB_WORKSPACE/reg-fresh-apply.log"
+            if grep -q 'would patch' /tmp/reg-check.log; then
+              echo "registration agent $a is not idempotent after apply"
+              cat /tmp/reg-check.log
+              exit 1
+            fi
+            python3 "$script" . > /tmp/reg-apply2.log
+            cat /tmp/reg-apply2.log >> "$GITHUB_WORKSPACE/reg-fresh-apply.log"
+            if grep -q '^patched ' /tmp/reg-apply2.log; then
+              echo "second registration apply for agent $a changed files"
+              cat /tmp/reg-apply2.log
+              exit 1
+            fi
+          done
+          test "$(grep -c '^agent-a-' tests/programs.manifest)" -eq 6
+          bash tests/programs/agent-d/build-test-app.sh
+          make
+          bash tests/run.sh > "$GITHUB_WORKSPACE/fresh.log" 2>&1 || true
+          tail -n 12 "$GITHUB_WORKSPACE/fresh.log"
+          awk '/^Passed:/ { complete = ($2 >= 164 && $4 == 0 && $6 == 0) } END { exit !complete }' "$GITHUB_WORKSPACE/fresh.log"
+          test "$(grep -c 'PASS.*JIT differential' "$GITHUB_WORKSPACE/fresh.log")" -eq 55
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: agent-a-validation-logs
+          path: |
+            branch-tests.log
+            agent-a-validation.log
+            reg-*.log
+            fresh.log
+            build/agent-a-validation/*.log
+            xvfb.log
+          if-no-files-found: ignore
+          retention-days: 14
