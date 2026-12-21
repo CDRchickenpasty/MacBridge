@@ -81,7 +81,24 @@ PASS: agent H: agent-h-date (interpreter == JIT, rc=0)
 PASS: JIT differential agent-h-date == interpreter
 PASS: agent H: agent-h-regex (interpreter == JIT, rc=0)
 PASS: JIT differential agent-h-regex == interpreter
-FAIL: agent G host: host-build
+PASS: agent G host: dwarf-frame-step
+PASS: agent G host: dwarf-frame-sp
+PASS: agent G host: dwarf-frame-pc
+PASS: agent G host: dwarf-frame-fp
+PASS: agent G host: dwarf-advance-before
+PASS: agent G host: dwarf-advance-after
+PASS: agent G host: dwarf-remember-state
+PASS: agent G host: dwarf-register-rule
+PASS: agent G host: dwarf-cfa-expression
+PASS: agent G host: raise-lsda-return
+PASS: agent G host: raise-lsda-redirect
+PASS: agent G host: raise-lsda-landing-pad
+PASS: agent G host: raise-lsda-selector
+PASS: agent G host: raise-lsda-exc-ptr
+PASS: agent G host: raise-lsda-sp
+PASS: agent G host: compact-frame-step
+PASS: agent G host: compact-frame-pairs
+PASS: agent G host: compact-frameless
 PASS: agent G: agent-g-throw-single (interpreter == JIT, rc=0)
 PASS: JIT differential agent-g-throw-single == interpreter
 PASS: agent G: agent-g-try-catch (interpreter == JIT, rc=0)
@@ -146,45 +163,45 @@ PASS: clang-compiled agent-e-dispatch-timer-O2 prints OK
 PASS: clang-compiled agent-e-dispatch-main-O2 prints OK
 FAIL: clang-compiled agent-e-operation-queue-O2 prints OK: rc=126, wanted output containing 'OK agent-e-operation-queue', got: mb-loader: arm64 engine: faulting pair load/store 0x6d000520 at pc 0x100000d7c
 --- trace tail for clang-compiled agent-e-operation-queue-O2 prints OK (/home/runner/work/MacBridge/MacBridge/tests/fixtures/clang/agent-e-operation-queue-O2) ---
-  pc=100000ce4 insn=a9010fe2 x0=55fd993d5430 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=6
-  pc=100000ce8 insn=a90217e4 x0=55fd993d5430 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=6
-  pc=100000cec insn=a9031fe6 x0=55fd993d5430 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=6
-  pc=100000cf0 insn=f90023e8 x0=55fd993d5430 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=6
-  pc=100000cf4 insn=f90027fe x0=55fd993d5430 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=6
-  pc=100000cf8 insn=6d0507e0 x0=55fd993d5430 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=6
-  pc=100000cfc insn=6d060fe2 x0=55fd993d5430 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=6
-  pc=100000d00 insn=6d0717e4 x0=55fd993d5430 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=6
-  pc=100000d04 insn=6d081fe6 x0=55fd993d5430 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=6
-  pc=100000d08 insn=910303e9 x0=55fd993d5430 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=6
-  pc=100000d0c insn=f9005fe9 x0=55fd993d5430 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=6
-  pc=100000d10 insn=f94003e0 x0=55fd993d5430 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=6
-  pc=100000d14 insn=f94007e1 x0=55fd993d5430 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=6
-  pc=100000d18 insn=910243e2 x0=55fd993d5430 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=6
-  pc=100000d1c insn=90000030 x0=55fd993d5430 x1=55fd993d57a0 x2=100028000 x8=3 nzcv=6
-  pc=100000d20 insn=f9401210 x0=55fd993d5430 x1=55fd993d57a0 x2=100028000 x8=3 nzcv=6
-  pc=100000d24 insn=d63f0200 x0=55fd993d5430 x1=55fd993d57a0 x2=100028000 x8=3 nzcv=6
-  pc=100000d28 insn=f9404bf0 x0=1 x1=55fd993d57a0 x2=100028000 x8=3 nzcv=6
-  pc=100000d2c insn=b4000590 x0=1 x1=55fd993d57a0 x2=100028000 x8=3 nzcv=6
-  pc=100000d30 insn=f9404fe9 x0=1 x1=55fd993d57a0 x2=100028000 x8=3 nzcv=6
-  pc=100000d34 insn=f100113f x0=1 x1=55fd993d57a0 x2=100028000 x8=3 nzcv=6
-  pc=100000d38 insn=54000440 x0=1 x1=55fd993d57a0 x2=100028000 x8=3 nzcv=8
-  pc=100000d3c insn=f9400be2 x0=1 x1=55fd993d57a0 x2=100028000 x8=3 nzcv=8
-  pc=100000d40 insn=f9400fe3 x0=1 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d44 insn=f94013e4 x0=1 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d48 insn=f94017e5 x0=1 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d4c insn=f9401be6 x0=1 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d50 insn=f9401fe7 x0=1 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d54 insn=f94023e8 x0=1 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d58 insn=6d4507e0 x0=1 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d5c insn=6d460fe2 x0=1 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d60 insn=6d4717e4 x0=1 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d64 insn=6d481fe6 x0=1 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d68 insn=f9404fe9 x0=1 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d6c insn=f1000d3f x0=1 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d70 insn=540000e0 x0=1 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d74 insn=f94053e9 x0=1 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d78 insn=b40000a9 x0=1 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d7c insn=6d000520 x0=1 x1=55fd993d57a0 x2=100004090 x8=3 nzcv=8
+  pc=100000ce4 insn=a9010fe2 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
+  pc=100000ce8 insn=a90217e4 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
+  pc=100000cec insn=a9031fe6 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
+  pc=100000cf0 insn=f90023e8 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
+  pc=100000cf4 insn=f90027fe x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
+  pc=100000cf8 insn=6d0507e0 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
+  pc=100000cfc insn=6d060fe2 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
+  pc=100000d00 insn=6d0717e4 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
+  pc=100000d04 insn=6d081fe6 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
+  pc=100000d08 insn=910303e9 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
+  pc=100000d0c insn=f9005fe9 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
+  pc=100000d10 insn=f94003e0 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
+  pc=100000d14 insn=f94007e1 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
+  pc=100000d18 insn=910243e2 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
+  pc=100000d1c insn=90000030 x0=55e654ea8430 x1=55e654ea87a0 x2=100028000 x8=3 nzcv=6
+  pc=100000d20 insn=f9401210 x0=55e654ea8430 x1=55e654ea87a0 x2=100028000 x8=3 nzcv=6
+  pc=100000d24 insn=d63f0200 x0=55e654ea8430 x1=55e654ea87a0 x2=100028000 x8=3 nzcv=6
+  pc=100000d28 insn=f9404bf0 x0=1 x1=55e654ea87a0 x2=100028000 x8=3 nzcv=6
+  pc=100000d2c insn=b4000590 x0=1 x1=55e654ea87a0 x2=100028000 x8=3 nzcv=6
+  pc=100000d30 insn=f9404fe9 x0=1 x1=55e654ea87a0 x2=100028000 x8=3 nzcv=6
+  pc=100000d34 insn=f100113f x0=1 x1=55e654ea87a0 x2=100028000 x8=3 nzcv=6
+  pc=100000d38 insn=54000440 x0=1 x1=55e654ea87a0 x2=100028000 x8=3 nzcv=8
+  pc=100000d3c insn=f9400be2 x0=1 x1=55e654ea87a0 x2=100028000 x8=3 nzcv=8
+  pc=100000d40 insn=f9400fe3 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
+  pc=100000d44 insn=f94013e4 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
+  pc=100000d48 insn=f94017e5 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
+  pc=100000d4c insn=f9401be6 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
+  pc=100000d50 insn=f9401fe7 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
+  pc=100000d54 insn=f94023e8 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
+  pc=100000d58 insn=6d4507e0 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
+  pc=100000d5c insn=6d460fe2 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
+  pc=100000d60 insn=6d4717e4 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
+  pc=100000d64 insn=6d481fe6 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
+  pc=100000d68 insn=f9404fe9 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
+  pc=100000d6c insn=f1000d3f x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
+  pc=100000d70 insn=540000e0 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
+  pc=100000d74 insn=f94053e9 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
+  pc=100000d78 insn=b40000a9 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
+  pc=100000d7c insn=6d000520 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
 mb-loader: arm64 engine: faulting pair load/store 0x6d000520 at pc 0x100000d7c
 --- end trace ---
 PASS: clang-compiled agent-i-xpc-no-server-O2 prints OK
@@ -412,17 +429,7 @@ PASS: objc fail: map main with failing dylib
 PASS: objc fail: error quotes image path and propagates
 PASS: AppKit TestApp shows Hello and exits 0 (interp)
 PASS: JIT differential TestApp.app == interpreter
-FAIL: ObjC bridge host check build (see build/objc-bridge-build.log)
-/home/runner/work/MacBridge/MacBridge/src/foundation/ns_operation_queue.c:62:14: warning: ‘g_nsobject_cls’ defined but not used [-Wunused-variable]
-   62 | static void *g_nsobject_cls;
-      |              ^~~~~~~~~~~~~~
-/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ccVDVEJZ.o: in function `mb_shim_call':
-/home/runner/work/MacBridge/MacBridge/src/shims.c:495:(.text+0xee2): undefined reference to `mb_xpc_shim_call'
-/usr/bin/x86_64-linux-gnu-ld.bfd: /home/runner/work/MacBridge/MacBridge/src/shims.c:513:(.text+0xfa6): undefined reference to `mb_dispatch_shim_call'
-/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ccVDVEJZ.o: in function `mb_shim_lookup':
-/home/runner/work/MacBridge/MacBridge/src/shims.c:525:(.text+0x1063): undefined reference to `mb_dispatch_shim_lookup'
-/usr/bin/x86_64-linux-gnu-ld.bfd: /home/runner/work/MacBridge/MacBridge/src/shims.c:527:(.text+0x1074): undefined reference to `mb_xpc_shim_lookup'
-collect2: error: ld returned 1 exit status
+PASS: ObjC bridge: delegate callbacks + NSString via AppKit
 PASS: build agent-d ObjC dispatch tests
 PASS: build ObjCApp.app
 PASS: agent-d-foundation-dispatch interpreter
@@ -433,17 +440,7 @@ PASS: agent-d-super-init interpreter
 PASS: JIT differential agent-d-super-init == interpreter
 PASS: ObjCApp shows Hello World and exits 0 (interp)
 PASS: JIT differential ObjCApp.app == interpreter
-FAIL: agent D full IMP returns build (see build/agent-d-imp-returns-build.log)
-/home/runner/work/MacBridge/MacBridge/src/foundation/ns_operation_queue.c:62:14: warning: ‘g_nsobject_cls’ defined but not used [-Wunused-variable]
-   62 | static void *g_nsobject_cls;
-      |              ^~~~~~~~~~~~~~
-/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ccN9kCCm.o: in function `mb_shim_call':
-/home/runner/work/MacBridge/MacBridge/src/shims.c:495:(.text+0xee2): undefined reference to `mb_xpc_shim_call'
-/usr/bin/x86_64-linux-gnu-ld.bfd: /home/runner/work/MacBridge/MacBridge/src/shims.c:513:(.text+0xfa6): undefined reference to `mb_dispatch_shim_call'
-/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ccN9kCCm.o: in function `mb_shim_lookup':
-/home/runner/work/MacBridge/MacBridge/src/shims.c:525:(.text+0x1063): undefined reference to `mb_dispatch_shim_lookup'
-/usr/bin/x86_64-linux-gnu-ld.bfd: /home/runner/work/MacBridge/MacBridge/src/shims.c:527:(.text+0x1074): undefined reference to `mb_xpc_shim_lookup'
-collect2: error: ld returned 1 exit status
+PASS: agent D full IMP returns (int/pointer/double/struct2)
 PASS: CoreGraphics/CT host pixel checks
 PASS: agent E: agent-e-dispatch-serial (interpreter == JIT, rc=0)
 PASS: JIT differential agent-e-dispatch-serial == interpreter
@@ -495,4 +492,4 @@ PASS: agent I: agent-i-cfport exchange (1)
 PASS: agent I: no-server error event (0)
 PASS: agent I: no-server error event (1)
 
-Passed: 278  Failed: 7  Skipped: 0
+Passed: 298  Failed: 4  Skipped: 0
