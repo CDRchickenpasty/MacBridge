@@ -154,7 +154,7 @@ jobs:
             fi
           done
           a_count=$(grep -c '^agent-a-' tests/programs.manifest)
-          test "$a_count" -eq 4
+          test "$a_count" -eq 6
           cf_count=$(grep -c '^cf_core ' tests/programs.manifest)
           test "$cf_count" -eq 1
           pthread_count=$(grep -c 'mb_darwin_pthread_create' src/shims.c)
