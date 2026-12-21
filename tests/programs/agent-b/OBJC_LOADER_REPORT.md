@@ -118,39 +118,158 @@ threaded/rebase 2/3 explicit errors, deferred lazy/version/shared-cache).
 - `tests/programs/agent-b/run-agent-b.sh`: generates the new fixtures when
   the generator exists and passes the fixture directory to `host-test`;
   output on older trees (pinned-base validation) remains unchanged.
+- `tests/programs/agent-b/apply_registration.py`: recognizes B blocks that
+  are already present on main after later C/D sections were appended; the
+  five emitted shared-file blocks and pinned-base behavior are unchanged.
 
-## 5. Verification results
+## 5. Verification and CI results
 
-Linux x86-64 Ubuntu sandbox, clang 21/ld64.lld, GCC 15:
+- PR #14 (draft) opened against main `045fc0d`:
+  https://github.com/CDRchickenpasty/MacBridge/pull/14
+- GitHub Actions at head `4f89067`: **15 passed, 0 failed, 0 skipped**:
+  - 10 distro/compiler matrix jobs passed (ubuntu 22.04/24.04, debian 12/13,
+    archlinux × gcc/clang)
+  - ASan+UBSan (gcc, ubuntu 24.04) passed
+  - cppcheck + warnings-as-errors passed
+  - ShellCheck + Python syntax passed
+  - Build release artifacts (x86-64) passed
+  - Clang + LLVM ARM64 Mach-O programs passed (1m 4s):
+    - branch run: `Passed: 158  Failed: 0  Skipped: 0`
+    - pinned fresh-tree run: `Passed: 156  Failed: 0  Skipped: 0`
+    - 53 `JIT differential` passes; bench speedup 13.08x.
+- Agent B suite on branch: `Agent B: Passed: 19  Failed: 0  Comparisons: 6`;
+  host-test: `Host checks: 125 passed, 0 failed` (baseline 52 checks, 18/0/6).
+- `make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"`
+  passes with GCC 15 and Clang 21; Python `py_compile` passes.
 
-- `make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"`:
-  pass with GCC and with `CC=clang`.
-- `python3 -m py_compile tests/programs/agent-b/gen-chained-fixtures.py
-  tests/programs/agent-b/gen-objc-stub.py`: pass.
-- Agent B suite on branch: `Agent B: Passed: 19 Failed: 0 Comparisons: 6`;
-  host-test: `Host checks: 125 passed, 0 failed` (baseline was 52 checks,
-  18/0/6).
-- Full `tests/run.sh` with `DISPLAY=:99 MB_APPKIT_TESTS=1` (AppKit TestApp
-  built): `Passed: 158 Failed: 0 Skipped: 0`, 53 `JIT differential` passes
-  (main baseline 157/53; one new Agent B aggregate pass).
-- Pinned-base fresh-tree registration simulation (base
-  `1f30019`, `apply_registration.py` + `run-agent-b.sh` copied, idempotency
-  checks, TestApp built, full run): `Passed: 156 Failed: 0 Skipped: 0`,
-  53 `JIT differential` passes; Agent B on that tree remained
-  `Passed: 18 Failed: 0 Comparisons: 6` (new-fixture guard keeps the older
-  tree unchanged).
-- GitHub Actions was not triggered for these commits because branch pushes
-  do not run `ci.yml` (only main pushes and PRs do), and no PR was opened.
+## 6. Count reconciliation (branch 158 vs pinned 156 vs main 157)
 
-## 6. Known gaps
+- Main `045fc0d` with A/B/C/D applied: `157/0/0`, 53 comparisons,
+  Agent B `18/0/6` folded. Pinned base `1f30019`: `156/0/0`, 53 comparisons,
+  Agent B `18/0/6`. The extra main pass is PR #12 integration
+  (`fe7220d`), which added the direct host-side
+  `tests/programs/agent-d/objc_bridge_test.c` and its `MB_APPKIT_TESTS=1`
+  block in `tests/run.sh` (compiled against `src/appkit/ns_objc_bridge.c`).
+  Pinned `1f30019` predates that integration; A/B/C/D registration scripts
+  add the manifest/shim/run.sh hook blocks but not this direct integration
+  test, so pinned stays 156. Comparisons are unchanged (53).
+- Branch adds exactly one Agent B `ok` pass:
+  `generate chained-fixups and ObjC-loader fixtures` (Agent B 19 =
+  18 + 1). The new chained-fixups and ObjC registration assertions run
+  inside `host-test` (125 checks vs 52) and are inside Agent B's single
+  aggregate host-test `ok`; no new JIT differential comparison is added
+  (Agent B comparisons stay 6; total 53).
+- Pinned fresh-tree CI copies only `apply_registration.py`,
+  `run-agent-b.sh`, and agent D's registration script into `1f30019`.
+  Our new `ok` in `run-agent-b.sh` is explicitly conditional on
+  `[[ -f "$HERE/gen-chained-fixtures.py" ]]`; that file is new on this
+  branch and is not copied by the pinned step (nor are the updated
+  `host-test.c`/`gen-objc-stub.py`, and the pinned loader lacks the new
+  fixup support). Condition is false there, so Agent B stays `18/0/6` and
+  the pinned total stays 156. This is a visible condition, not a hidden
+  skip: the pinned gate is validating registration scripts on the older
+  tree.
+- Dependency answers: the new B check does **not** require PR #12 files
+  (`ns_objc_bridge.c`/`objc_bridge_test.c`); it depends only on branch
+  `tests/programs/agent-b/gen-chained-fixtures.py` (Python stdlib) and
+  branch host-test fixtures. The fresh-tree copy step did copy the updated
+  `run-agent-b.sh` (sha verified; `generate_ok=1` in the copied file); it
+  simply does not copy the new generator, matching `ci.yml`. The new
+  check is therefore conditional (option c), not a missing-copy defect.
+- Final expected totals:
+  - branch-with-A/B/C/D-applied (PR head): **158/0/0**, 53 comparisons,
+    Agent B **19/0/6**, host-test **125/0**.
+  - main-after-merge: **158/0/0**, 53 comparisons, Agent B **19/0/6**,
+    host-test **125/0**.
+  - pinned-fresh-tree (`1f30019`): **156/0/0**, 53 comparisons, Agent B
+    **18/0/6**, old host-test **52/0**. The pinned gate (`ci.yml` expects
+    156/53) needs no update; changing it would require copying the new
+    generator/host-test and adding new loader code to the pinned base,
+    which is outside this branch.
 
-- C's `mb_objc_register_image` is not yet on main; production builds use the
-  weak fallback (`MB_OK`, no metadata parsing/`+load` queueing). The host
-  test verifies B's contract/order with a recording mock; once C lands, the
-  strong C symbol overrides the weak fallback.
+## 7. `apply_registration.py` validation
+
+- The script emits the same five shared-file blocks as main (no new block
+  or manifest entry is required for the new check):
+  1. `tests/run.sh` agent B suite hook (folds Agent B's summary into
+     PASS/FAIL and runs `tests/programs/agent-b/run-agent-b.sh`);
+  2. `ARCHITECTURE.md` dyld image graph section;
+  3. `ROADMAP.md` milestone 3 note;
+  4. `COMPATIBILITY.md` load-command matrix;
+  5. `CHANGELOG.md` dyld entry.
+- It does **not** create or rewrite `run-agent-b.sh`: in CI's fresh-tree
+  step `run-agent-b.sh` is copied separately (`cp .../run-agent-b.sh`).
+  The copied branch runner contains the new conditional generator `ok`;
+  its sha256 was unchanged by applying the script.
+- New check needs no `tests/programs.manifest` entry, no new shim, and no
+  new hook: fixtures are generated by Python stdlib into agent-b/out and
+  host-test already links only `macho.c` + `dyld.c`. The only script change
+  is a marker-based "already applied" fallback in `replace_once` so blocks
+  already present on main after C/D appended sections are recognized (old
+  script failed on `ARCHITECTURE.md` anchor on main `045fc0d`).
+- Validation on a copy of main `045fc0d` with A/B/C/D already applied
+  (branch `apply_registration.py` copied in):
+  - `--check` #1: all five lines `ok ... (already applied)` plus
+    `registration check passed (dry run)`, rc 0.
+  - apply #1: all five lines `ok ... (already applied)` plus
+    `registration applied successfully`, rc 0.
+  - `--check` #2 and apply #2: identical already-applied output, rc 0.
+  - `run-agent-b.sh` sha unchanged; `gen-chained-fixtures.py` absent;
+    `run_agent_b_generate_ok=0` on this plain main copy.
+- Validation on a copy of pinned base `1f30019` (branch B script and
+  `run-agent-b.sh`, D script copied as in CI):
+  - all four scripts rc 0/0/0/0; counts (would patch / patched / second
+    would patch / second patched): A `12/12/0/0`, B `5/5/0/0`,
+    C `15/15/0/0`, D `28/28/0/0`; no duplicate blocks.
+  - B `--check` #1 exactly:
+    ```
+    would patch .../tests/run.sh: tests/run.sh agent B suite hook
+    would patch .../ARCHITECTURE.md: ARCHITECTURE.md dyld image graph section
+    would patch .../ROADMAP.md: ROADMAP.md milestone 3 notes
+    would patch .../COMPATIBILITY.md: COMPATIBILITY.md load command matrix
+    would patch .../CHANGELOG.md: CHANGELOG.md dyld entry
+    registration check passed (dry run)
+    ```
+  - B apply #1 printed the same five paths as `patched` and
+    `registration applied successfully`; B `--check` #2 and apply #2
+    printed five `ok ... (already applied)` lines with no `would patch`
+    or `patched` lines.
+  - `run-agent-b.sh` sha unchanged; copied branch runner has
+    `generate_ok=1`; `gen-chained-fixtures.py` is absent on pinned base.
+
+## 8. Weak fallback safety and DB-E1 / C `+load` ordering
+
+- With C's `mb_objc_register_image` absent on main, `src/dyld.c` compiles
+  and links its weak fallback (guarded by `__has_include("mb_objc.h")`,
+  marked `MB-STUB: agent-c mb_objc_register_image` at the fallback and call
+  site). It ignores the handle, returns `MB_OK` deterministically for
+  every image, executes no guest code, and each node is marked
+  `objc_registered` once. No crash path exists for missing C symbols;
+  production links the weak definition because main has no strong symbol.
+- The recording `mb_objc_register_image` is only in
+  `tests/programs/agent-b/host-test.c`; `mb-loader` does not compile that
+  file. The host-test link proves strong-over-weak symbol resolution; when
+  C's E branch lands the strong C symbol replaces the weak fallback with no
+  production dependency on the mock.
+- B never executes `+load`: C's `mb_objc_collect_loads()` enqueues `+load`
+  methods (`g_load_q`) and `mb_objc_try_hook()` drains them on the next
+  guest send via the hook protocol (DC-E5(a)); B only calls
+  `mb_objc_register_image` after fixups/weak binds and before
+  `mb_objc_bootstrap(&image)` in `main.c`. Per-image idempotency across
+  repeated load/dlopen is enforced by `objc_registered` and by dlopen
+  reusing linked nodes; errors propagate with quoted image path
+  (`"<path>": mb_objc_register_image failed (<rc>)`). Host-test covers
+  dependency-first B/A/main order, repeated dlopen, second
+  `mb_link_image()`, and failure quoting/propagation.
+
+## 9. Known gaps
+
+- C's `mb_objc_register_image` is not yet on main; production uses the
+  weak fallback (`MB_OK`, no metadata parsing or `+load` queueing). The
+  host test verifies B's contract/order with a recording mock.
 - Arm64e/auth/32-bit pointer formats 3, 4, 5, 7..14 remain explicit quoted
   errors; only legacy 1, PTR_64 (2), and PTR_64_OFFSET (6) are claimed.
-- Multi-start chains are implemented per owner DB-E2 signoff; note Apple's
+- Multi-start chains are implemented per owner DB-E2 signoff; Apple's
   current `ChainedFixups::validLinkedit` restricts multi-start to 32-bit
   images, while this loader supports it for its 64-bit formats as approved.
 - `LC_DYLD_INFO` rebase types 2/3 and `BIND_OPCODE_THREADED` remain explicit
@@ -158,12 +277,14 @@ Linux x86-64 Ubuntu sandbox, clang 21/ld64.lld, GCC 15:
   deferred (DB-E4).
 - `symbols_format == 1` is only inflated when `imports_count > 0`; an unused
   compressed pool is not validated.
+- The new Agent B pass is the conditional fixture-generation `ok` plus
+  host-test assertions (not a new guest interp/JIT differential); pinned
+  `1f30019` cannot run the new host tests without copying the new files and
+  new loader code, so its 156/53 gate remains unchanged.
 - `src/mb_objc.h` does not yet declare `mb_objc_register_image`; D builds
   linking C's symbol need that declaration once C adds it.
-- No GitHub Actions CI result exists for the new commits (local CI-equivalent
-  runs above passed; a PR would trigger the workflow).
 
-## 7. Registration requests (shared files; not edited on this branch)
+## 10. Registration requests (shared files; not edited on this branch)
 
 The coordinator should update these shared docs when folding this follow-up:
 
@@ -187,7 +308,7 @@ The coordinator should update these shared docs when folding this follow-up:
   this follow-up (they are B-owned but intentionally left as the historical
   baseline record).
 
-## 8. D downstream readiness
+## 11. D downstream readiness
 
 After C's `mb_objc_register_image` lands, B registers every loaded image in
 dependency-first order (main last), including dlopen subgraphs, before guest
