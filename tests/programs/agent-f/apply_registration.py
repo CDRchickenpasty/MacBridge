@@ -510,6 +510,135 @@ and call it later.
         "ROADMAP.md milestone 6 note",
     )
 
+    # 8. Wave 3 docs and CI font packages.
+    arch3 = """## Software CoreGraphics/CoreText Wave 3 (agent F)
+
+`src/ct/ct_truetype.c` is an own TrueType `glyf` subset parser
+(sfnt/ttcf header, head/maxp/hhea/hmtx/loca/glyf, cmap formats 0/4/6/12,
+name family/full/PostScript; simple and XY-offset composite glyphs;
+CFF/OTTO fails explicitly).  `ct_font.c` registers real fonts and scales
+hhea/hmtx metrics; `ct_line.c` draws glyph quadratic outlines with
+8-bit antialiased coverage; `ct_attributed.c`/`ct_framesetter.c` add
+font/color/underline runs and greedy word-wrapped frames.  `src/cg/`
+adds affine CTMs, save/restore state, antialiased clip masks, line
+cap/join/miter/dash state, retained `CGPath` (+1 create/retain),
+offscreen `CGBitmapContextCreate`/snapshot, blend modes, RGB/gray
+`CGColorSpace`s, linear and two-circle radial gradients, and an explicit
+PNG-deferred entry point (`CGImageCreateWithPNGData` returns NULL and
+sets last error).  Shadows and CFF outlines are deferred (DF3.4/DF3.1
+options).  Wave 2 pointer-form ABI stays; Apple by-value FP-register
+symbols still need agent A's adapter (the inline pure-math helpers do
+by-value structure construction in the caller).  See
+tests/programs/agent-f/DESIGN-WAVE3.md.
+"""
+    insert_before(
+        p("ARCHITECTURE.md"),
+        "\n## Design rules\n",
+        "\n" + arch3,
+        "## Software CoreGraphics/CoreText Wave 3 (agent F)",
+        "ARCHITECTURE.md Wave 3 CG/CT section",
+    )
+
+    compat3 = """## CoreGraphics and CoreText Wave 3 subset (agent F)
+
+Wave 3 adds real TrueType `glyf` fonts (antialiased outline coverage,
+hhea/hmtx metrics, cmap 0/4/6/12, simple + XY composite; **CFF/OTTO
+deferred** with an explicit load failure), attributed runs
+(font/color/underline, scalar offsets), `CTFramesetter` greedy wrapping,
+affine CTMs, save/restore state, antialiased clipping paths/rects, line
+cap/join/miter/dash state, retained `CGPath`, offscreen bitmap contexts
+and snapshots, blend modes (normal/multiply/screen/overlay/copy/plus
+lighter), device RGB/gray color spaces, linear + two-circle radial
+gradients, and **PNG deferred** (`CGImageCreateWithPNGData` returns NULL
++ `mb_cg_last_error`).  Shadows are deferred (DF3.4 option a).  Wave 2
+bitmap text, binary pixel-center fill/stroke and exact pixel outputs are
+preserved for the default state.  Pointer-form ABI only; agent A's
+FP-register adapter maps Apple by-value calls (`CGPoint`/`CGRect`/
+`CGColorComponents`/`CGAffineTransform`/`double` in v0-v3/d0) to the
+pointer-form core.
+"""
+    append_once(
+        p("COMPATIBILITY.md"),
+        compat3,
+        "## CoreGraphics and CoreText Wave 3 subset (agent F)",
+        "COMPATIBILITY.md Wave 3 CG/CT table",
+    )
+
+    changelog3 = (
+        "- CoreGraphics/CoreText Wave 3 (agent F): real TrueType `glyf`\n"
+        "  parser + antialiased glyph outlines (`ct_truetype.c`, cmap\n"
+        "  0/4/6/12, composite glyphs, CFF deferred), attributed runs and\n"
+        "  `CTFramesetter`/`CTFrame` greedy wrap, affine CTM, save/restore,\n"
+        "  clip paths/rects, caps/joins/miter/dash, retained `CGPath`,\n"
+        "  offscreen bitmap contexts + `CGBitmapContextCreateImage`, blend\n"
+        "  modes, RGB/gray color spaces, linear + radial gradients, PNG\n"
+        "  deferred entry point; host + ten guest interp/JIT tests.\n"
+    )
+    insert_after(
+        p("CHANGELOG.md"),
+        "## 0.3.6 (in development)\n\n",
+        changelog3,
+        "CoreGraphics/CoreText Wave 3 (agent F)",
+        "CHANGELOG.md agent F Wave 3 entry",
+    )
+
+    def update_roadmap_wave3(line):
+        if "Wave 3" in line:
+            return line
+        if "own 5x7 bitmap font" in line:
+            return line.replace(
+                "own 5x7 bitmap font",
+                "own 5x7 bitmap font + Wave 3 real TTF fonts, attributed "
+                "layout, CTM/clip/gradients",
+                1,
+            )
+        if "software CoreGraphics + minimal CoreText (agent F)" in line:
+            return line.replace(
+                "software CoreGraphics + minimal CoreText (agent F)",
+                "software CoreGraphics + minimal CoreText (agent F, Wave 3 "
+                "real TTF fonts + attributed layout + CTM/clip/gradients)",
+                1,
+            )
+        body = line.rstrip("\n")
+        if body.endswith(" |"):
+            return body[:-2] + ("; CoreGraphics/CoreText Wave 3 real TTF + "
+                                "attributed + clip/CTM/gradients (agent F) |\n")
+        return line
+
+    edit_line_merge(
+        p("ROADMAP.md"),
+        lambda l: l.startswith("| 6 | First GUI app in a native Linux window |"),
+        update_roadmap_wave3,
+        "ROADMAP.md milestone 6 Wave 3 note",
+    )
+
+    # Font packages so CI exercises the real TTF path on every distro.
+    replace_once(
+        p(".github", "workflows", "ci.yml"),
+        "apt-get install -y --no-install-recommends make python3 gcc clang "
+        "libc6-dev libx11-dev ca-certificates >/dev/null\n",
+        "apt-get install -y --no-install-recommends make python3 gcc clang "
+        "libc6-dev libx11-dev ca-certificates fonts-dejavu-core "
+        ">/dev/null\n",
+        "ci.yml build-and-test font package",
+    )
+    replace_once(
+        p(".github", "workflows", "ci.yml"),
+        "pacman -Sy --noconfirm --needed make python gcc clang libx11 "
+        ">/dev/null\n",
+        "pacman -Sy --noconfirm --needed make python gcc clang libx11 "
+        "ttf-dejavu >/dev/null\n",
+        "ci.yml arch font package",
+    )
+    replace_once(
+        p(".github", "workflows", "ci.yml"),
+        "sudo apt-get install -y clang lld llvm libx11-dev xvfb x11-utils "
+        "python3\n",
+        "sudo apt-get install -y clang lld llvm libx11-dev xvfb x11-utils "
+        "python3 fonts-dejavu-core\n",
+        "ci.yml clang-arm64 font package",
+    )
+
     print("registration check passed (dry run)" if CHECK
           else "registration applied successfully")
 

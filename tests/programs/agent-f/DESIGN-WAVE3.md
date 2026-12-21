@@ -352,34 +352,34 @@ No data symbols are added; no changes are made to `src/arm64.c`,
 (Counts are measured with `wc -l` in the pushed tree; they are filled
 from the current files, not guessed.)
 
-| File | Role |
-|---|---|
-| `src/mb_cg.h` | CG contracts, affine/geometry types, context/state/path/color/space/gradient/image/present-hook declarations, internal structs |
-| `src/mb_ct.h` | CT contracts, real-font/attributed/framesetter declarations, internal structs/outline types |
-| `src/cg/cg_context.c` | context lifecycle, state stack, CTM, clip-mask storage, blend modes, rect fill/clear, offscreen create, error state, present hook, CG shim table |
-| `src/cg/cg_path.c` | path storage/helpers, context path API, cubic flattening, binary scanline fill, AA coverage, clip paths, caps/joins/miter/dash stroke, rect stroke |
-| `src/cg/cg_path_obj.c` | retained CGPath object API and bounding box |
-| `src/cg/cg_color.c` | RGB/gray CGColor objects and color spaces |
-| `src/cg/cg_image.c` | CGImage copy/release, PNG-deferred entry, snapshot, nearest-neighbor draw with CTM inversion |
-| `src/cg/cg_gradient.c` | stop gradients, linear and two-circle radial drawing |
-| `src/ct/ct_font.c` | CGFont/CTFont, real TTF registry/loading, metrics, CT shim table |
-| `src/ct/ct_line.c` | CTLine creation (bitmap/real/attributed), runs, AA glyph drawing, underline, bounds |
-| `src/ct/ct_glyphs.c` | built-in 5x7 ASCII glyph table |
-| `src/ct/ct_truetype.c` | TrueType glyf/cmap/metrics/name parser and outline extraction |
-| `src/ct/ct_attributed.c` | minimal attributed scalar cells/runs |
-| `src/ct/ct_framesetter.c` | CTFramesetter/CTFrame greedy wrap, layout, draw |
-| `tests/programs/agent-f/cg_host_test.c` | host pixel assertions for all of the above + synthetic TTF + DejaVu |
-| `tests/programs/agent-f/agent-f-cg-path.c` | guest: offscreen/snapshot/CGPath/blend/gray/save |
-| `tests/programs/agent-f/agent-f-cg-dash.c` | guest: caps/joins/miter/bevel/dash/phase |
-| `tests/programs/agent-f/agent-f-cg-clip.c` | guest: clip rect/path/save/ClipToRect |
-| `tests/programs/agent-f/agent-f-cg-ctm.c` | guest: translate/scale/GetCTM/Concat/rotation |
-| `tests/programs/agent-f/agent-f-cg-gradient-linear.c` | guest: linear gradient stops/options/alpha |
-| `tests/programs/agent-f/agent-f-cg-gradient-radial.c` | guest: coaxial radial gradient/options/clamp |
-| `tests/programs/agent-f/agent-f-cg-byvalue.c` | guest: by-value inline transforms/points/rects |
-| `tests/programs/agent-f/agent-f-ct-attributed.c` | guest: attributed runs/color/underline/font scale |
-| `tests/programs/agent-f/agent-f-ct-framesetter.c` | guest: greedy wrap/origins/vertical clip/copy |
-| `tests/programs/agent-f/agent-f-ct-realtext.c` | guest: synthetic TTF/composite/AA/CFF failure/DejaVu |
-| `tests/programs/agent-f/apply_registration.py` | idempotent shared-file registration (updated for Wave 3) |
+| File | Lines | Role |
+|---|---:|---|
+| `src/mb_cg.h` | 618 | CG contracts, affine/geometry types, context/state/path/color/space/gradient/image/present-hook declarations, internal structs |
+| `src/mb_ct.h` | 295 | CT contracts, real-font/attributed/framesetter declarations, internal structs/outline types |
+| `src/cg/cg_context.c` | 816 | context lifecycle, state stack, CTM, clip-mask storage, blend modes, rect fill/clear, offscreen create, error state, present hook, CG shim table |
+| `src/cg/cg_path.c` | 1016 | path storage/helpers, context path API, cubic flattening, binary scanline fill, AA coverage, clip paths, caps/joins/miter/dash stroke, rect stroke |
+| `src/cg/cg_path_obj.c` | 146 | retained CGPath object API and bounding box |
+| `src/cg/cg_color.c` | 124 | RGB/gray CGColor objects and color spaces |
+| `src/cg/cg_image.c` | 208 | CGImage copy/release, PNG-deferred entry, snapshot, nearest-neighbor draw with CTM inversion |
+| `src/cg/cg_gradient.c` | 237 | stop gradients, linear and two-circle radial drawing |
+| `src/ct/ct_font.c` | 443 | CGFont/CTFont, real TTF registry/loading, metrics, CT shim table |
+| `src/ct/ct_line.c` | 384 | CTLine creation (bitmap/real/attributed), runs, AA glyph drawing, underline, bounds |
+| `src/ct/ct_glyphs.c` | 71 | built-in 5x7 ASCII glyph table |
+| `src/ct/ct_truetype.c` | 939 | TrueType glyf/cmap/metrics/name parser and outline extraction |
+| `src/ct/ct_attributed.c` | 174 | minimal attributed scalar cells/runs |
+| `src/ct/ct_framesetter.c` | 185 | CTFramesetter/CTFrame greedy wrap, layout, draw |
+| `tests/programs/agent-f/cg_host_test.c` | 1293 | host pixel assertions for all of the above + synthetic TTF + DejaVu |
+| `tests/programs/agent-f/agent-f-cg-path.c` | — | guest: offscreen/snapshot/CGPath/blend/gray/save |
+| `tests/programs/agent-f/agent-f-cg-dash.c` | — | guest: caps/joins/miter/bevel/dash/phase |
+| `tests/programs/agent-f/agent-f-cg-clip.c` | — | guest: clip rect/path/save/ClipToRect |
+| `tests/programs/agent-f/agent-f-cg-ctm.c` | — | guest: translate/scale/GetCTM/Concat/rotation |
+| `tests/programs/agent-f/agent-f-cg-gradient-linear.c` | — | guest: linear gradient stops/options/alpha |
+| `tests/programs/agent-f/agent-f-cg-gradient-radial.c` | — | guest: coaxial radial gradient/options/clamp |
+| `tests/programs/agent-f/agent-f-cg-byvalue.c` | — | guest: by-value inline transforms/points/rects |
+| `tests/programs/agent-f/agent-f-ct-attributed.c` | — | guest: attributed runs/color/underline/font scale |
+| `tests/programs/agent-f/agent-f-ct-framesetter.c` | — | guest: greedy wrap/origins/vertical clip/copy |
+| `tests/programs/agent-f/agent-f-ct-realtext.c` | — | guest: synthetic TTF/composite/AA/CFF failure/DejaVu |
+| `tests/programs/agent-f/apply_registration.py` | 647 | idempotent shared-file registration (updated for Wave 3) |
 
 ---
 

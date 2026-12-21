@@ -855,7 +855,7 @@ static void test_blend_offscreen_colors(void) {
             CHECK(count_px(gfb, 16, 4, 4, 128, 128, 128, 255) == 16,
                   "gray color fill");
             memset(gfb, 0, sizeof(gfb));
-            CGContextSetGrayFillColor(gctx, &(CGFloat[2]){ 0.25, 0.5 });
+            CGContextSetGrayFillColor(gctx, (CGFloat[]){ 0.25, 0.5 });
             CGContextFillRect(gctx, &gr);
             CHECK(count_px(gfb, 16, 4, 4, 32, 32, 32, 128) == 16,
                   "gray fill alpha");
@@ -1018,7 +1018,6 @@ static void test_attributed_framesetter(void) {
     CHECK(ctx != NULL, "attributed ctx");
     if (!ctx) return;
     CGColorComponents blue = { 0, 0, 1, 1 };
-    CGColorComponents red = { 1, 0, 0, 1 };
     CGContextSetRGBFillColor(ctx, &blue);
     CGColorComponents rc = { 1, 0, 0, 1 };
     CGColorRef redc = CGColorCreateRGBA(&rc);
