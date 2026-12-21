@@ -15,7 +15,7 @@
  * (src/objc_headers later); tests use tests/programs/agent-h/foundation_io_test.h.
  *
  * Design rules:
- *  - New files only: existing src/foundation/* (agent C) and src/cf/* (agent D)
+ *  - New files only: existing src/foundation/ and src/cf/ trees (agents C/D)
  *    are not edited; the public C symbols below are additive.
  *  - Guest-visible byte buffers are allocated from mb_objc_guest_alloc() so the
  *    interpreter's mem_ok() accepts direct guest loads.
