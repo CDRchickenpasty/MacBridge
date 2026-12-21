@@ -453,9 +453,9 @@ static u64 kv_valueForKey(ARGS6) {
 }
 static u64 kv_setValueForKey(ARGS6) {
     (void)sel; (void)a4; (void)a5;
-    const char *key = mb_kvc_key_cstr(P(a2));
+    const char *key = mb_kvc_key_cstr(P(a3));
     if (!key) return 0;
-    mb_objc_kvc_set(P(self), key, P(a3));
+    mb_objc_kvc_set(P(self), key, P(a2));
     return 0;
 }
 static u64 kv_valueForKeyPath(ARGS6) {
@@ -466,9 +466,9 @@ static u64 kv_valueForKeyPath(ARGS6) {
 }
 static u64 kv_setValueForKeyPath(ARGS6) {
     (void)sel; (void)a4; (void)a5;
-    const char *key = mb_kvc_key_cstr(P(a2));
+    const char *key = mb_kvc_key_cstr(P(a3));
     if (!key) return 0;
-    mb_objc_kvc_set_path(P(self), key, P(a3));
+    mb_objc_kvc_set_path(P(self), key, P(a2));
     return 0;
 }
 static u64 kv_valueForUndefinedKey(ARGS6) {

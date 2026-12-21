@@ -114,8 +114,8 @@ jobs:
           sed -n '/wave 3 probes:/,$p' inventory.log 2>/dev/null | head -n 140 || true
           echo "===== sync/fastenum disassembly ====="
           sed -n '/== sync: use_sync disassembly/,/== bridging:/p' inventory.log 2>/dev/null | head -n 150 || true
-          echo "===== compiler diagnostics ====="
-          grep -n -B1 -A5 "error:" objc-tests.log 2>/dev/null | head -n 140 || true
-          echo "===== agent-c failure summary ====="
-          sed -n '/===== agent-c failure summary =====/,/===== end summary/p' objc-tests.log 2>/dev/null | head -n 220 || true
+          echo "===== compile errors ====="
+          grep -a -n -B1 -A4 "error:" objc-tests.log 2>/dev/null | head -n 90 || true
+          echo "===== fail codes and engine errors ====="
+          grep -a -n -E "^(FAIL |FAIL:|mb-loader:|mb-objc:|branch to unmapped|load at 0x|store at 0x|pc 0x.* is not|unknown instruction|guest call)" objc-tests.log 2>/dev/null | tail -n 70 || true
           exit 0

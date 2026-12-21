@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #include "objc_internal.h"
 #include "mb_objc_kvo.h"
@@ -62,7 +63,7 @@ static int g_nkvo_sub;
 /* --------------------------------------------- change key strings/symbols */
 
 #define MB_KVO_KEY_SLOTS 6
-static void *g_kvo_key_slots[MB_KVO_KEY_SLOTS];
+static uint8_t *g_kvo_slots_page;
 static const char *const g_kvo_key_names[MB_KVO_KEY_SLOTS] = {
     "NSKeyValueChangeKindKey",
     "NSKeyValueChangeNewKey",
@@ -72,15 +73,55 @@ static const char *const g_kvo_key_names[MB_KVO_KEY_SLOTS] = {
     "NSKeyValueChange",
 };
 
+/* The exported change-key symbols are pointer variables: guest code loads
+ * the NSString * from the symbol's address, so the slot page must be in
+ * guest-accessible memory (attached to the main image at bootstrap). */
+static void **mb_kvo_slots(void) {
+    if (!g_kvo_slots_page) {
+        uint8_t *p = (uint8_t *)mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+                                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED) return NULL;
+        memset(p, 0, 4096);
+        g_kvo_slots_page = p;
+    }
+    return (void **)(uintptr_t)g_kvo_slots_page;
+}
+
+void mb_objc_kvo_attach_slots(void *img_v) {
+    mb_image_t *img = (mb_image_t *)img_v;
+    if (!img || !g_kvo_slots_page) return;
+    uint64_t va = (uint64_t)(uintptr_t)g_kvo_slots_page;
+    for (size_t i = 0; i < img->nsegs; i++) {
+        mb_seg_map_t *s = &img->segs[i];
+        if (va >= s->vmaddr && va + 4096 <= s->vmaddr + s->vmsize) return;
+    }
+    if (img->nsegs >= 256) return;
+    mb_seg_map_t *ns = (mb_seg_map_t *)realloc(img->segs,
+                                               (img->nsegs + 1) * sizeof(*ns));
+    if (!ns) return;
+    img->segs = ns;
+    mb_seg_map_t *s = &ns[img->nsegs];
+    memset(s, 0, sizeof(*s));
+    memcpy(s->segname, "__MB_OBJC_KVOK", 16);
+    s->vmaddr = va;
+    s->vmsize = 4096;
+    s->maxprot = 3;
+    s->initprot = 3;
+    s->mapped = 1;
+    img->nsegs++;
+}
+
 static void *mb_kvo_key_at(int i) {
     if (i < 0 || i >= MB_KVO_KEY_SLOTS) return NULL;
-    if (!g_kvo_key_slots[i]) {
+    void **slots = mb_kvo_slots();
+    if (!slots) return NULL;
+    if (!slots[i]) {
         void *s = mb_nsstring_from_cstr(g_kvo_key_names[i]);
         if (!s) return NULL;
         objc_retain(s);
-        g_kvo_key_slots[i] = s;
+        slots[i] = s;
     }
-    return g_kvo_key_slots[i];
+    return slots[i];
 }
 
 void *mb_objc_kvo_change_key(const char *name) {
@@ -102,8 +143,10 @@ void *mb_objc_kvo_lookup_symbol(const char *name) {
     };
     for (int i = 0; i < MB_KVO_KEY_SLOTS; i++) {
         if (strcmp(name, syms[i]) == 0) {
+            void **slots = mb_kvo_slots();
+            if (!slots) return NULL;
             (void)mb_kvo_key_at(i);
-            return &g_kvo_key_slots[i];
+            return &slots[i];
         }
     }
     return NULL;

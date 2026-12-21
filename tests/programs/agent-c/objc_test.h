@@ -453,6 +453,7 @@ __attribute__((objc_root_class))
 - (instancetype)init;
 - (BOOL)isEqual:(id)object;
 - (NSUInteger)hash;
+- (NSString *)description;
 - (Class)class;
 - (Class)superclass;
 - (id)self;
@@ -495,6 +496,8 @@ extern void method_getReturnType(void *method, char *dst,
 extern void *object_setClass(id obj, Class cls);
 extern void *object_getClass(id obj);
 extern int class_respondsToSelector(Class cls, SEL aSelector);
+extern int sel_isEqual(SEL a, SEL b);
+extern int strcmp(const char *a, const char *b);
 
 /* @synchronized runtime entry points. */
 extern int objc_sync_enter(id obj);

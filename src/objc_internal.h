@@ -411,6 +411,7 @@ int mb_objc_proxy_forward(void *self, void *sel, uint64_t a2, uint64_t a3,
                           mb_objc_call_result_t *out);
 void *mb_objc_proxy_class(void);
 void *mb_objc_kvo_lookup_symbol(const char *name);
+void mb_objc_kvo_attach_slots(void *img);
 void *mb_objc_prop_struct_get(void *self, void *sel);
 const char *mb_objc_ivar_type_encoding(void *ivar);
 

@@ -12,7 +12,7 @@ int main(void) {
         NSNumber *n1 = [NSNumber numberWithInt:11];
         NSNumber *n2 = [NSNumber numberWithInt:22];
         NSNumber *n3 = [NSNumber numberWithInt:33];
-        NSArray *arr = [NSArray arrayWithObjects:n1, n2, n3, nil];
+        NSArray *arr = @[n1, n2, n3];
         int sum = 0, count = 0;
         for (NSNumber *x in arr) {
             sum += [x intValue];

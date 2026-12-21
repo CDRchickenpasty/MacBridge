@@ -8,12 +8,6 @@
  * method_getName, method_getNumberOfArguments/ReturnType/ArgumentType
  * and object_setClass. */
 
-static int str_eq(const char *a, const char *b) {
-    if (!a || !b) return 0;
-    while (*a && *b) { if (*a != *b) return 0; a++; b++; }
-    return *a == *b;
-}
-
 @interface Sw : NSObject
 - (int)one;
 - (int)two;
@@ -44,20 +38,20 @@ int main(void) {
         void *m2 = class_getInstanceMethod([Sw class], @selector(two));
         void *mc = class_getClassMethod([Sw class], @selector(class));
         if (!m1 || !m2 || !mc) FAIL(2);
-        if (!str_eq((const char *)method_getName(m1), "one")) FAIL(3);
-        if (!str_eq((const char *)method_getName(mc), "class")) FAIL(4);
+        if (!sel_isEqual((SEL)method_getName(m1), @selector(one))) FAIL(3);
+        if (!sel_isEqual((SEL)method_getName(mc), @selector(class))) FAIL(4);
         if (!method_getTypeEncoding(m1)) FAIL(5);
         if (method_getNumberOfArguments(m1) != 2) FAIL(6);
         {
             char buf[16];
             method_getReturnType(m1, buf, sizeof(buf));
-            if (!str_eq(buf, "i")) FAIL(7);
+            if (strcmp(buf, "i") != 0) FAIL(7);
             buf[0] = 0;
             method_getArgumentType(m1, 0, buf, sizeof(buf));
-            if (!str_eq(buf, "@")) FAIL(8);
+            if (strcmp(buf, "@") != 0) FAIL(8);
             buf[0] = 0;
             method_getArgumentType(m1, 1, buf, sizeof(buf));
-            if (!str_eq(buf, ":")) FAIL(9);
+            if (strcmp(buf, ":") != 0) FAIL(9);
         }
         if (class_getMethodImplementation([Sw class], @selector(one)) ==
             class_getMethodImplementation([Sw class], @selector(two)))

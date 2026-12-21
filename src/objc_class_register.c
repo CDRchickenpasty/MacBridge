@@ -621,6 +621,7 @@ int mb_objc_bootstrap(void *img) {
     if (!img) return MB_ERR_FORMAT;
     mb_objc_runtime_init();
     g_bootstrap_image = img;
+    mb_objc_kvo_attach_slots(img);
     int rc = mb_objc_register_image(img);
     if (rc != MB_OK) return rc;
     if (getenv("MB_OBJC_DEBUG")) mb_objc_debug_dump();

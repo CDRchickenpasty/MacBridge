@@ -6,12 +6,6 @@
  * method with integer arguments and returning the x0 result, target /
  * selector accessors and retainArguments. */
 
-static int str_eq(const char *a, const char *b) {
-    if (!a || !b) return 0;
-    while (*a && *b) { if (*a != *b) return 0; a++; b++; }
-    return *a == *b;
-}
-
 @interface Adder : NSObject
 - (int)add:(int)a with:(int)b;
 - (int)ping;
@@ -32,12 +26,12 @@ int main(void) {
         if (!sig) FAIL(1);
         else {
             if ([sig numberOfArguments] != 4) FAIL(2);
-            if (!str_eq([sig methodReturnType], "i")) FAIL(3);
+            if (strcmp([sig methodReturnType], "i") != 0) FAIL(3);
             if ([sig methodReturnLength] != 4) FAIL(4);
-            if (!str_eq([sig getArgumentTypeAtIndex:0], "@")) FAIL(5);
-            if (!str_eq([sig getArgumentTypeAtIndex:1], ":")) FAIL(6);
-            if (!str_eq([sig getArgumentTypeAtIndex:2], "i")) FAIL(7);
-            if (!str_eq([sig getArgumentTypeAtIndex:3], "i")) FAIL(8);
+            if (strcmp([sig getArgumentTypeAtIndex:0], "@") != 0) FAIL(5);
+            if (strcmp([sig getArgumentTypeAtIndex:1], ":") != 0) FAIL(6);
+            if (strcmp([sig getArgumentTypeAtIndex:2], "i") != 0) FAIL(7);
+            if (strcmp([sig getArgumentTypeAtIndex:3], "i") != 0) FAIL(8);
             if ([sig getArgumentTypeAtIndex:9] != nil) FAIL(9);
         }
 
@@ -49,7 +43,7 @@ int main(void) {
             [inv setTarget:a];
             [inv setSelector:sel];
             if ([inv target] != a) FAIL(11);
-            if (!str_eq((const char *)[inv selector], "add:with:")) FAIL(12);
+            if (!sel_isEqual([inv selector], sel)) FAIL(12);
             if ([inv methodSignature] != sig) FAIL(13);
             [inv setArgument:&x atIndex:2];
             [inv setArgument:&y atIndex:3];
@@ -76,7 +70,7 @@ int main(void) {
         if (!sig2) FAIL(19);
         else {
             if ([sig2 numberOfArguments] != 4) FAIL(20);
-            if (!str_eq([sig2 methodReturnType], "i")) FAIL(21);
+            if (strcmp([sig2 methodReturnType], "i") != 0) FAIL(21);
         }
         if ([a methodSignatureForSelector:@selector(noSuchThing:)] != nil)
             FAIL(22);

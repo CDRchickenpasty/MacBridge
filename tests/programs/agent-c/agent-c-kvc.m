@@ -97,8 +97,7 @@ int main(void) {
         if ([KPerson accessInstanceVariablesDirectly] != 1) FAIL(17);
 
         /* batch dictionary access */
-        NSDictionary *d = [p dictionaryWithValuesForKeys:
-                              [NSArray arrayWithObjects:@"name", @"age", nil]];
+        NSDictionary *d = [p dictionaryWithValuesForKeys:@[@"name", @"age"]];
         if (!d) FAIL(18);
         else {
             if (![[d objectForKey:@"name"] isEqualToString:@"Alice"])
