@@ -453,10 +453,7 @@ def main():
       fi
       extra_srcs=()
       if compgen -G "$HERE/src/cg/*.c" >/dev/null; then
-        extra_srcs+=("$HERE"/src/cg/*.c)
-      fi
-      if compgen -G "$HERE/src/ct/*.c" >/dev/null; then
-        extra_srcs+=("$HERE"/src/ct/*.c)
+        extra_srcs+=("$HERE"/src/cg/*.c "$HERE"/src/ct/*.c)
       fi
       if gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \\
            -I "$HERE/src" -o "$BUILD/agent-d-imp-returns-test" \\
@@ -511,12 +508,12 @@ def main():
     )
 
     # 4. src/shims.c: includes, lookup wiring and dispatch wiring.
-    replace_once(
+    insert_once(
         p("src", "shims.c"),
+        '#include "mb_cf.h"',
         '#include "shims.h"\n',
         '#include "mb_cf.h"\n'
-        '#include "mb_appkit.h"\n'
-        '#include "shims.h"\n',
+        '#include "mb_appkit.h"\n',
         "shims.c includes",
     )
     lookup_wiring = (
@@ -524,11 +521,11 @@ def main():
         '    if (!d) d = mb_appkit_shim_lookup(name);\n'
         '    if (d) return d;\n'
     )
-    replace_once(
+    insert_once(
         p("src", "shims.c"),
+        "mb_cf_shim_lookup",
         '    if (strcmp(name, "___stdoutp") == 0) return &mb_stdoutp;\n',
-        lookup_wiring
-        + '    if (strcmp(name, "___stdoutp") == 0) return &mb_stdoutp;\n',
+        lookup_wiring,
         "shims.c CF/AppKit lookup wiring",
     )
     replace_once(
@@ -754,10 +751,23 @@ def main():
         arch_objc_block,
         "ARCHITECTURE.md agent D ObjC Cocoa section",
     )
-    replace_once(
+    def update_roadmap_d(line):
+        if "in development" in line:
+            return line
+        old_planned = (
+            "| 6 | First GUI app in a native Linux window | planned | "
+            "AppKit/CoreGraphics/CoreAnimation + Wayland/X11 |\n"
+        )
+        new_dev = (
+            "| 6 | First GUI app in a native Linux window | in development | "
+            "AppKit subset + X11/Xvfb + .app loader (agent D); "
+            "CoreGraphics/CoreAnimation deferred |\n"
+        )
+        return new_dev if line == old_planned else line
+    edit_line_merge(
         p("ROADMAP.md"),
-        "| 6 | First GUI app in a native Linux window | planned | AppKit/CoreGraphics/CoreAnimation + Wayland/X11 |\n",
-        "| 6 | First GUI app in a native Linux window | in development | AppKit subset + X11/Xvfb + .app loader (agent D); CoreGraphics/CoreAnimation deferred |\n",
+        lambda l: l.startswith("| 6 | First GUI app in a native Linux window |"),
+        update_roadmap_d,
         "ROADMAP.md milestone 6 note",
     )
     roadmap_objc_block = (
@@ -830,17 +840,20 @@ def main():
         compat_objc_block,
         "COMPATIBILITY.md agent D ObjC Cocoa table",
     )
-    insert_once(
-        p("CHANGELOG.md"),
-        "- CoreFoundation subset, AppKit subset + X11/Xvfb backend, and "
-        "`.app` bundle",
-        "## 0.3.6 (in development)\n\n",
+    changelog_d_entry = (
         "- CoreFoundation subset, AppKit subset + X11/Xvfb backend, and `.app` bundle\n"
         "  loader (agent D): CFString/CFArray/CFDictionary/CFRunLoop/CFBundle/bplist00,\n"
         "  NSApplication/NSWindow/NSView/NSTextField/NSResponder/NSEvent, TestApp\n"
         "  probe + `tests/programs/agent-d/build-test-app.sh`; validated under Xvfb\n"
         "  on the PR #7 verified base; registration is an idempotent script in\n"
-        "  `tests/programs/agent-d/apply_registration.py`.\n",
+        "  `tests/programs/agent-d/apply_registration.py`.\n"
+        "\n"
+    )
+    insert_once(
+        p("CHANGELOG.md"),
+        "- CoreFoundation subset, AppKit subset + X11/Xvfb backend, and `.app`",
+        "## 0.3.5 (in development)\n",
+        changelog_d_entry,
         "CHANGELOG.md agent D entry",
     )
     changelog_objc_block = (
