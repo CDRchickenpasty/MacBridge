@@ -108,4 +108,10 @@ jobs:
           cat reg-c-recheck.log 2>/dev/null || true
           echo "===== registration apply2 output ====="
           cat reg-c-apply2.log 2>/dev/null || true
+          echo "===== inventory compile failures ====="
+          grep -A6 'COMPILE FAILED' inventory.log 2>/dev/null | head -40 || true
+          echo "===== wave 3 inventory sections ====="
+          sed -n '/wave 3 probes:/,$p' inventory.log 2>/dev/null | head -n 140 || true
+          echo "===== sync/fastenum disassembly ====="
+          sed -n '/== sync: use_sync disassembly/,/== bridging:/p' inventory.log 2>/dev/null | head -n 150 || true
           exit 0

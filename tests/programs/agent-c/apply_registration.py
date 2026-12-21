@@ -201,8 +201,9 @@ def main():
   fi
 
 """
-    replace_once(
+    replace_once_marker(
         p("tests", "run.sh"),
+        "  # ---- agent C: Objective-C runtime + minimal Foundation guest tests",
         "  # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)\n",
         agent_c_block
         + "  # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)\n",
@@ -210,8 +211,9 @@ def main():
     )
 
     # 3. src/main.c: resolve ObjC/Foundation symbols and bootstrap classes.
-    replace_once(
+    replace_once_marker(
         p("src", "main.c"),
+        "static void *lookup_shim(const char *name) {",
         '#include "arm64.h"\n\nstatic void usage(void) {\n',
         '#include "arm64.h"\n'
         '#include "mb_objc.h"\n'
@@ -248,8 +250,9 @@ def main():
     )
 
     # 4. src/shims.c: dispatch ObjC/Foundation host IMPs by address.
-    replace_once(
+    replace_once_marker(
         p("src", "shims.c"),
+        "if (mb_objc_shim_call(fn, args, ret)) return 1;",
         "            *ret = f(args[0], args[1], args[2], args[3], args[4], args[5]);\n"
         "            return 1;\n"
         "        }\n"
@@ -291,8 +294,9 @@ def main():
 
     # 4c. src/shims.c: do not host-free pointers from the guest ObjC arena
     # (class_copyPropertyList arrays live there so guest code can read them).
-    replace_once(
+    replace_once_marker(
         p("src", "shims.c"),
+        "if (!p || mb_objc_guest_ptr(p)) return;",
         "static void shim_free(void *p) { free(p); }\n",
         "static void shim_free(void *p) {\n"
         "    extern int mb_objc_guest_ptr(const void *p);\n"
@@ -437,8 +441,9 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
         "unwinding, stack-passed NSLog varargs, thread-safe weak refs.\n",
         "ROADMAP.md next work item 5",
     )
-    replace_once(
+    replace_once_marker(
         p("ROADMAP.md"),
+        "ObjC runtime + minimal Foundation + language gaps (agent C:",
         "| 5 | Basic Objective-C Foundation app | in development | ObjC runtime "
         "+ minimal Foundation (agent C: ABI 2 metadata, dispatch stub, ARC/weak, "
         "NSString/NSArray/NSDictionary/NSNumber/NSData/NSException/NSError/"
@@ -450,8 +455,9 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
         "`tests/programs/agent-c/`) |\n",
         "ROADMAP.md milestone 5 row update",
     )
-    replace_once(
+    replace_once_marker(
         p("ROADMAP.md"),
+        "remaining: guest block copy/dispose helpers",
         "5. ObjC runtime + minimal Foundation in-tree (from-scratch, no "
         "upstream); remaining: protocols, associated objects, blocks, `@throw` "
         "unwinding, stack-passed NSLog varargs, thread-safe weak refs.\n",
@@ -543,8 +549,9 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
         "`arm64.c` `mb_shim_enter` hook |\n",
         "COMPATIBILITY.md NSLog row update",
     )
-    replace_once(
+    replace_once_marker(
         p("COMPATIBILITY.md"),
+        "| Protocols (`protocol_t`, `conformsToProtocol`) | CI-tested |",
         "| Exception unwinding / `@try`/`@catch` landing pads | missing | "
         "personality entries are stubs; `@throw` does not unwind |\n",
         "| Exception unwinding / `@try`/`@catch` landing pads | missing | "
@@ -653,8 +660,9 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
   arena-bounded buffers (bump arena slots not reclaimed until process exit;
   `shim_free` skips them), `@throw` unwinding (personality stubs).
 """
-    replace_once(
+    replace_once_marker(
         p("CHANGELOG.md"),
+        "- objc/foundation explicit gaps:",
         "## 0.3.6 (in development)\n\n",
         "## 0.3.6 (in development)\n\n" + gaps_changelog,
         "CHANGELOG.md agent C language gaps entry",
