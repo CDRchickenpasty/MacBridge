@@ -258,8 +258,9 @@ thread with a private copy of the main link context, a synthetic
 (`__MB_DISP_OSTK`), so `mem_ok()` stays valid after `mb_build_stack()` moves
 the process-wide stack window.  Serial queues own one host FIFO worker;
 concurrent/global queues share a capped pool of four host workers (per-queue
-active caps for NSOperationQueue); dispatch workers run interpreter-only
-(`MB_JIT=0`, the agent A policy).  `dispatch_main()` drains the main queue on
+active caps for NSOperationQueue); dispatch workers share JIT after A-E's
+thread-safe JIT (the JIT cache lock is in `src/arm64.c`).  `dispatch_main()`
+drains the main queue on
 the caller thread and the exported `mb_dispatch_main_queue_pump()` is the
 hook for a CFRunLoop/NSApplication loop.
 `src/foundation/ns_operation_queue.c` registers NSOperation/NSOperationQueue
