@@ -155,6 +155,8 @@ if [[ -f "$HERE/gen-chained-fixtures.py" ]]; then
   python3 "$HERE/gen-chained-fixtures.py" "$OUT" || {
     echo "FAIL: gen-chained-fixtures"; exit 1; }
   ok "generate chained-fixups and ObjC-loader fixtures"
+else
+  echo "note: gen-chained-fixtures.py absent in this tree; chained/ObjC-loader fixture check omitted"
 fi
 
 # ---- host unit test (dlopen/dlsym/dlclose + ObjC section readout)

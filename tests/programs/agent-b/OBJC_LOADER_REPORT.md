@@ -175,7 +175,9 @@ threaded/rebase 2/3 explicit errors, deferred lazy/version/shared-cache).
   branch host-test fixtures. The fresh-tree copy step did copy the updated
   `run-agent-b.sh` (sha verified; `generate_ok=1` in the copied file); it
   simply does not copy the new generator, matching `ci.yml`. The new
-  check is therefore conditional (option c), not a missing-copy defect.
+  check is therefore conditional (option c), not a missing-copy defect;
+  the runner prints an explicit note on the older tree when the generator
+  is absent rather than silently omitting it.
 - Final expected totals:
   - branch-with-A/B/C/D-applied (PR head): **158/0/0**, 53 comparisons,
     Agent B **19/0/6**, host-test **125/0**.
