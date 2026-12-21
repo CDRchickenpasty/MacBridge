@@ -1,4 +1,4 @@
-name: Agent G T1 data
+name: Agent G validation
 
 on:
   push:
@@ -8,69 +8,113 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: agent-g-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  t1:
-    name: T1 inventory data
+  codegen:
+    name: Agent G guest test codegen
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - run: sudo apt-get update -qq && sudo apt-get install -y clang lld llvm binutils python3
-      - name: Build variants and collect data
+      - name: Compile guest tests to IR and asm data
         run: |
           set -uo pipefail
-          OUT=/tmp/out
-          mkdir -p "$OUT"
-          BASE="clang --target=arm64-apple-macos11 -O0 -fobjc-arc -fobjc-exceptions -fno-constant-cfstrings -fobjc-runtime=macosx-11.0 -ffreestanding -fno-builtin -fno-stack-protector"
-          clang --target=arm64-apple-macos11 -O1 -ffreestanding -fno-builtin -fno-stack-protector -c tests/programs/support.c -o /tmp/support.o
-          ld64.lld --help > "$OUT/ld64-help.txt" 2>&1 || true
-          for v in default always nocompact; do
-            case $v in
-              default) FLAGS="";;
-              always) FLAGS="-femit-dwarf-unwind=always";;
-              nocompact) FLAGS="-femit-dwarf-unwind=no-compact-unwind";;
-            esac
-            $BASE $FLAGS -S -emit-llvm tests/programs/agent-g/t1_probe.m -o "$OUT/probe-$v.ll" 2> "$OUT/probe-$v.ll.err"
-            $BASE $FLAGS -S tests/programs/agent-g/t1_probe.m -o "$OUT/probe-$v.s" 2> "$OUT/probe-$v.s.err"
-            $BASE $FLAGS -c tests/programs/agent-g/t1_probe.m -o "/tmp/probe-$v.o" 2> "$OUT/probe-$v.o.err"
-            ld64.lld -arch arm64 -platform_version macos 11.0 11.0 -e _main -undefined dynamic_lookup -o "/tmp/probe-$v" "/tmp/probe-$v.o" /tmp/support.o 2> "$OUT/probe-$v.link.err"
-            {
-              echo "=== variant $v object sections ==="
-              python3 tests/programs/agent-g/extract_section.py "/tmp/probe-$v.o" 2>&1 || true
-              echo "=== variant $v linked sections ==="
-              python3 tests/programs/agent-g/extract_section.py "/tmp/probe-$v" 2>&1 || true
-              echo "=== variant $v object headers ==="
-              llvm-objdump --macho --section-headers "/tmp/probe-$v.o" 2>&1 || true
-              echo "=== variant $v objdump malloc/eh ==="
-              llvm-objdump --macho --syms "/tmp/probe-$v.o" 2>&1 | grep -E 'objc|Unwind|throw|catch|Probe|_main|EH|GCC|compact|unwind' || true
-              echo "=== variant $v linked syms ==="
-              llvm-objdump --macho --syms "/tmp/probe-$v" 2>&1 | grep -E 'objc|Unwind|personality|OBJC_EHTYPE' || true
-              echo "=== variant $v bind ==="
-              llvm-objdump --macho --bind "/tmp/probe-$v" 2>&1 | grep -E 'objc|Unwind|NSException|personality' || true
-              echo "=== variant $v lazy bind ==="
-              llvm-objdump --macho --lazy-bind "/tmp/probe-$v" 2>&1 | grep -E 'objc|Unwind|NSException|personality' || true
-              echo "=== variant $v compact unwind ==="
-              python3 tests/programs/agent-g/extract_section.py "/tmp/probe-$v.o" __LD __compact_unwind 2>&1 | head -60 || true
-              echo "=== variant $v linked unwind_info ==="
-              python3 tests/programs/agent-g/extract_section.py "/tmp/probe-$v" __TEXT __unwind_info 2>&1 | head -80 || true
-            } > "$OUT/sections-$v.txt"
-            for sect in __eh_frame __gcc_except_tab __unwind_info; do
-              python3 tests/programs/agent-g/extract_section.py "/tmp/probe-$v.o" __TEXT "$sect" > "$OUT/obj-$v-$sect.hex" 2>&1 || true
-              python3 tests/programs/agent-g/extract_section.py "/tmp/probe-$v" __TEXT "$sect" > "$OUT/link-$v-$sect.hex" 2>&1 || true
-            done
-            python3 tests/programs/agent-g/extract_section.py "/tmp/probe-$v.o" __LD __compact_unwind > "$OUT/obj-$v-compact_unwind.hex" 2>&1 || true
-            llvm-objdump -d --no-show-raw-insn "/tmp/probe-$v.o" > "$OUT/probe-$v.dis" 2>&1 || true
-            llvm-dwarfdump --eh-frame "/tmp/probe-$v" > "$OUT/probe-$v.dwarfdump" 2>&1 || true
+          mkdir -p /tmp/cg
+          ROOT="$GITHUB_WORKSPACE"
+          C="clang --target=arm64-apple-macos11 -O0 -fobjc-arc -fobjc-exceptions -fno-constant-cfstrings -fobjc-runtime=macosx-11.0 -ffreestanding -fno-builtin -fno-stack-protector"
+          for t in agent-g-throw-single agent-g-try-catch agent-g-throw-across-frames agent-g-nested-rethrow agent-g-nsexception-catch; do
+            $C -S -emit-llvm "$ROOT/tests/programs/agent-g/$t.m" -o "/tmp/cg/$t.ll" 2> "/tmp/cg/$t.ll.err" || true
+            $C -S "$ROOT/tests/programs/agent-g/$t.m" -o "/tmp/cg/$t.s" 2> "/tmp/cg/$t.s.err" || true
           done
-          echo done > "$OUT/README.txt"
-      - name: Publish data branch
+          grep -nE 'objc_|Unwind|landingpad|personality|invoke|__gcc_except|autoreleasePool|resume' /tmp/cg/*.ll > /tmp/cg/highlights.txt 2>&1 || true
+          grep -nE 'objc_|Unwind|landingpad|personality|\.cfi_lsda|\.cfi_personality|autoreleasePool|bl |b\t' /tmp/cg/*.s > /tmp/cg/asm-highlights.txt 2>&1 || true
+          echo done > /tmp/cg/README.txt
+      - name: Publish codegen data branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cd /tmp/out
+          cd /tmp/cg
           git init -q -b agent-g-data
           git config user.name "agent-g-ci"
           git config user.email "agent-g-ci@users.noreply.github.com"
           git add -A
-          git commit -q -m "agent-g T1 data ${GITHUB_SHA}"
+          git commit -q -m "agent-g codegen ${GITHUB_SHA}"
           git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/agent-g-data
+
+  validate:
+    name: Agent G unwinder + ObjC exceptions (registered tree)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install toolchain + X11
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang lld llvm binutils python3 gcc make \
+            libc6-dev libx11-dev xvfb x11-utils
+      - name: Apply registration and build with -Werror
+        run: |
+          set -uo pipefail
+          rm -rf /tmp/mb-g && mkdir -p /tmp/mb-g
+          git archive HEAD | tar -x -C /tmp/mb-g
+          cd /tmp/mb-g
+          echo "=== apply check (before) ==="
+          python3 tests/programs/agent-g/apply_registration.py --check .
+          echo "=== apply ==="
+          python3 tests/programs/agent-g/apply_registration.py .
+          echo "=== apply check (after) ==="
+          python3 tests/programs/agent-g/apply_registration.py --check . > /tmp/reg-check.log
+          cat /tmp/reg-check.log
+          if grep -q 'would patch' /tmp/reg-check.log; then
+            echo "registration not idempotent after apply"
+            exit 1
+          fi
+          python3 tests/programs/agent-g/apply_registration.py . > /tmp/reg-apply2.log
+          if grep -q '^patched ' /tmp/reg-apply2.log; then
+            echo "second apply changed files"
+            cat /tmp/reg-apply2.log
+            exit 1
+          fi
+          if ! make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter" > /tmp/make-werror.log 2>&1; then
+            echo "=== make -Werror failed ==="
+            tail -80 /tmp/make-werror.log
+            exit 1
+          fi
+          echo "make -Werror ok"
+      - name: Run agent G runner directly (diagnostic)
+        run: |
+          set -uo pipefail
+          cd /tmp/mb-g
+          bash tests/programs/agent-g/run-agent-g.sh > /tmp/agent-g-direct.log 2>&1 || true
+          cat /tmp/agent-g-direct.log
+      - name: Run full suite with Xvfb + AppKit
+        run: |
+          set -uo pipefail
+          cd /tmp/mb-g
+          bash tests/programs/agent-d/build-test-app.sh > /tmp/build-testapp.log 2>&1 || true
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp > /tmp/xvfb.log 2>&1 &
+          XPID=$!
+          export DISPLAY=:99
+          export MB_APPKIT_TESTS=1
+          for i in $(seq 1 50); do
+            xdpyinfo >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          if ! xdpyinfo >/dev/null 2>&1; then
+            echo "Xvfb unavailable"; cat /tmp/xvfb.log; kill $XPID 2>/dev/null || true; exit 1
+          fi
+          bash tests/run.sh > /tmp/g-tests.log 2>&1; rc=$?
+          echo "tests/run.sh rc=$rc"
+          echo "=== FAIL lines ==="
+          grep '^FAIL' /tmp/g-tests.log | head -40 || true
+          echo "=== summary tail ==="
+          tail -60 /tmp/g-tests.log
+          echo "=== counts ==="
+          grep '^Passed:' /tmp/g-tests.log | tail -1
+          echo "JIT differential comparisons: $(grep -c 'PASS.*JIT differential' /tmp/g-tests.log)"
+          kill $XPID 2>/dev/null || true
+          awk '/^Passed:/ { complete = ($2 >= 185 && $4 == 0 && $6 == 0) } END { exit !complete }' /tmp/g-tests.log || exit 1
+          test "$(grep -c 'PASS.*JIT differential' /tmp/g-tests.log)" -ge 58
