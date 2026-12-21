@@ -268,12 +268,13 @@ No data symbols are added; no changes are made to `src/arm64.c`,
   r=g=b=gray for rendering.  `CGColorGetComponents` returns 2 or 4
   components in the color's own space; `CreateCopyWithAlpha` modifies the
   alpha component.  `CGColorSpace` is a minimal device RGB/gray tag.
-- **Offscreen bitmap**: `CGBitmapContextCreate` requires bits=8,
-  bytesPerRow >= width*4 (0 → tight), space NULL/RGB, bitmapInfo 0 or 1
-  (premultiplied last RGBA); `data==NULL` allocates and zeroes an owned
-  buffer, otherwise borrows.  `CGBitmapContextCreateImage` copies the
-  pixels into a fresh CGImage.  `CGContextRelease` frees the owned buffer
-  only.
+- **Offscreen bitmap**: `CGBitmapContextCreate` takes six pointer-form
+  words (the color-space argument is implicit device RGB so the call fits
+  the x0..x5 shim): bits=8, bytesPerRow >= width*4 (0 → tight),
+  bitmapInfo 0 or 1 (premultiplied last RGBA); `data==NULL` allocates and
+  zeroes an owned buffer, otherwise borrows.  `CGBitmapContextCreateImage`
+  copies the pixels into a fresh CGImage.  `CGContextRelease` frees the
+  owned buffer only.
 - **Images**: identity-CTM draw keeps Wave 2 nearest-neighbor mapping;
   non-identity CTM inverse-maps each destination pixel center through the
   inverse CTM into the source rect before nearest sampling.  Blend mode,
@@ -354,9 +355,9 @@ from the current files, not guessed.)
 
 | File | Lines | Role |
 |---|---:|---|
-| `src/mb_cg.h` | 618 | CG contracts, affine/geometry types, context/state/path/color/space/gradient/image/present-hook declarations, internal structs |
+| `src/mb_cg.h` | 620 | CG contracts, affine/geometry types, context/state/path/color/space/gradient/image/present-hook declarations, internal structs |
 | `src/mb_ct.h` | 295 | CT contracts, real-font/attributed/framesetter declarations, internal structs/outline types |
-| `src/cg/cg_context.c` | 816 | context lifecycle, state stack, CTM, clip-mask storage, blend modes, rect fill/clear, offscreen create, error state, present hook, CG shim table |
+| `src/cg/cg_context.c` | 814 | context lifecycle, state stack, CTM, clip-mask storage, blend modes, rect fill/clear, offscreen create, error state, present hook, CG shim table |
 | `src/cg/cg_path.c` | 1016 | path storage/helpers, context path API, cubic flattening, binary scanline fill, AA coverage, clip paths, caps/joins/miter/dash stroke, rect stroke |
 | `src/cg/cg_path_obj.c` | 146 | retained CGPath object API and bounding box |
 | `src/cg/cg_color.c` | 124 | RGB/gray CGColor objects and color spaces |

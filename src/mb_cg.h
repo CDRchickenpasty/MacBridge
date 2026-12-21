@@ -190,6 +190,9 @@ typedef struct mb_cg_path_obj *CGPathRef;
  * mb_cg_set_error / mb_cg_clear_last_error. */
 const char *mb_cg_last_error(void);
 void mb_cg_clear_last_error(void);
+/* Returns 1 when a non-empty last error is recorded (guest-friendly: no
+ * host pointer is dereferenced in guest code). */
+int mb_cg_has_error(void);
 
 /* ---------------------------------------------------------------- context */
 

@@ -329,6 +329,18 @@ def main():
         '  fi\n',
         "build-clang-programs.sh agent-f source fallback",
     )
+    # Agent F guest tests avoid compiler auto-vectorization so they use
+    # only the scalar FP/integer instructions the arm64 engine implements.
+    replace_once(
+        p("scripts", "build-clang-programs.sh"),
+        '  case "$src" in\n    */tests/programs/agent-e/*)\n',
+        '  case "$src" in\n'
+        '    */tests/programs/agent-f/*)\n'
+        '      extra+=(-fno-vectorize -fno-slp-vectorize)\n'
+        '      ;;\n'
+        '    */tests/programs/agent-e/*)\n',
+        "build-clang-programs.sh agent-f no-vectorize flags",
+    )
 
     # 4. tests/programs.manifest: eight deterministic O2 guest programs.
     ensure_manifest(

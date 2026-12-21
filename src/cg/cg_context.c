@@ -36,6 +36,10 @@ void mb_cg_clear_last_error(void) {
     g_last_error[0] = '\0';
 }
 
+int mb_cg_has_error(void) {
+    return g_last_error[0] != '\0';
+}
+
 /* ---------------------------------------------------------------- numeric helpers */
 
 static double clamp_unit(double v) {
@@ -786,6 +790,7 @@ static const cg_shim_entry_t g_cg_shims[] = {
     CG_F(CGContextDrawRadialGradient),
     CG_F(mb_cg_last_error),
     CG_F(mb_cg_clear_last_error),
+    CG_F(mb_cg_has_error),
     CG_F(mb_cg_set_present_hook),
     CG_F(mb_cg_get_present_hook),
     CG_F(mb_cg_present)

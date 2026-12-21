@@ -123,13 +123,16 @@ static mb_size build_synth_ttf(unsigned char *out, mb_size cap) {
     return off;
 }
 
+static unsigned char g_ttf[1024];
+static unsigned char g_dfb[64 * 64 * 4];
+
 int main(void) {
     const int W = 32, H = 32;
     const mb_size stride = 128;
     unsigned char fb[32 * 32 * 4];
     af_zero(fb, sizeof(fb));
-    unsigned char ttf[1024];
-    mb_size n = build_synth_ttf(ttf, sizeof(ttf));
+    unsigned char *ttf = g_ttf;
+    mb_size n = build_synth_ttf(ttf, sizeof(g_ttf));
     if (!n) mb_fail("agent-f-ct-realtext", 1);
     if (!CTFontManagerRegisterFontData("SynthTest", ttf, n))
         mb_fail("agent-f-ct-realtext", 2);
@@ -198,15 +201,15 @@ int main(void) {
     put32(otto + 24, 0);
     if (CTFontManagerRegisterFontData("OttoTest", otto, sizeof(otto)) != 0)
         mb_fail("agent-f-ct-realtext", 21);
-    if (mb_cg_last_error()[0] == 0) mb_fail("agent-f-ct-realtext", 22);
+    if (!mb_cg_has_error()) mb_fail("agent-f-ct-realtext", 22);
 
     CGFloat size24 = 24.0;
     CTFontRef dj = CTFontCreateWithNameAndSize("DejaVu Sans", &size24);
     if (dj) {
         if (CTFontGetGlyphForChar(dj, 'H') == 0)
             mb_fail("agent-f-ct-realtext", 23);
-        unsigned char dfb[64 * 64 * 4];
-        af_zero(dfb, sizeof(dfb));
+        unsigned char *dfb = g_dfb;
+        af_zero(dfb, sizeof(g_dfb));
         CGContextRef dctx = CGContextCreateWithBitmap(64, 64, 256, dfb);
         if (!dctx) mb_fail("agent-f-ct-realtext", 24);
         CGColorComponents white = { 1.0, 1.0, 1.0, 1.0 };
