@@ -1,0 +1,44 @@
+name: Agent H Foundation I/O
+
+on:
+  push:
+    branches: [feat/agent-h-foundation-io]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-h-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  agent-h-foundation-io:
+    name: Agent H Foundation I/O + serialization
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install clang, lld, X11/Xvfb and shell tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            make python3 gcc clang lld llvm libx11-dev xvfb x11-utils
+      - name: Apply agent H registration
+        run: python3 tests/programs/agent-h/apply_registration.py
+      - name: Build mb-loader (Makefile wildcard check)
+        run: make
+      - name: Build AppKit TestApp.app
+        run: bash tests/programs/agent-d/build-test-app.sh
+      - name: Start Xvfb display :99
+        run: |
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >xvfb.log 2>&1 &
+          echo $! > xvfb.pid
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          echo "MB_APPKIT_TESTS=1" >> "$GITHUB_ENV"
+          for i in $(seq 1 50); do
+            xdpyinfo -display :99 >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          xdpyinfo -display :99 >/dev/null || { cat xvfb.log; exit 1; }
+      - name: Run full regression suite
+        run: bash tests/run.sh
