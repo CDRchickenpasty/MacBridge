@@ -840,16 +840,20 @@ def main():
         compat_objc_block,
         "COMPATIBILITY.md agent D ObjC Cocoa table",
     )
-    replace_once(
-        p("CHANGELOG.md"),
-        "## 0.3.6 (in development)\n\n",
-        "## 0.3.6 (in development)\n\n"
+    changelog_d_entry = (
         "- CoreFoundation subset, AppKit subset + X11/Xvfb backend, and `.app` bundle\n"
         "  loader (agent D): CFString/CFArray/CFDictionary/CFRunLoop/CFBundle/bplist00,\n"
         "  NSApplication/NSWindow/NSView/NSTextField/NSResponder/NSEvent, TestApp\n"
         "  probe + `tests/programs/agent-d/build-test-app.sh`; validated under Xvfb\n"
         "  on the PR #7 verified base; registration is an idempotent script in\n"
-        "  `tests/programs/agent-d/apply_registration.py`.\n",
+        "  `tests/programs/agent-d/apply_registration.py`.\n"
+        "\n"
+    )
+    insert_once(
+        p("CHANGELOG.md"),
+        "- CoreFoundation subset, AppKit subset + X11/Xvfb backend, and `.app`",
+        "## 0.3.5 (in development)\n",
+        changelog_d_entry,
         "CHANGELOG.md agent D entry",
     )
     changelog_objc_block = (
