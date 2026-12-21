@@ -1,9 +1,12 @@
 # Agent E design — libdispatch / GCD core and NSOperationQueue (T2)
 
-Base: `main` `045fc0d` (branch `feat/agent-e-libdispatch`).  This document is
-the design record for the `libdispatch` milestone.  T4/T5 wait for the owner's
-sign-off on the DE-E1..DE-E5 scope decisions below; T1/T3 (inventory and the
-public header contract) are published early.
+Base: `main` `045fc0d`.  This document is the design record for the
+`libdispatch` milestone.  The owner signed off on the recommended DE-E1..DE-E5
+scope decisions (hybrid queues; caller-thread `dispatch_main` + pump hook;
+`__has_include("mb_blocks.h")` block guard with always-working `_f` variants;
+timer source only; the listed minimal NSOperationQueue API with subclassing
+deferred), and T1..T7 were implemented and validated on the branch's
+branch-local CI run (see section 7).
 
 ## 1. Scope
 
@@ -238,27 +241,41 @@ anchored idempotent edits:
   `&ctx`) fails loudly with one diagnostic line and returns without running
   the guest block; tests would show a missing marker.
 
-## 7. Verification plan
+## 7. Verification results
 
 Guest ARM64 binaries compiled by `tests/programs/agent-e/run-agent-e.sh` with
 clang + ld64.lld (same flags as agent C plus `-fblocks`), run through
 `mb-loader` twice (`MB_JIT=0` and `MB_JIT=1`):
 
 - `agent-e-dispatch-serial` — FIFO order for `_f` (and block when available)
-- `agent-e-dispatch-concurrent` — parallel execution (elapsed time bound) and
-  completion via group wait
+- `agent-e-dispatch-concurrent` — parallel execution (peak active count >= 2)
+  and completion via group wait
 - `agent-e-dispatch-sync-after` — `dispatch_sync` from another queue and
   `dispatch_after` timing
 - `agent-e-dispatch-once` — exactly one execution across guest threads
-- `agent-e-dispatch-apply` — all indices run, parallel progress
+- `agent-e-dispatch-apply` — all indices run, parallel peak >= 2
 - `agent-e-dispatch-semaphore-group` — semaphore count + group wait/notify
 - `agent-e-dispatch-timer` — timer fires multiple times, cancel stops it
-- `agent-e-dispatch-main` — main queue drained by `dispatch_main`
-- `agent-e-operation-queue` — NSOperationQueue addOperationWithBlock/add/wait
-- `agent-e-registration`? (script only)
+- `agent-e-dispatch-main` — main queue drained by `dispatch_main` and the
+  exported pump hook
+- `agent-e-operation-queue` — NSOperationQueue addOperation:/wait (and the
+  block variants when libclosure is present)
 
-Each test prints `OK <name>` plus a block attribution line; the runner emits
-`RESULT <name> PASS|FAIL interp=<rc> jit=<rc> eq=yes|no marker=yes|no` and a
-digest line like agent C.  The registration script is checked with
-`--check`, apply, `--check` (no `would patch`), and a second apply (no
-`patched`).  Fresh-base registration is run by CI.
+Each test prints `OK <name>` plus an `ATTRIB <name> blocks=present|absent`
+line; the runner emits `RESULT <name> PASS|FAIL interp=<rc> jit=<rc> eq=yes|no
+marker=yes|no`.  The registration script is checked with `--check`, apply,
+`--check` (no `would patch`), and a second apply (no `patched`).
+
+Measured branch-local result: 190 checks / 0 fail / 0 skip and 70
+`PASS.*JIT differential` comparisons on the shared checkout branch, whose
+base also carries in-flight agent-f commits (base 154/52; on a clean
+`045fc0d` the expected total is 157+36 = 193 checks and 53+18 = 71
+comparisons).  Every test passed in interpreter and JIT mode with equal
+output; `Blocks: absent` is reported in `build/agent-e.log` and in each test's
+`ATTRIB` line, so this run validates the `_f` variants only and makes no
+block claim.  The block variants are compiled behind
+`__has_include("mb_blocks.h")` and attribute `blocks=present (block+_f
+variants)` once C-E's libclosure header is merged.  The registration script
+also compiles the agent C `objc_msgsend_stub.S` for the ObjC NSOperationQueue
+test.  The temporary branch-only validation workflow is gated to the agent E
+branch names (not main/PR).

@@ -42,9 +42,14 @@ Requests:
      COMPATIBILITY.md section (marker checked).
 
 No existing Foundation file, A/B/C/D file or ci.yml is edited here.  The
-ci.yml clang-arm64 count check needs the coordinator's new baseline
-(157 + 36 checks = 193, 53 + 18 comparisons = 71 for this branch) because
-both the manifest loop and the agent E hook count the nine tests.
+ci.yml clang-arm64 count check needs the coordinator's new baseline:
+on main 045fc0d the agent E additions are +36 checks (9 manifest
+run_output + 9 manifest run_diff + 18 hook PASS lines) and +18
+comparisons (9 manifest run_diff + 9 hook JIT differentials), i.e.
+157+36 = 193 checks and 53+18 = 71 comparisons.  The shared checkout
+branch used for branch-local validation also carried in-flight agent-f
+commits (base 154/52), where the measured result was 190/0/0 and 70
+comparisons.
 """
 import os
 import sys
