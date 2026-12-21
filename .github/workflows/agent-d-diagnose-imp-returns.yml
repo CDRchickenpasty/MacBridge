@@ -87,9 +87,12 @@ jobs:
           for a in a b c d; do python3 "tests/programs/agent-$a/apply_registration.py" . > "/tmp/apply-$a.log" 2>&1 || { echo "APPLY $a failed"; cat "/tmp/apply-$a.log"; }; done
           python3 tests/programs/agent-f/apply_registration.py . > /tmp/apply-f.log 2>&1 || { echo "APPLY f failed"; cat /tmp/apply-f.log; }
           bash tests/programs/agent-d/build-test-app.sh >/dev/null 2>&1
-          make >/dev/null 2>&1
+          make >/tmp/make-integ.log 2>&1
+          make1=$?
           bash tests/run.sh > /tmp/integ-f.log 2>&1 || true
           echo "=== INTEGRATED A/B/C/D/F ==="
+          echo "make rc=$make1"
+          tail -15 /tmp/make-integ.log
           grep -E '^Passed:|^FAIL:' /tmp/integ-f.log || true
           echo "=== imp-returns build log ==="
           cat build/agent-d-imp-returns-build.log 2>/dev/null || true
