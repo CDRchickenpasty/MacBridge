@@ -140,7 +140,12 @@ def main():
     # 4. src/arm64.c: include the unwinder header and publish the live CPU
     # state around mb_shim_call().  This is the only arm64.c edit and is
     # applied by the coordinator after the A-E arm64.c branches merge; the
-    # anchors are the byte-identical do_branch lines confirmed by agent A.
+    # include anchor is the byte-identical do_branch line confirmed by agent A
+    # and the call anchor starts at the mb_shim_call() test line, after
+    # `uint64_t ret = 0;`.  Agent C's registration inserts its weak
+    # mb_shim_enter(c->sp) block between those two lines, so this tail anchor
+    # composes with C's edit: the required registration order is A -> C -> G
+    # (C's anchor no longer matches once the call is rewritten here).
     replace_once(
         p("src", "arm64.c"),
         '#include "arm64.h"\n#include "shims.h"\n',
@@ -149,16 +154,12 @@ def main():
     )
     replace_once(
         p("src", "arm64.c"),
-        "    uint64_t args[6] = { c->x[0], c->x[1], c->x[2], c->x[3], c->x[4], c->x[5] };\n"
-        "    uint64_t ret = 0;\n"
         "    if (!mb_shim_call((void *)(uintptr_t)target, args, &ret)) {\n"
         '        a64_error(c, "branch to unmapped address 0x%llx (not guest code or a libSystem shim)",\n'
         "                  (unsigned long long)target);\n"
         "        return -1;\n"
         "    }\n"
         "    c->x[0] = mask_sf(ret, 1);\n",
-        "    uint64_t args[6] = { c->x[0], c->x[1], c->x[2], c->x[3], c->x[4], c->x[5] };\n"
-        "    uint64_t ret = 0;\n"
         "    mb_unwind_set_current((mb_unwind_state_t *)c);\n"
         "    int shim_ok = mb_shim_call((void *)(uintptr_t)target, args, &ret);\n"
         "    int unwind_redirect = mb_unwind_take_redirect();\n"

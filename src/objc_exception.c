@@ -25,6 +25,141 @@
 #include "mb_dyld.h"
 #include "shims.h"
 
+/* The loader build picks up src/objc_*.c through its wildcard while
+ * src/unwind.c is only added to the Makefile / tests/run.sh source lists by
+ * tests/programs/agent-g/apply_registration.py.  These weak definitions
+ * keep a tree where that registration has not been applied yet (this branch
+ * before registration, shared PR CI) linkable; the strong definitions in
+ * src/unwind.c win in every registered tree. */
+#if defined(__GNUC__) || defined(__clang__)
+#define MB_WEAK __attribute__((weak))
+#else
+#define MB_WEAK
+#endif
+
+MB_WEAK int mb_unwind_mem_read(uintptr_t addr, void *dst, size_t len) {
+    if (len == 0) return 1;
+    if (!addr || !dst) return 0;
+    memcpy(dst, (const void *)addr, len);
+    return 1;
+}
+
+MB_WEAK int mb_unwind_uleb_read(uintptr_t *p, uint64_t *out) {
+    if (!p) return 0;
+    uint64_t result = 0;
+    unsigned shift = 0;
+    for (int i = 0; i < 10; i++) {
+        uint8_t b = 0;
+        memcpy(&b, (const void *)(*p), 1);
+        (*p)++;
+        result |= (uint64_t)(b & 0x7f) << shift;
+        if (!(b & 0x80)) {
+            if (out) *out = result;
+            return 1;
+        }
+        shift += 7;
+    }
+    return 0;
+}
+
+MB_WEAK int mb_unwind_sleb_read(uintptr_t *p, int64_t *out) {
+    if (!p) return 0;
+    uint64_t result = 0;
+    unsigned shift = 0;
+    for (int i = 0; i < 10; i++) {
+        uint8_t b = 0;
+        memcpy(&b, (const void *)(*p), 1);
+        (*p)++;
+        result |= (uint64_t)(b & 0x7f) << shift;
+        shift += 7;
+        if (!(b & 0x80)) {
+            if (shift < 64 && (b & 0x40)) result |= ~(uint64_t)0 << shift;
+            if (out) *out = (int64_t)result;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+MB_WEAK int mb_unwind_encoded_read(uintptr_t *p, uint8_t enc, uintptr_t *out) {
+    if (!p) return 0;
+    if (enc == 0xff) {
+        if (out) *out = 0;
+        return 1;
+    }
+    uintptr_t field = *p;
+    uint64_t uval = 0;
+    int64_t sval = 0;
+    int is_signed = 0;
+    switch (enc & 0x0f) {
+    case 0x00: /* absptr */
+    case 0x04: /* udata8 */
+        memcpy(&uval, (const void *)(*p), 8);
+        *p += 8;
+        break;
+    case 0x0c: /* sdata8 */
+        memcpy(&sval, (const void *)(*p), 8);
+        is_signed = 1;
+        *p += 8;
+        break;
+    case 0x02: { /* udata2 */
+        uint16_t v = 0;
+        memcpy(&v, (const void *)(*p), 2);
+        *p += 2;
+        uval = v;
+        break;
+    }
+    case 0x0a: { /* sdata2 */
+        int16_t v = 0;
+        memcpy(&v, (const void *)(*p), 2);
+        *p += 2;
+        sval = v;
+        is_signed = 1;
+        break;
+    }
+    case 0x03: { /* udata4 */
+        uint32_t v = 0;
+        memcpy(&v, (const void *)(*p), 4);
+        *p += 4;
+        uval = v;
+        break;
+    }
+    case 0x0b: { /* sdata4 */
+        int32_t v = 0;
+        memcpy(&v, (const void *)(*p), 4);
+        *p += 4;
+        sval = v;
+        is_signed = 1;
+        break;
+    }
+    case 0x01: /* uleb128 */
+        if (!mb_unwind_uleb_read(p, &uval)) return 0;
+        break;
+    case 0x09: /* sleb128 */
+        if (!mb_unwind_sleb_read(p, &sval)) return 0;
+        is_signed = 1;
+        break;
+    default:
+        return 0;
+    }
+    uintptr_t result = is_signed ? (uintptr_t)sval : (uintptr_t)uval;
+    if (result) {
+        switch (enc & 0x70) {
+        case 0x00: break;
+        case 0x10: result += field; break; /* pcrel */
+        case 0x20: case 0x30: case 0x40: break; /* textrel/datarel/funcrel */
+        default: return 0;
+        }
+        if (enc & 0x80) {
+            uint64_t v = 0;
+            memcpy(&v, (const void *)result, 8);
+            result = (uintptr_t)v;
+        }
+    }
+    if (out) *out = result;
+    return 1;
+}
+
 /* Exception class tag for exceptions thrown by objc_exception_throw(). */
 #define MB_OBJC_EXC_CLASS 0x4d424f424a430001ULL
 

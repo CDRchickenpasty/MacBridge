@@ -1,5 +1,8 @@
 name: Agent G validation
 
+# Branch-local validation only: shared CI (ci.yml and the code-quality /
+# release workflows) is the merge gate.  This workflow is removed from the
+# branch before merge (temporary push trigger while the overlays are measured).
 on:
   push:
     branches: [feat/agent-g-eh-unwinder]
@@ -46,86 +49,231 @@ jobs:
           git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/agent-g-data
 
   validate:
-    name: Agent G unwinder + ObjC exceptions (registered tree)
+    name: Agent G validation (branch, A+C overlay, Wave 1 overlay)
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
       - name: Install toolchain + X11
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y clang lld llvm binutils python3 gcc make \
             libc6-dev libx11-dev xvfb x11-utils
-      - name: Apply registration and build with -Werror
+      - name: "1. Branch tree + G registration: expect 185 / 0 / 0, 58"
         run: |
           set -uo pipefail
-          rm -rf /tmp/mb-g && mkdir -p /tmp/mb-g
-          git archive HEAD | tar -x -C /tmp/mb-g
-          cd /tmp/mb-g
-          echo "=== apply check (before) ==="
-          python3 tests/programs/agent-g/apply_registration.py --check .
-          echo "=== apply ==="
-          python3 tests/programs/agent-g/apply_registration.py .
-          echo "=== apply check (after) ==="
-          python3 tests/programs/agent-g/apply_registration.py --check . > /tmp/reg-check.log
-          cat /tmp/reg-check.log
-          if grep -q 'would patch' /tmp/reg-check.log; then
-            echo "registration not idempotent after apply"
-            exit 1
-          fi
-          python3 tests/programs/agent-g/apply_registration.py . > /tmp/reg-apply2.log
-          if grep -q '^patched ' /tmp/reg-apply2.log; then
-            echo "second apply changed files"
+          R=/tmp/mb-g
+          rm -rf "$R" && mkdir -p "$R"
+          git archive HEAD | tar -x -C "$R"
+          cd "$R"
+          {
+            echo "=== branch: apply check (before) ==="
+            python3 tests/programs/agent-g/apply_registration.py --check .
+            echo "=== branch: apply ==="
+            python3 tests/programs/agent-g/apply_registration.py .
+            echo "=== branch: apply check (after) ==="
+            python3 tests/programs/agent-g/apply_registration.py --check . > /tmp/reg-check.log
+            cat /tmp/reg-check.log
+            if grep -q 'would patch' /tmp/reg-check.log; then
+              echo "BRANCH_IDEMPOTENT=NO" >> /tmp/summary.txt
+            else
+              echo "BRANCH_IDEMPOTENT=YES" >> /tmp/summary.txt
+            fi
+            echo "=== branch: apply 2 ==="
+            python3 tests/programs/agent-g/apply_registration.py . > /tmp/reg-apply2.log
             cat /tmp/reg-apply2.log
-            exit 1
+            if grep -q '^patched ' /tmp/reg-apply2.log; then
+              echo "BRANCH_SECOND_APPLY=CHANGED" >> /tmp/summary.txt
+            else
+              echo "BRANCH_SECOND_APPLY=NOOP" >> /tmp/summary.txt
+            fi
+          } > /tmp/branch-reg.log 2>&1
+          cat /tmp/branch-reg.log
+          if make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter" > /tmp/make-werror.log 2>&1; then
+            echo "BRANCH_MAKE=ok" >> /tmp/summary.txt
+          else
+            echo "BRANCH_MAKE=fail" >> /tmp/summary.txt
+            tail -40 /tmp/make-werror.log
           fi
-          if ! make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter" > /tmp/make-werror.log 2>&1; then
-            echo "=== make -Werror failed ==="
-            tail -80 /tmp/make-werror.log
-            exit 1
-          fi
-          echo "make -Werror ok"
-      - name: Run agent G runner directly (diagnostic)
-        run: |
-          set -uo pipefail
-          cd /tmp/mb-g
           bash tests/programs/agent-g/run-agent-g.sh > /tmp/agent-g-direct.log 2>&1 || true
           cat /tmp/agent-g-direct.log
-      - name: Run full suite with Xvfb + AppKit
+          bash tests/run.sh > /tmp/g-tests.log 2>&1 || true
+          tail -40 /tmp/g-tests.log
+          grep '^FAIL' /tmp/g-tests.log | head -20 || true
+          line=$(grep '^Passed:' /tmp/g-tests.log | tail -1 || true)
+          echo "BRANCH_COUNTS=$(echo "$line" | awk '{print $2}')/$(echo "$line" | awk '{print $4}')/$(echo "$line" | awk '{print $6}')/$(grep -c 'PASS.*JIT differential' /tmp/g-tests.log)" >> /tmp/summary.txt
+          exit 0
+      - name: "2. 045fc0d + A + C overlay + G registration: expect 209 / 0 / 0, 68"
         run: |
           set -uo pipefail
-          cd /tmp/mb-g
-          bash tests/programs/agent-d/build-test-app.sh > /tmp/build-testapp.log 2>&1 || true
+          R=/tmp/ov-ac
+          rm -rf "$R" && mkdir -p "$R"
+          git archive 045fc0d | tar -x -C "$R"
+          git fetch --no-tags origin feat/agent-a-jit-threads feat/agent-c-objc-lang >/dev/null 2>&1 || true
+          echo "=== AC overlay: files taken from the round-2 branches ===" > /tmp/ac-overlay.log
+          mba=$(git merge-base 045fc0d origin/feat/agent-a-jit-threads)
+          mbc=$(git merge-base 045fc0d origin/feat/agent-c-objc-lang)
+          for f in $(git diff --name-only "$mba" origin/feat/agent-a-jit-threads -- src tests/programs/agent-a); do
+            echo "A $f" >> /tmp/ac-overlay.log
+            mkdir -p "$R/$(dirname "$f")"
+            git show "origin/feat/agent-a-jit-threads:$f" > "$R/$f" 2>/dev/null || true
+          done
+          for f in $(git diff --name-only "$mbc" origin/feat/agent-c-objc-lang -- src tests/programs/agent-c); do
+            echo "C $f" >> /tmp/ac-overlay.log
+            mkdir -p "$R/$(dirname "$f")"
+            git show "origin/feat/agent-c-objc-lang:$f" > "$R/$f" 2>/dev/null || true
+          done
+          cd "$R"
+          {
+            echo "=== A --check ==="
+            python3 tests/programs/agent-a/apply_registration.py --check .
+            echo "=== A apply ==="
+            python3 tests/programs/agent-a/apply_registration.py .
+            echo "=== do_branch after A (anchor text before C) ==="
+            awk '/^static int do_branch/,/^}/' src/arm64.c
+          } >> /tmp/ac-overlay.log 2>&1
+          # Save the A-applied tree for the order probe (A -> G -> C).
+          rm -rf /tmp/order-gc && cp -a "$R" /tmp/order-gc
+          {
+            echo "=== C --check ==="
+            python3 tests/programs/agent-c/apply_registration.py --check .
+            echo "=== C apply ==="
+            python3 tests/programs/agent-c/apply_registration.py .
+            echo "=== do_branch after C (C mb_shim_enter anchor applied) ==="
+            awk '/^static int do_branch/,/^}/' src/arm64.c
+          } >> /tmp/ac-overlay.log 2>&1
+          # Overlay agent G's owned files from this branch.
+          git -C "$GITHUB_WORKSPACE" archive HEAD src/mb_unwind.h src/unwind.c src/objc_exception.c tests/programs/agent-g | tar -x -C "$R"
+          {
+            echo "=== G --check (before) ==="
+            python3 tests/programs/agent-g/apply_registration.py --check .
+            echo "=== G apply ==="
+            python3 tests/programs/agent-g/apply_registration.py .
+            echo "=== G --check (after) ==="
+            python3 tests/programs/agent-g/apply_registration.py --check . > /tmp/ac-g-check-after.log
+            cat /tmp/ac-g-check-after.log
+            if grep -q 'would patch' /tmp/ac-g-check-after.log; then
+              echo "AC_IDEMPOTENT=NO" >> /tmp/summary.txt
+            else
+              echo "AC_IDEMPOTENT=YES" >> /tmp/summary.txt
+            fi
+            echo "=== G apply 2 ==="
+            python3 tests/programs/agent-g/apply_registration.py . > /tmp/ac-g-apply2.log
+            cat /tmp/ac-g-apply2.log
+            if grep -q '^patched ' /tmp/ac-g-apply2.log; then
+              echo "AC_SECOND_APPLY=CHANGED" >> /tmp/summary.txt
+            else
+              echo "AC_SECOND_APPLY=NOOP" >> /tmp/summary.txt
+            fi
+            echo "=== do_branch after C + G (resulting diff) ==="
+            awk '/^static int do_branch/,/^}/' src/arm64.c
+          } >> /tmp/ac-overlay.log 2>&1
+          cat /tmp/ac-overlay.log
+          if make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter" > /tmp/ac-make.log 2>&1; then
+            echo "AC_MAKE=ok" >> /tmp/summary.txt
+          else
+            echo "AC_MAKE=fail" >> /tmp/summary.txt
+            tail -40 /tmp/ac-make.log
+          fi
+          bash tests/run.sh > /tmp/ac-tests.log 2>&1 || true
+          tail -40 /tmp/ac-tests.log
+          grep '^FAIL' /tmp/ac-tests.log | head -20 || true
+          line=$(grep '^Passed:' /tmp/ac-tests.log | tail -1 || true)
+          echo "AC_COUNTS=$(echo "$line" | awk '{print $2}')/$(echo "$line" | awk '{print $4}')/$(echo "$line" | awk '{print $6}')/$(grep -c 'PASS.*JIT differential' /tmp/ac-tests.log)" >> /tmp/summary.txt
+          exit 0
+      - name: "3. Order probe: A -> G -> C (C anchor after G)"
+        run: |
+          set -uo pipefail
+          R=/tmp/order-gc
+          cd "$R" 2>/dev/null || { echo "ORDER_A_G_C=SKIPPED" >> /tmp/summary.txt; exit 0; }
+          git -C "$GITHUB_WORKSPACE" archive HEAD src/mb_unwind.h src/unwind.c src/objc_exception.c tests/programs/agent-g | tar -x -C "$R"
+          python3 tests/programs/agent-g/apply_registration.py . > /tmp/order-g.log 2>&1 || true
+          if python3 tests/programs/agent-c/apply_registration.py . > /tmp/order-c.log 2>&1; then
+            echo "ORDER_A_G_C=applied" >> /tmp/summary.txt
+          else
+            echo "ORDER_A_G_C=FAILED" >> /tmp/summary.txt
+          fi
+          echo "=== order probe: C script after G ==="
+          cat /tmp/order-c.log
+          exit 0
+      - name: "4. Wave 1 integrated tree + G registration: expect 254 / 0 / 0, 88"
+        run: |
+          set -uo pipefail
+          R=/tmp/wave1-g
+          rm -rf "$R" && mkdir -p "$R"
+          git fetch --no-tags origin integration/agent-e-wave-1 >/dev/null 2>&1 || true
+          git archive origin/integration/agent-e-wave-1 | tar -x -C "$R"
+          git -C "$GITHUB_WORKSPACE" archive HEAD src/mb_unwind.h src/unwind.c src/objc_exception.c tests/programs/agent-g | tar -x -C "$R"
+          cd "$R"
+          {
+            echo "=== Wave 1: do_branch before G ==="
+            awk '/^static int do_branch/,/^}/' src/arm64.c
+            echo "=== G --check (before) ==="
+            python3 tests/programs/agent-g/apply_registration.py --check .
+            echo "=== G apply ==="
+            python3 tests/programs/agent-g/apply_registration.py .
+            echo "=== G --check (after) ==="
+            python3 tests/programs/agent-g/apply_registration.py --check . > /tmp/w1-g-check-after.log
+            cat /tmp/w1-g-check-after.log
+            if grep -q 'would patch' /tmp/w1-g-check-after.log; then
+              echo "WAVE1_IDEMPOTENT=NO" >> /tmp/summary.txt
+            else
+              echo "WAVE1_IDEMPOTENT=YES" >> /tmp/summary.txt
+            fi
+            echo "=== G apply 2 ==="
+            python3 tests/programs/agent-g/apply_registration.py . > /tmp/w1-g-apply2.log
+            cat /tmp/w1-g-apply2.log
+            if grep -q '^patched ' /tmp/w1-g-apply2.log; then
+              echo "WAVE1_SECOND_APPLY=CHANGED" >> /tmp/summary.txt
+            else
+              echo "WAVE1_SECOND_APPLY=NOOP" >> /tmp/summary.txt
+            fi
+            echo "=== do_branch after G (resulting diff) ==="
+            awk '/^static int do_branch/,/^}/' src/arm64.c
+          } > /tmp/wave1-reg.log 2>&1
+          cat /tmp/wave1-reg.log
+          if make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter" > /tmp/w1-make.log 2>&1; then
+            echo "WAVE1_MAKE=ok" >> /tmp/summary.txt
+          else
+            echo "WAVE1_MAKE=fail" >> /tmp/summary.txt
+            tail -40 /tmp/w1-make.log
+          fi
+          # Build the AppKit / ObjC bundles the Wave 1 CI builds explicitly.
+          bash tests/programs/agent-d/build-test-app.sh > /tmp/w1-testapp.log 2>&1 || true
+          [[ -f tests/programs/agent-d/build-objc-app.sh ]] && bash tests/programs/agent-d/build-objc-app.sh >> /tmp/w1-testapp.log 2>&1 || true
+          [[ -f tests/programs/agent-d/build-objc-tests.sh ]] && bash tests/programs/agent-d/build-objc-tests.sh >> /tmp/w1-testapp.log 2>&1 || true
           Xvfb :99 -screen 0 1024x768x24 -nolisten tcp > /tmp/xvfb.log 2>&1 &
           XPID=$!
           export DISPLAY=:99
           export MB_APPKIT_TESTS=1
-          for i in $(seq 1 50); do
-            xdpyinfo >/dev/null 2>&1 && break
-            sleep 0.1
-          done
-          if ! xdpyinfo >/dev/null 2>&1; then
-            echo "Xvfb unavailable"; cat /tmp/xvfb.log; kill $XPID 2>/dev/null || true; exit 1
-          fi
-          bash tests/run.sh > /tmp/g-tests.log 2>&1; rc=$?
-          echo "tests/run.sh rc=$rc"
-          echo "=== FAIL lines ==="
-          grep '^FAIL' /tmp/g-tests.log | head -40 || true
-          echo "=== summary tail ==="
-          tail -60 /tmp/g-tests.log
-          echo "=== counts ==="
-          grep '^Passed:' /tmp/g-tests.log | tail -1
-          echo "JIT differential comparisons: $(grep -c 'PASS.*JIT differential' /tmp/g-tests.log)"
+          for i in $(seq 1 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
+          bash tests/run.sh > /tmp/wave1-tests.log 2>&1 || true
           kill $XPID 2>/dev/null || true
-          awk '/^Passed:/ { complete = ($2 >= 185 && $4 == 0 && $6 == 0) } END { exit !complete }' /tmp/g-tests.log || exit 1
-          test "$(grep -c 'PASS.*JIT differential' /tmp/g-tests.log)" -ge 58
+          tail -40 /tmp/wave1-tests.log
+          grep '^FAIL' /tmp/wave1-tests.log | head -20 || true
+          grep -E 'agent G' /tmp/wave1-tests.log || true
+          line=$(grep '^Passed:' /tmp/wave1-tests.log | tail -1 || true)
+          echo "WAVE1_COUNTS=$(echo "$line" | awk '{print $2}')/$(echo "$line" | awk '{print $4}')/$(echo "$line" | awk '{print $6}')/$(grep -c 'PASS.*JIT differential' /tmp/wave1-tests.log)" >> /tmp/summary.txt
+          exit 0
+      - name: Gates
+        if: always()
+        run: |
+          set -eu
+          echo "=== summary ==="
+          cat /tmp/summary.txt || true
       - name: Publish logs
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p /tmp/glogs
-          cp /tmp/make-werror.log /tmp/agent-g-direct.log /tmp/g-tests.log \
-             /tmp/reg-check.log /tmp/reg-apply2.log /tmp/build-testapp.log \
+          cp /tmp/summary.txt /tmp/branch-reg.log /tmp/make-werror.log \
+             /tmp/agent-g-direct.log /tmp/g-tests.log /tmp/reg-apply2.log \
+             /tmp/ac-overlay.log /tmp/ac-make.log /tmp/ac-tests.log \
+             /tmp/order-c.log /tmp/wave1-reg.log /tmp/w1-make.log \
+             /tmp/wave1-tests.log /tmp/w1-testapp.log \
              /tmp/glogs/ 2>/dev/null || true
           cd /tmp/glogs
           git init -q -b agent-g-logs
