@@ -506,6 +506,10 @@ fi
            "$HERE/src/thread.c" "$HERE/src/tls.c" "$HERE/src/mach_ipc.c" \
            "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \
            "$HERE"/src/cf/*.c "$HERE"/src/appkit/*.c \
+           "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \
+           "$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" \
+           "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \
+           "$HERE/src/ct/ct_glyphs.c" \
            "$HERE/src/app_bundle.c" -lm -lX11 \
            >"$BUILD/agent-d-imp-returns-build.log" 2>&1; then
         if timeout 10 "$BUILD/agent-d-imp-returns-test" >"$BUILD/agent-d-imp-returns.log" 2>&1; then

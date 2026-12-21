@@ -237,6 +237,18 @@ def main():
         '         -lm -lX11 2>"$BUILD/objc-bridge-build.log"; then\n',
         "tests/run.sh ObjC bridge host-check sources",
     )
+    replace_once(
+        p("tests", "run.sh"),
+        '           "$HERE"/src/cf/*.c "$HERE"/src/appkit/*.c \\\n'
+        '           "$HERE/src/app_bundle.c" -lm -lX11 \\\n',
+        '           "$HERE"/src/cf/*.c "$HERE"/src/appkit/*.c \\\n'
+        '           "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \\\n'
+        '           "$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" \\\n'
+        '           "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\\n'
+        '           "$HERE/src/ct/ct_glyphs.c" \\\n'
+        '           "$HERE/src/app_bundle.c" -lm -lX11 \\\n',
+        "tests/run.sh agent-D imp-returns host sources",
+    )
 
     host_block = """  # ---- agent F: CoreGraphics/software rasterizer + CoreText host checks
   if gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \\
