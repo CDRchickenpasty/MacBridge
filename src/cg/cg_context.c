@@ -41,7 +41,7 @@ static uint8_t *pixel_at(CGContextRef ctx, int x, int y) {
 static int rect_pixel_range(CGContextRef ctx, double x0, double y0,
                              double x1, double y1, int *ix0, int *ix1,
                              int *iy0, int *iy1) {
-    if (x0 != x0 || y0 != y0 || x1 != x1 || y1 != y1) return 0;
+    if (isnan(x0) || isnan(y0) || isnan(x1) || isnan(y1)) return 0;
     if (!(x1 > x0) || !(y1 > y0)) return 0;
     double w = (double)ctx->width;
     double h = (double)ctx->height;
@@ -188,7 +188,7 @@ void CGContextFillRect(CGContextRef ctx, const CGRect *rect) {
     double y0 = rect->origin.y;
     double w = rect->size.width;
     double h = rect->size.height;
-    if (w != w || h != h) return;
+    if (isnan(w) || isnan(h)) return;
     if (w < 0.0) { x0 += w; w = -w; }
     if (h < 0.0) { y0 += h; h = -h; }
     if (!(w > 0.0) || !(h > 0.0)) return;
@@ -208,7 +208,7 @@ void CGContextClearRect(CGContextRef ctx, const CGRect *rect) {
     double y0 = rect->origin.y;
     double w = rect->size.width;
     double h = rect->size.height;
-    if (w != w || h != h) return;
+    if (isnan(w) || isnan(h)) return;
     if (w < 0.0) { x0 += w; w = -w; }
     if (h < 0.0) { y0 += h; h = -h; }
     if (!(w > 0.0) || !(h > 0.0)) return;

@@ -31,6 +31,13 @@ jobs:
           ! grep -q 'would patch' /tmp/reg-check.log
           python3 tests/programs/agent-f/apply_registration.py . > /tmp/reg-apply2.log
           ! grep -q '^patched ' /tmp/reg-apply2.log
+      - name: Compile with -Werror (gcc and clang)
+        run: |
+          set -euo pipefail
+          make clean >/dev/null 2>&1 || true
+          make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"
+          make clean >/dev/null 2>&1 || true
+          make CC=clang CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"
       - name: Build AppKit TestApp.app and start Xvfb
         run: |
           bash tests/programs/agent-d/build-test-app.sh

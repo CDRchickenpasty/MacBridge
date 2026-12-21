@@ -82,7 +82,7 @@ static int path_ensure_open(mb_cg_path_t *path) {
 }
 
 static int point_finite(mb_cg_point_t p) {
-    return p.x == p.x && p.y == p.y && isfinite(p.x) && isfinite(p.y);
+    return isfinite(p.x) && isfinite(p.y);
 }
 
 /* ---------------------------------------------------------------- bezier flattening */
@@ -321,7 +321,7 @@ static void rasterize_edges(CGContextRef ctx, const mb_edge_t *edges,
             if (!crosses) continue;
             double xint = e->x0 + (yc - e->y0) * (e->x1 - e->x0) /
                                          (e->y1 - e->y0);
-            if (xint != xint) continue;
+            if (isnan(xint)) continue;
             cross[nc].x = xint;
             cross[nc].dir = (e->y1 > e->y0) ? 1 : -1;
             nc++;
@@ -413,7 +413,7 @@ void CGContextStrokeRect(CGContextRef ctx, const CGRect *rect) {
     double y0 = rect->origin.y;
     double w = rect->size.width;
     double h = rect->size.height;
-    if (w != w || h != h) return;
+    if (isnan(w) || isnan(h)) return;
     if (w < 0.0) { x0 += w; w = -w; }
     if (h < 0.0) { y0 += h; h = -h; }
     if (!(w > 0.0) || !(h > 0.0)) return;

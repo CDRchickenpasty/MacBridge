@@ -5,6 +5,7 @@
 #define MB_CT_IMPL 1
 #include "../mb_ct.h"
 
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -49,7 +50,7 @@ CTFontRef CTFontCreateWithName(const char *name, const CGFloat *size) {
         return NULL;
     }
     double pts = 7.0;
-    if (size && *size > 0.0 && *size == *size) pts = *size;
+    if (size && *size > 0.0 && !isnan(*size)) pts = *size;
     if (pts > 448.0) pts = 448.0;          /* 64 * 7: max scale */
     int scale = (int)(pts / 7.0);
     if (scale < 1) scale = 1;

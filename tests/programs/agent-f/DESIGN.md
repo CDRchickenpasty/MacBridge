@@ -271,12 +271,12 @@ Owned source/headers:
 | File | Lines | Role |
 |---|---:|---|
 | `src/mb_cg.h` | 260 | CG contracts, geometry/color types, present hook, shim table declarations |
-| `src/mb_ct.h` | 96 | CT contracts, CGFont/CTFont/CTLine, shim table declarations |
-| `src/cg/cg_context.c` | 314 | context lifecycle/state, rect fill/clear, alpha blend, present hook, CG shim dispatch |
-| `src/cg/cg_path.c` | 437 | path API, bezier flatten, scanline fill, round stroke expansion, rect stroke |
+| `src/mb_ct.h` | 103 | CT contracts, CGFont/CTFont/CTLine, shim table declarations |
+| `src/cg/cg_context.c` | 315 | context lifecycle/state, rect fill/clear, alpha blend, present hook, CG shim dispatch |
+| `src/cg/cg_path.c` | 438 | path API, bezier flatten, scanline fill, round stroke expansion, rect stroke |
 | `src/cg/cg_color.c` | 33 | `CGColor` create/release and color setters |
 | `src/cg/cg_image.c` | 117 | `CGImage` copy/release and nearest-neighbor draw |
-| `src/ct/ct_font.c` | 120 | CGFont/CTFont and CT shim dispatch |
+| `src/ct/ct_font.c` | 122 | CGFont/CTFont and CT shim dispatch |
 | `src/ct/ct_line.c` | 119 | UTF-8 decode, CTLine draw and typographic bounds |
 | `src/ct/ct_glyphs.c` | 71 | own 5x7 ASCII bitmap glyph table |
 
