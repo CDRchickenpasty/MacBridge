@@ -1,0 +1,70 @@
+name: Agent F Wave 3 (branch validation)
+on:
+  push:
+    branches: [feat/agent-f-wave3-cg-ct]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install toolchain and DejaVu font
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y make python3 gcc clang lld llvm libx11-dev xvfb x11-utils fonts-dejavu-core
+      - name: Apply registration and check idempotence
+        run: |
+          set -euo pipefail
+          python3 tests/programs/agent-f/apply_registration.py --check . | tee reg-check1.log
+          if grep -q '^would patch' reg-check1.log; then :; fi
+          python3 tests/programs/agent-f/apply_registration.py . | tee reg-apply1.log
+          python3 tests/programs/agent-f/apply_registration.py --check . | tee reg-check2.log
+          if grep -q '^would patch' reg-check2.log; then echo "not idempotent"; exit 1; fi
+          python3 tests/programs/agent-f/apply_registration.py . > reg-apply2.log
+          if grep -q '^patched ' reg-apply2.log; then echo "second apply changed files"; exit 1; fi
+      - name: Warning-clean builds (gcc and clang)
+        run: |
+          set -euo pipefail
+          rm -rf build
+          make CC=gcc CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter -Werror"
+          make clean
+          make CC=clang CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter -Werror"
+          gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Werror \
+            -o build/cg-host-test tests/programs/agent-f/cg_host_test.c \
+            src/cg/cg_context.c src/cg/cg_path.c src/cg/cg_path_obj.c \
+            src/cg/cg_color.c src/cg/cg_image.c src/cg/cg_gradient.c \
+            src/ct/ct_font.c src/ct/ct_line.c src/ct/ct_glyphs.c \
+            src/ct/ct_truetype.c src/ct/ct_attributed.c \
+            src/ct/ct_framesetter.c -lm
+          ./build/cg-host-test
+      - name: Run full suite (gcc + clang)
+        run: |
+          set -euo pipefail
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >xvfb.log 2>&1 &
+          echo $! > xvfb.pid
+          export DISPLAY=:99
+          export MB_APPKIT_TESTS=1
+          for i in $(seq 1 50); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 0.1; done
+          DEJAVU=$(ls /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf | head -1)
+          export MB_FONT_PATH="$DEJAVU"
+          rm -rf build
+          bash tests/run.sh 2>&1 | tee suite-gcc.log
+          tail -n 40 suite-gcc.log
+          rm -rf build
+          CC=clang CLANG=clang bash tests/run.sh 2>&1 | tee suite-clang.log
+          tail -n 40 suite-clang.log
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: agent-f-wave3-logs
+          path: |
+            reg-*.log
+            suite-*.log
+            build/cg-host*.log
+            xvfb.log
+          retention-days: 14
