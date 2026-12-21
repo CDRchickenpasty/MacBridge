@@ -32,6 +32,8 @@ jobs:
             echo "-- check (after second) --" >> wave1-registration.log
             python3 "$script" --check . 2>&1 | tee -a wave1-registration.log
           done
+          git diff -- .github/workflows/ci.yml > wave1-ci.diff
+          git checkout -- .github/workflows/ci.yml
           git config user.name "MacBridge CI"
           git config user.email "actions@github.com"
           git add -A
