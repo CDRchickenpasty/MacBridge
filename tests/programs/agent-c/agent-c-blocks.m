@@ -53,10 +53,12 @@ int main(void) {
     if (g_global(4) != 12) FAIL(3);
     long live_g = mb_objc_live_object_count();
 
-    /* stack block literal copied by ARC's objc_retainBlock (stack -> heap);
-     * _Block_copy on the heap block retains and _Block_release balances */
+    /* stack block literal (captures bias, so it is not a global block)
+     * copied by ARC's objc_retainBlock (stack -> heap); _Block_copy on the
+     * heap block retains and _Block_release balances */
     {
-        int (^rawcopy)(int) = ^(int x) { return x + 3; };
+        int bias = 3;
+        int (^rawcopy)(int) = ^(int x) { return x + bias; };
         if (rawcopy(5) != 8) FAIL(4);
         long live_r = mb_objc_live_object_count();
         if (live_r != 1) {
