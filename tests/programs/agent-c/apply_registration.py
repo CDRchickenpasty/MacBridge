@@ -398,8 +398,9 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
     )
 
     # 6. ROADMAP.md: milestone 5 status + next work item.
-    replace_once(
+    replace_once_marker(
         p("ROADMAP.md"),
+        "| 5 | Basic Objective-C Foundation app | in development |",
         "| 5 | Basic Objective-C Foundation app | planned | ObjC runtime + "
         "Foundation; evaluate GNUstep / Darling |\n",
         "| 5 | Basic Objective-C Foundation app | in development | ObjC runtime "
@@ -408,8 +409,10 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
         "NSLog; `tests/programs/agent-c/`) |\n",
         "ROADMAP.md milestone 5 row",
     )
-    replace_once(
+    replace_once_marker(
         p("ROADMAP.md"),
+        "5. ObjC runtime + minimal Foundation in-tree (from-scratch, no "
+        "upstream)",
         "5. ObjC runtime and Foundation planning; pick reusable upstreams.\n",
         "5. ObjC runtime + minimal Foundation in-tree (from-scratch, no "
         "upstream); remaining: protocols, associated objects, blocks, `@throw` "
