@@ -50,7 +50,7 @@ debug_dump() {
   if [[ $show_interp == 1 ]]; then
     dbg=$(MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$bin" 2>&1 |
           grep -E 'objc: send|objc: super2|objc: methods|objc: load|objc: category|objcdbg|nslogdbg|nsstrdbg|nsfmtdbg|faulting|unimplemented|mb-loader: arm64' |
-          head -14)
+          tail -n 30)
     out_tail=$(MB_JIT=0 "$LOADER" "$bin" 2>&1 | tail -2)
   fi
   if [[ -n "$dbg" ]]; then

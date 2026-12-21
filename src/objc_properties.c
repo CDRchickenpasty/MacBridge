@@ -163,7 +163,9 @@ void **class_copyPropertyList(void *cls_v, unsigned int *out_count) {
     const void *pl = ro ? ro->baseProperties : NULL;
     uint32_t es = 0, count = 0;
     if (mb_prop_list(pl, &es, &count) != 0 || count == 0) return NULL;
-    void **arr = (void **)malloc((size_t)count * sizeof(void *));
+    /* The returned array is read (and freed) by guest code, so it lives in
+     * the guest arena; the shim free() skips arena pointers. */
+    void **arr = (void **)mb_objc_guest_alloc((size_t)count * sizeof(void *));
     if (!arr) return NULL;
     unsigned int n = 0;
     for (uint32_t i = 0; i < count; i++) {

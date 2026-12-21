@@ -18,6 +18,7 @@ otherwise the script fails loudly.
 | `src/main.c` | `ctx.lookup_shim = mb_shim_lookup;` | `ctx.lookup_shim = lookup_shim;` |
 | `src/main.c` | `mb_shims_init();` + `mb_shims_set_args(...)` | call `mb_objc_bootstrap(&image)` before shims init (returns error → exit code mapping) |
 | `src/shims.c` | end of `mb_shim_call` (after `g_shims` loop, `return 0;`) | fall back to `mb_objc_shim_call(fn, args, ret)` |
+| `src/shims.c` | `static void shim_free(void *p) { free(p); }` | skip guest-arena pointers via `mb_objc_guest_ptr(p)` (class_copyPropertyList arrays live in the guest arena so guest code can read them) |
 | `src/arm64.c` | `uint64_t ret = 0;` + `if (!mb_shim_call(...)) {` in `do_branch` | insert a weak `mb_shim_enter(c->sp)` call before the shim call so direct `_NSLog` calls read stack-passed varargs (marker-based; no decoder/syscall changes) |
 
 `tests/run.sh` anchor contexts (agent C hook is the comment line

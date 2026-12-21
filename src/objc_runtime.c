@@ -576,6 +576,11 @@ void *mb_objc_guest_alloc(size_t n) {
     return calloc(1, n);
 }
 
+int mb_objc_guest_ptr(const void *p) {
+    uintptr_t a = (uintptr_t)p;
+    return g_arena_lo && a >= g_arena_lo && a < g_arena_hi;
+}
+
 void mb_objc_debug_dump(void) {
     for (size_t i = 0; i < g_ninfos; i++) {
         mb_class_info_t *info = g_infos[i];

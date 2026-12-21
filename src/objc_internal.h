@@ -247,6 +247,8 @@ void mb_objc_host_call_void(void *imp, void *self, void *sel);
 void *mb_objc_get_args_snapshot(void);
 long mb_objc_refcount(void *obj);
 void *mb_objc_guest_alloc(size_t n);
+/* 1 when p lies in the guest bump arena (host free must skip it). */
+int mb_objc_guest_ptr(const void *p);
 void mb_objc_debug_dump(void);
 /* Retain an object whose refcount is still positive while mb_objc_lock()
  * is held (used by objc_loadWeakRetained so a concurrent last release

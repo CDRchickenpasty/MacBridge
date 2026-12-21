@@ -289,6 +289,19 @@ def main():
         "src/arm64.c do_branch caller SP hook",
     )
 
+    # 4c. src/shims.c: do not host-free pointers from the guest ObjC arena
+    # (class_copyPropertyList arrays live there so guest code can read them).
+    replace_once(
+        p("src", "shims.c"),
+        "static void shim_free(void *p) { free(p); }\n",
+        "static void shim_free(void *p) {\n"
+        "    extern int mb_objc_guest_ptr(const void *p);\n"
+        "    if (!p || mb_objc_guest_ptr(p)) return;\n"
+        "    free(p);\n"
+        "}\n",
+        "src/shims.c shim_free guest arena",
+    )
+
     # 5. ARCHITECTURE.md: Objective-C runtime + Foundation module section.
     arch_block = """## Objective-C runtime and minimal Foundation (agent C)
 

@@ -20,16 +20,25 @@ static volatile int g_hits;
 static volatile int g_nulls;
 static void *g_wslot;
 
+/* Counter updates are serialised with g_mutex so a lost update cannot make
+ * the hit/null totals flaky (the weak table itself is protected by the
+ * runtime mutex). */
+static void wc_add(volatile int *p) {
+    pthread_mutex_lock(&g_mutex);
+    *p = *p + 1;
+    pthread_mutex_unlock(&g_mutex);
+}
+
 /* One load/store/load/destroy/release round; returns 1 on a non-nil weak
  * load and 0 when the weak slot is already nil (after the release). */
 static int wc_one_round(void) {
     void *p = objc_loadWeakRetained(&g_wslot);
     if (!p) return 0;
-    g_hits = g_hits + 1;
+    wc_add(&g_hits);
     void *slot = 0;
     objc_storeWeak(&slot, p);
     void *q = objc_loadWeakRetained(&slot);
-    if (!q || q != p) g_errors = g_errors + 1;
+    if (!q || q != p) wc_add(&g_errors);
     if (q) objc_release(q);
     objc_destroyWeak(&slot);
     objc_release(p);
@@ -46,7 +55,7 @@ static void *wc_worker(void *arg) {
 
     /* phase 1: the main thread keeps the object alive */
     for (int i = 0; i < 100; i++)
-        if (!wc_one_round()) g_errors = g_errors + 1;
+        if (!wc_one_round()) wc_add(&g_errors);
 
     pthread_mutex_lock(&g_mutex);
     g_phase1_done = g_phase1_done + 1;
@@ -56,7 +65,7 @@ static void *wc_worker(void *arg) {
 
     /* phase 2: runs concurrently with the main thread's release */
     for (int i = 0; i < 2000; i++)
-        if (!wc_one_round()) g_nulls = g_nulls + 1;
+        if (!wc_one_round()) wc_add(&g_nulls);
 
     pthread_mutex_lock(&g_mutex);
     while (g_phase < 3) pthread_cond_wait(&g_cond, &g_mutex);
@@ -66,10 +75,10 @@ static void *wc_worker(void *arg) {
     for (int i = 0; i < 50; i++) {
         void *p = objc_loadWeakRetained(&g_wslot);
         if (p) {
-            g_errors = g_errors + 1;
+            wc_add(&g_errors);
             objc_release(p);
         } else {
-            g_nulls = g_nulls + 1;
+            wc_add(&g_nulls);
         }
     }
 
@@ -81,10 +90,10 @@ static void *wc_worker(void *arg) {
 }
 
 int wc_main(void) {
-    int ok = 1;
+    int ok = 1, fail = 0;
     @autoreleasepool {
-        if (pthread_mutex_init(&g_mutex, 0) != 0) ok = 0;
-        if (pthread_cond_init(&g_cond, 0) != 0) ok = 0;
+        if (pthread_mutex_init(&g_mutex, 0) != 0) { ok = 0; if (!fail) fail = 1; }
+        if (pthread_cond_init(&g_cond, 0) != 0) { ok = 0; if (!fail) fail = 2; }
         g_phase = 0;
         g_started = 0;
         g_phase1_done = 0;
@@ -100,7 +109,7 @@ int wc_main(void) {
         int cr = 0;
         for (int i = 0; i < 3; i++)
             cr += pthread_create(&t[i], 0, wc_worker, 0);
-        if (cr != 0) ok = 0;
+        if (cr != 0) { ok = 0; if (!fail) fail = 3; }
 
         pthread_mutex_lock(&g_mutex);
         g_phase = 1;
@@ -124,29 +133,31 @@ int wc_main(void) {
 
         for (int i = 0; i < 3; i++) {
             void *rv = 0;
-            if (pthread_join(t[i], &rv) != 0) ok = 0;
+            if (pthread_join(t[i], &rv) != 0) { ok = 0; if (!fail) fail = 4; }
         }
 
         void *after = objc_loadWeakRetained(&g_wslot);
         if (after) {
-            ok = 0;
+            ok = 0; if (!fail) fail = 5;
             objc_release(after);
         }
         objc_destroyWeak(&g_wslot);
 
-        if (g_started != 3 || g_done != 3) ok = 0;
-        if (g_phase1_done != 3) ok = 0;
-        if (g_errors != 0) ok = 0;
-        if (g_hits < 300) ok = 0;
-        if (g_nulls < 150) ok = 0;
+        if (g_started != 3) { ok = 0; if (!fail) fail = 6; }
+        if (g_done != 3) { ok = 0; if (!fail) fail = 7; }
+        if (g_phase1_done != 3) { ok = 0; if (!fail) fail = 8; }
+        if (g_errors != 0) { ok = 0; if (!fail) fail = 9; }
+        if (g_hits < 300) { ok = 0; if (!fail) fail = 10; }
+        if (g_nulls < 150) { ok = 0; if (!fail) fail = 11; }
     }
     [NSObject class];
     long live = mb_objc_live_object_count();
-    long bal = mb_objc_balance_error_count();
-    if (ok && live == 0 && bal == 0)
+    if (live != 0) { ok = 0; if (!fail) fail = 12; }
+    if (mb_objc_balance_error_count() != 0) { ok = 0; if (!fail) fail = 13; }
+    if (ok)
         mb_puts("OK objc-weak-concurrent\n");
     else
-        mb_fail("objc-weak-concurrent", 1);
+        mb_fail("objc-weak-concurrent", fail ? fail : 99);
     return 0;
 }
 
