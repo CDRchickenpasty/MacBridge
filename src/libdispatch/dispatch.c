@@ -1625,6 +1625,7 @@ static const mb_dq_sym_t g_dq_syms[] = {
     DF("_dispatch_main", mb_dispatch_main),
     DF("_dispatch_time", mb_dispatch_time),
     DF("_dispatch_walltime", mb_dispatch_walltime),
+    DF("_mb_dispatch_main_queue_pump", mb_dispatch_main_queue_pump),
     DF("_mb_dispatch_test_queue_count", mb_dispatch_test_queue_count),
     DF("_mb_dispatch_test_nsop_completed", mb_dispatch_test_nsop_completed),
     DF("_mb_dispatch_test_nsopqueue_count", mb_dispatch_test_nsopqueue_count),
