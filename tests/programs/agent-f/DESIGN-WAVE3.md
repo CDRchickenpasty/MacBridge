@@ -138,7 +138,7 @@ RAX only.
 
 | C export | Mach-O import | Purpose |
 |---|---|---|
-| `CGBitmapContextCreate` | `_CGBitmapContextCreate` | offscreen owned/borrowed bitmap context |
+| `CGBitmapContextCreate` | `_CGBitmapContextCreate` | offscreen owned/borrowed bitmap context (six pointer-form words; device RGB implicit) |
 | `CGBitmapContextCreateImage` | `_CGBitmapContextCreateImage` | snapshot CGImage copy |
 | `CGContextSaveGState` / `CGContextRestoreGState` | `_...` | full graphics state stack |
 | `CGContextTranslateCTM` / `ScaleCTM` / `RotateCTM` / `ConcatCTM` / `GetCTM` | `_...` | affine CTM (pointers) |
@@ -355,9 +355,9 @@ from the current files, not guessed.)
 
 | File | Lines | Role |
 |---|---:|---|
-| `src/mb_cg.h` | 620 | CG contracts, affine/geometry types, context/state/path/color/space/gradient/image/present-hook declarations, internal structs |
+| `src/mb_cg.h` | 623 | CG contracts, affine/geometry types, context/state/path/color/space/gradient/image/present-hook declarations, internal structs |
 | `src/mb_ct.h` | 295 | CT contracts, real-font/attributed/framesetter declarations, internal structs/outline types |
-| `src/cg/cg_context.c` | 814 | context lifecycle, state stack, CTM, clip-mask storage, blend modes, rect fill/clear, offscreen create, error state, present hook, CG shim table |
+| `src/cg/cg_context.c` | 819 | context lifecycle, state stack, CTM, clip-mask storage, blend modes, rect fill/clear, offscreen create, error state, present hook, CG shim table |
 | `src/cg/cg_path.c` | 1016 | path storage/helpers, context path API, cubic flattening, binary scanline fill, AA coverage, clip paths, caps/joins/miter/dash stroke, rect stroke |
 | `src/cg/cg_path_obj.c` | 146 | retained CGPath object API and bounding box |
 | `src/cg/cg_color.c` | 124 | RGB/gray CGColor objects and color spaces |
@@ -369,18 +369,18 @@ from the current files, not guessed.)
 | `src/ct/ct_truetype.c` | 939 | TrueType glyf/cmap/metrics/name parser and outline extraction |
 | `src/ct/ct_attributed.c` | 174 | minimal attributed scalar cells/runs |
 | `src/ct/ct_framesetter.c` | 185 | CTFramesetter/CTFrame greedy wrap, layout, draw |
-| `tests/programs/agent-f/cg_host_test.c` | 1293 | host pixel assertions for all of the above + synthetic TTF + DejaVu |
-| `tests/programs/agent-f/agent-f-cg-path.c` | — | guest: offscreen/snapshot/CGPath/blend/gray/save |
-| `tests/programs/agent-f/agent-f-cg-dash.c` | — | guest: caps/joins/miter/bevel/dash/phase |
-| `tests/programs/agent-f/agent-f-cg-clip.c` | — | guest: clip rect/path/save/ClipToRect |
-| `tests/programs/agent-f/agent-f-cg-ctm.c` | — | guest: translate/scale/GetCTM/Concat/rotation |
-| `tests/programs/agent-f/agent-f-cg-gradient-linear.c` | — | guest: linear gradient stops/options/alpha |
-| `tests/programs/agent-f/agent-f-cg-gradient-radial.c` | — | guest: coaxial radial gradient/options/clamp |
-| `tests/programs/agent-f/agent-f-cg-byvalue.c` | — | guest: by-value inline transforms/points/rects |
-| `tests/programs/agent-f/agent-f-ct-attributed.c` | — | guest: attributed runs/color/underline/font scale |
-| `tests/programs/agent-f/agent-f-ct-framesetter.c` | — | guest: greedy wrap/origins/vertical clip/copy |
-| `tests/programs/agent-f/agent-f-ct-realtext.c` | — | guest: synthetic TTF/composite/AA/CFF failure/DejaVu |
-| `tests/programs/agent-f/apply_registration.py` | 647 | idempotent shared-file registration (updated for Wave 3) |
+| `tests/programs/agent-f/cg_host_test.c` | 1304 | host pixel assertions for all of the above + synthetic TTF + DejaVu |
+| `tests/programs/agent-f/agent-f-cg-path.c` | 90 | guest: offscreen/snapshot/CGPath/blend/gray/save |
+| `tests/programs/agent-f/agent-f-cg-dash.c` | 87 | guest: caps/joins/miter/bevel/dash/phase |
+| `tests/programs/agent-f/agent-f-cg-clip.c` | 72 | guest: clip rect/path/save/ClipToRect |
+| `tests/programs/agent-f/agent-f-cg-ctm.c` | 72 | guest: translate/scale/GetCTM/Concat/rotation |
+| `tests/programs/agent-f/agent-f-cg-gradient-linear.c` | 79 | guest: linear gradient stops/options/alpha |
+| `tests/programs/agent-f/agent-f-cg-gradient-radial.c` | 63 | guest: coaxial radial gradient/options/clamp |
+| `tests/programs/agent-f/agent-f-cg-byvalue.c` | 78 | guest: by-value inline transforms |
+| `tests/programs/agent-f/agent-f-ct-attributed.c` | 78 | guest: attributed runs/color/underline/font scale |
+| `tests/programs/agent-f/agent-f-ct-framesetter.c` | 62 | guest: greedy wrap/origins/vertical clip/copy |
+| `tests/programs/agent-f/agent-f-ct-realtext.c` | 247 | guest: synthetic TTF/composite/AA/CFF failure/DejaVu |
+| `tests/programs/agent-f/apply_registration.py` | 677 | idempotent shared-file registration (updated for Wave 3) |
 
 ---
 
@@ -404,9 +404,11 @@ from the current files, not guessed.)
   run through the existing clang loop: each gets one output PASS and one
   interpreter/JIT differential PASS.  Each program prints an FNV-1a
   checksum of its final pixel buffer (`OK <name> fnv=<hex>`) so the
-  differential covers the whole buffer.  Expected increment: **+20
+  differential covers the whole buffer.  Measured increment: **+20
   PASS** (10 output + 10 differential) and **+10 comparisons** over the
-  baseline suite (the host block keeps its single PASS).
+  baseline suite (the host block keeps its single PASS).  Guest tests are
+  built with -fno-vectorize/-fno-slp-vectorize so they use scalar
+  instructions the arm64 engine implements.
 - **Registration**: `apply_registration.py` remains idempotent and
   fails loudly on moved anchors.
 
@@ -415,10 +417,10 @@ from the current files, not guessed.)
 ## 7. CI result
 
 Measured on branch `feat/agent-f-wave3-cg-ct` at code/test commit
-`6186239` (branch-only validation workflow
+`03ecb84` (branch-only validation workflow
 `.github/workflows/agent-f-wave3.yml`, run
-https://github.com/CDRchickenpasty/MacBridge/actions/runs/50750577282,
-job 156606343163, conclusion **success**, 3m 34s).
+https://github.com/CDRchickenpasty/MacBridge/actions/runs/50751417944;
+**both jobs success**: validate 3m 05s, fresh-base 1m 34s).
 
 - `Apply registration and check idempotence`: `--check` before apply was
   clean, apply patched all anchors (including the Wave 2 host/source
@@ -431,24 +433,28 @@ job 156606343163, conclusion **success**, 3m 34s).
   `OK cg-host-test`.
 - `Run full suite (gcc + clang)` (Xvfb `:99`, `MB_APPKIT_TESTS=1`,
   `MB_FONT_PATH=.../DejaVuSans.ttf`, clang/ld64.lld guest programs):
-  - gcc: **Passed: 322  Failed: 0  Skipped: 0**;
-  - clang: **Passed: 322  Failed: 0  Skipped: 0**.
-  The measured JIT differential count is printed by the workflow on the
-  rerun line below; it is 117 (107 baseline + 10 new guest tests).
+  - gcc: **Passed: 322  Failed: 0  Skipped: 0**, **comparisons: 117**;
+  - clang: **Passed: 322  Failed: 0  Skipped: 0**, **comparisons: 117**.
 - New F test accounting (measured, not inferred): baseline main
   `054dec2` is **302 PASS / 107 comparisons / 0 failed / 0 skipped**.
   F adds ten guest programs, each producing one output PASS and one
   interpreter/JIT differential PASS, plus one comparison: **+20 PASS and
-  +10 comparisons**.  The host block keeps its single PASS (no net
-  change).  Folded branch gate: **Passed >= 322 / comparisons >= 117**,
-  0 failed, 0 skipped; `apply_registration.py` updates the current-branch
+  +10 comparisons** (N_F = 10 guest programs / 20 new PASS; M_F = 10 new
+  comparisons).  The host block keeps its single PASS (no net change).
+  Folded branch gate: **Passed >= 322 / comparisons >= 117**, 0 failed,
+  0 skipped; `apply_registration.py` updates the current-branch
   `clang-arm64` gate to those values and leaves the Wave 2 pinned-base
   gate (`302/107` on `6914c36`) unchanged.
-- `fresh-base`: re-validation on `054dec2ee6c3481bc109e106cdce5344dc77dcd4`
-  + F-owned files + `apply_registration.py` is recorded below after the
-  runner apt-mirror flake was worked around; the base already contains
-  the folded Wave 1+2 registrations/tests (302/107) and F's script is
-  idempotent on it.
+- `fresh-base` job (156609000823): re-validation on
+  `054dec2ee6c3481bc109e106cdce5344dc77dcd4` + F-owned files +
+  `apply_registration.py`: `--check` -> apply -> `--check` -> apply were
+  idempotent (no `would patch`, second apply changed nothing); the base
+  already contains the folded Wave 1+2 registrations/tests (302/107), and
+  `tests/run.sh` reported **Passed: 322  Failed: 0  Skipped: 0**,
+  **fresh comparisons: 117**.  An earlier fresh-base attempt failed only
+  in `apt-get update` on the runner's unrelated Microsoft apt mirror
+  (403); the workflow now removes that mirror file before apt update (no
+  code/test change).
 
 
 ---
@@ -473,6 +479,14 @@ job 156606343163, conclusion **success**, 3m 34s).
   UTF-16 units; one built-in bitmap face for all legacy names.
 - Pointer-form ABI only for CG/CT; agent A's FP-register adapter is the
   documented bridge for Apple by-value callers (no `arm64.c` edit).
+- `CGBitmapContextCreate` is six-word (device RGB implicit) to fit the
+  x0..x5 shim; `mb_cg_last_error()` returns a host pointer, so guest
+  code checks `mb_cg_has_error()` instead of dereferencing it (host
+  pointer outside guest memory segments trips the interpreter's
+  `mem_ok`).  Agent-f guest tests are compiled with `-fno-vectorize
+  -fno-slp-vectorize` (via the registration script) because the shared
+  arm64 engine lacks some auto-vectorized NEON/FCSEL forms; host and
+  loader code are unaffected.
 - No CoreAnimation/Metal/Quartz/ICC/CMYK/compressed image formats or
   CoreGraphics/CoreText framework dylibs/ObjC toll-free bridging;
   symbols resolve only through the mb-loader shim tables.
@@ -494,11 +508,13 @@ is idempotent and fails loudly on moved anchors.  It performs:
    still emits one PASS.
 3. `tests/programs.manifest`: appends the ten new `O2` guest entries
    under a Wave 3 header.
-4. `scripts/build-clang-programs.sh`: unchanged (the existing
-   `tests/programs/agent-f/` source fallback already finds the new
-   programs).
-5. `src/shims.c`: unchanged Wave 2 CG/CT lookup/call wiring (new
-   function pointers live in the CG/CT shim tables).
+4. `scripts/build-clang-programs.sh`: keeps the existing agent-f source
+   fallback and inserts an agent-f-only `-fno-vectorize
+   -fno-slp-vectorize` flags case so guest tests use scalar instructions
+   the arm64 engine implements (the engine has no FCSEL/MOVI-style NEON
+   coverage in this tree; no shared `arm64.c` edit).
+5. `src/shims.c`: keeps the Wave 2 CG/CT lookup/call wiring (new function
+   pointers live in the CG/CT shim tables).
 6. `.github/workflows/ci.yml`: updates the current-branch clang-arm64
    gate (the folded branch totals) and keeps the Wave 2 pinned-base gate
    (`302`/`107` on `6914c36`) unchanged; adds font packages for the
