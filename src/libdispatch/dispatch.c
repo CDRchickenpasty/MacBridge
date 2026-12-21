@@ -1645,8 +1645,10 @@ void *mb_dispatch_shim_lookup(const char *name) {
     if (strcmp(name, "_dispatch_source_type_timer") == 0 ||
         strcmp(name, "__dispatch_source_type_timer") == 0)
         return (void *)&g_source_timer;
-    if (strncmp(name, "_OBJC_CLASS_$_NSOperation", 26) == 0 ||
-        strncmp(name, "_OBJC_METACLASS_$_NSOperation", 30) == 0) {
+    if (strncmp(name, "_OBJC_CLASS_$_NSOperation",
+                sizeof("_OBJC_CLASS_$_NSOperation") - 1) == 0 ||
+        strncmp(name, "_OBJC_METACLASS_$_NSOperation",
+                sizeof("_OBJC_METACLASS_$_NSOperation") - 1) == 0) {
         void *c = mb_dispatch_nsoperation_lookup(name);
         if (c) return c;
     }
