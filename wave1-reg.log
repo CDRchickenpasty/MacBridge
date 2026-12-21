@@ -1,0 +1,152 @@
+=== Wave 1: do_branch before G ===
+static int do_branch(a64_cpu_t *c, uint64_t target, int link, uint64_t lr) {
+    if (link) c->x[30] = lr;
+    if (target == A64_SENTINEL || target == 0) {
+        c->exited = 1;
+        c->exit_code = (int)(c->x[0] & 0xff);
+        return 0;
+    }
+    if (seg_exec(c->ctx, target)) {
+        c->pc = target;
+        return 0;
+    }
+    uint64_t args[6] = { c->x[0], c->x[1], c->x[2], c->x[3], c->x[4], c->x[5] };
+    uint64_t ret = 0;
+    {
+        /* agent C: publish the caller SP for stack-passed varargs
+         * (direct _NSLog calls); weak so trees without the ObjC
+         * runtime still link. */
+        extern void mb_shim_enter(uint64_t) __attribute__((weak));
+        if (mb_shim_enter) mb_shim_enter(c->sp);
+    }
+    if (!mb_shim_call((void *)(uintptr_t)target, args, &ret)) {
+        a64_error(c, "branch to unmapped address 0x%llx (not guest code or a libSystem shim)",
+                  (unsigned long long)target);
+        return -1;
+    }
+    c->x[0] = mask_sf(ret, 1);
+    if (mb_guest_exit_requested) {
+        c->exited = 1;
+        c->exit_code = mb_guest_exit_code;
+        return 0;
+    }
+    c->pc = c->x[30];
+    if (c->pc == A64_SENTINEL || c->pc == 0) {
+        c->exited = 1;
+        c->exit_code = (int)(c->x[0] & 0xff);
+    }
+    return 0;
+}
+=== G --check (before) ===
+would patch /tmp/wave1-g/Makefile: Makefile SRCS src/unwind.c
+would patch /tmp/wave1-g/tests/run.sh: tests/run.sh build sources
+would patch /tmp/wave1-g/tests/run.sh: tests/run.sh objc-bridge-test sources
+would patch /tmp/wave1-g/tests/run.sh: tests/run.sh agent-d imp-returns test sources
+would patch /tmp/wave1-g/tests/run.sh: tests/run.sh agent G suite hook
+would patch /tmp/wave1-g/src/arm64.c: src/arm64.c mb_unwind.h include
+would patch /tmp/wave1-g/src/arm64.c: src/arm64.c do_branch unwinder anchors
+would patch /tmp/wave1-g/src/shims.c: src/shims.c mb_unwind.h include
+would patch /tmp/wave1-g/src/shims.c: src/shims.c unwinder/ObjC entries
+would patch /tmp/wave1-g/src/objc_runtime_dylib_bootstrap.c: bootstrap NSException raise -> objc_exception_throw
+would patch /tmp/wave1-g/ARCHITECTURE.md: ARCHITECTURE.md unwinder section
+would patch /tmp/wave1-g/COMPATIBILITY.md: COMPATIBILITY.md NSException row
+would patch /tmp/wave1-g/COMPATIBILITY.md: COMPATIBILITY.md exception unwinding row
+would patch /tmp/wave1-g/ROADMAP.md: ROADMAP.md next work item 5
+would patch /tmp/wave1-g/CHANGELOG.md: CHANGELOG.md unwinder entry
+registration check passed (dry run)
+=== G apply ===
+patched /tmp/wave1-g/Makefile: Makefile SRCS src/unwind.c
+patched /tmp/wave1-g/tests/run.sh: tests/run.sh build sources
+patched /tmp/wave1-g/tests/run.sh: tests/run.sh objc-bridge-test sources
+patched /tmp/wave1-g/tests/run.sh: tests/run.sh agent-d imp-returns test sources
+patched /tmp/wave1-g/tests/run.sh: tests/run.sh agent G suite hook
+patched /tmp/wave1-g/src/arm64.c: src/arm64.c mb_unwind.h include
+patched /tmp/wave1-g/src/arm64.c: src/arm64.c do_branch unwinder anchors
+patched /tmp/wave1-g/src/shims.c: src/shims.c mb_unwind.h include
+patched /tmp/wave1-g/src/shims.c: src/shims.c unwinder/ObjC entries
+patched /tmp/wave1-g/src/objc_runtime_dylib_bootstrap.c: bootstrap NSException raise -> objc_exception_throw
+patched /tmp/wave1-g/ARCHITECTURE.md: ARCHITECTURE.md unwinder section
+patched /tmp/wave1-g/COMPATIBILITY.md: COMPATIBILITY.md NSException row
+patched /tmp/wave1-g/COMPATIBILITY.md: COMPATIBILITY.md exception unwinding row
+patched /tmp/wave1-g/ROADMAP.md: ROADMAP.md next work item 5
+patched /tmp/wave1-g/CHANGELOG.md: CHANGELOG.md unwinder entry
+registration applied successfully
+=== G --check (after) ===
+ok /tmp/wave1-g/Makefile: Makefile SRCS src/unwind.c (already applied)
+ok /tmp/wave1-g/tests/run.sh: tests/run.sh build sources (already applied)
+ok /tmp/wave1-g/tests/run.sh: tests/run.sh objc-bridge-test sources (already applied)
+ok /tmp/wave1-g/tests/run.sh: tests/run.sh agent-d imp-returns test sources (already applied)
+ok /tmp/wave1-g/tests/run.sh: tests/run.sh agent G suite hook (already applied)
+ok /tmp/wave1-g/src/arm64.c: src/arm64.c mb_unwind.h include (already applied)
+ok /tmp/wave1-g/src/arm64.c: src/arm64.c do_branch unwinder anchors (already applied)
+ok /tmp/wave1-g/src/shims.c: src/shims.c mb_unwind.h include (already applied)
+ok /tmp/wave1-g/src/shims.c: src/shims.c unwinder/ObjC entries (already applied)
+ok /tmp/wave1-g/src/objc_runtime_dylib_bootstrap.c: bootstrap NSException raise -> objc_exception_throw (already applied)
+ok /tmp/wave1-g/ARCHITECTURE.md: ARCHITECTURE.md unwinder section (already applied)
+ok /tmp/wave1-g/COMPATIBILITY.md: COMPATIBILITY.md NSException row (already applied)
+ok /tmp/wave1-g/COMPATIBILITY.md: COMPATIBILITY.md exception unwinding row (already applied)
+ok /tmp/wave1-g/ROADMAP.md: ROADMAP.md next work item 5 (already applied)
+ok /tmp/wave1-g/CHANGELOG.md: CHANGELOG.md unwinder entry (already applied)
+registration check passed (dry run)
+=== G apply 2 ===
+ok /tmp/wave1-g/Makefile: Makefile SRCS src/unwind.c (already applied)
+ok /tmp/wave1-g/tests/run.sh: tests/run.sh build sources (already applied)
+ok /tmp/wave1-g/tests/run.sh: tests/run.sh objc-bridge-test sources (already applied)
+ok /tmp/wave1-g/tests/run.sh: tests/run.sh agent-d imp-returns test sources (already applied)
+ok /tmp/wave1-g/tests/run.sh: tests/run.sh agent G suite hook (already applied)
+ok /tmp/wave1-g/src/arm64.c: src/arm64.c mb_unwind.h include (already applied)
+ok /tmp/wave1-g/src/arm64.c: src/arm64.c do_branch unwinder anchors (already applied)
+ok /tmp/wave1-g/src/shims.c: src/shims.c mb_unwind.h include (already applied)
+ok /tmp/wave1-g/src/shims.c: src/shims.c unwinder/ObjC entries (already applied)
+ok /tmp/wave1-g/src/objc_runtime_dylib_bootstrap.c: bootstrap NSException raise -> objc_exception_throw (already applied)
+ok /tmp/wave1-g/ARCHITECTURE.md: ARCHITECTURE.md unwinder section (already applied)
+ok /tmp/wave1-g/COMPATIBILITY.md: COMPATIBILITY.md NSException row (already applied)
+ok /tmp/wave1-g/COMPATIBILITY.md: COMPATIBILITY.md exception unwinding row (already applied)
+ok /tmp/wave1-g/ROADMAP.md: ROADMAP.md next work item 5 (already applied)
+ok /tmp/wave1-g/CHANGELOG.md: CHANGELOG.md unwinder entry (already applied)
+registration applied successfully
+=== do_branch after G (resulting diff) ===
+static int do_branch(a64_cpu_t *c, uint64_t target, int link, uint64_t lr) {
+    if (link) c->x[30] = lr;
+    if (target == A64_SENTINEL || target == 0) {
+        c->exited = 1;
+        c->exit_code = (int)(c->x[0] & 0xff);
+        return 0;
+    }
+    if (seg_exec(c->ctx, target)) {
+        c->pc = target;
+        return 0;
+    }
+    uint64_t args[6] = { c->x[0], c->x[1], c->x[2], c->x[3], c->x[4], c->x[5] };
+    uint64_t ret = 0;
+    {
+        /* agent C: publish the caller SP for stack-passed varargs
+         * (direct _NSLog calls); weak so trees without the ObjC
+         * runtime still link. */
+        extern void mb_shim_enter(uint64_t) __attribute__((weak));
+        if (mb_shim_enter) mb_shim_enter(c->sp);
+    }
+    mb_unwind_set_current((mb_unwind_state_t *)c);
+    int shim_ok = mb_shim_call((void *)(uintptr_t)target, args, &ret);
+    int unwind_redirect = mb_unwind_take_redirect();
+    mb_unwind_set_current(NULL);
+    if (!shim_ok) {
+        a64_error(c, "branch to unmapped address 0x%llx (not guest code or a libSystem shim)",
+                  (unsigned long long)target);
+        return -1;
+    }
+    if (unwind_redirect)
+        return 0;
+    c->x[0] = mask_sf(ret, 1);
+    if (mb_guest_exit_requested) {
+        c->exited = 1;
+        c->exit_code = mb_guest_exit_code;
+        return 0;
+    }
+    c->pc = c->x[30];
+    if (c->pc == A64_SENTINEL || c->pc == 0) {
+        c->exited = 1;
+        c->exit_code = (int)(c->x[0] & 0xff);
+    }
+    return 0;
+}

@@ -1,0 +1,23 @@
+RESULT host dwarf-frame-step PASS
+RESULT host dwarf-frame-sp PASS
+RESULT host dwarf-frame-pc PASS
+RESULT host dwarf-frame-fp PASS
+RESULT host dwarf-advance-before PASS
+RESULT host dwarf-advance-after PASS
+RESULT host dwarf-remember-state PASS
+RESULT host dwarf-register-rule PASS
+RESULT host dwarf-cfa-expression PASS
+RESULT host raise-lsda-return PASS
+RESULT host raise-lsda-redirect PASS
+RESULT host raise-lsda-landing-pad PASS
+RESULT host raise-lsda-selector PASS
+RESULT host raise-lsda-exc-ptr PASS
+RESULT host raise-lsda-sp PASS
+RESULT host compact-frame-step PASS
+RESULT host compact-frame-pairs PASS
+RESULT host compact-frameless PASS
+RESULT guest agent-g-throw-single PASS interp=0 jit=0 eq=yes marker=yes
+RESULT guest agent-g-try-catch PASS interp=0 jit=0 eq=yes marker=yes
+RESULT guest agent-g-throw-across-frames PASS interp=0 jit=0 eq=yes marker=yes
+RESULT guest agent-g-nested-rethrow PASS interp=0 jit=0 eq=yes marker=yes
+RESULT guest agent-g-nsexception-catch PASS interp=0 jit=0 eq=yes marker=yes

@@ -1,0 +1,325 @@
+=== AC overlay: files taken from the round-2 branches ===
+A src/arm64.c
+A src/mach_ipc.c
+A src/mb_mach_ipc.h
+A src/thread.c
+A tests/programs/agent-a/KNOWN_GAPS.md
+A tests/programs/agent-a/agent-a-jit-threads.c
+A tests/programs/agent-a/agent-a-mach-rights.c
+A tests/programs/agent-a/apply_registration.py
+A tests/programs/agent-a/build.sh
+A tests/programs/agent-a/host-mach-rights-test.c
+A tests/programs/agent-a/run-validation.sh
+C src/foundation/foundation_init.c
+C src/foundation/ns_mutable_string.c
+C src/foundation/nslog.c
+C src/foundation/nsstring.c
+C src/mb_blocks.h
+C src/mb_foundation.h
+C src/mb_objc.h
+C src/mb_objc_assoc.h
+C src/mb_objc_protocol.h
+C src/objc_arc.c
+C src/objc_assoc.c
+C src/objc_blocks.c
+C src/objc_categories.c
+C src/objc_class_register.c
+C src/objc_internal.h
+C src/objc_properties.c
+C src/objc_protocol.c
+C src/objc_runtime.c
+C src/objc_runtime_dylib_bootstrap.c
+C src/objc_varargs.c
+C tests/programs/agent-c/LANG_DESIGN.md
+C tests/programs/agent-c/REGISTRATION.md
+C tests/programs/agent-c/agent-c-assoc.m
+C tests/programs/agent-c/agent-c-blocks.m
+C tests/programs/agent-c/agent-c-mutable-string.m
+C tests/programs/agent-c/agent-c-properties.m
+C tests/programs/agent-c/agent-c-protocols.m
+C tests/programs/agent-c/agent-c-register-image.m
+C tests/programs/agent-c/agent-c-varargs.m
+C tests/programs/agent-c/agent-c-weak-concurrent.m
+C tests/programs/agent-c/apply_registration.py
+C tests/programs/agent-c/inventory.sh
+C tests/programs/agent-c/objc_msgsend_stub.S
+C tests/programs/agent-c/objc_test.h
+C tests/programs/agent-c/run-agent-c.sh
+=== A --check ===
+ok /tmp/ov-ac/Makefile: Makefile SRCS (already applied)
+ok /tmp/ov-ac/Makefile: Makefile HDRS (already applied)
+ok /tmp/ov-ac/tests/run.sh: tests/run.sh build sources (already applied)
+ok /tmp/ov-ac/tests/run.sh: tests/run.sh agent A block (already applied)
+would patch /tmp/ov-ac/tests/run.sh: tests/run.sh agent A loop new tests
+would patch /tmp/ov-ac/tests/programs.manifest: agent A entries ['agent-a-mach-rights   O2', 'agent-a-jit-threads   O2']
+ok /tmp/ov-ac/scripts/build-clang-programs.sh: build-clang-programs.sh agent-a source lookup (already applied)
+ok /tmp/ov-ac/scripts/build-clang-programs.sh: build-clang-programs.sh dynamic_lookup (already applied)
+ok /tmp/ov-ac/src/darwin_syscall.c: darwin_syscall.c g_sysmap entries (already applied)
+ok /tmp/ov-ac/src/arm64.c: arm64.c includes (already applied)
+ok /tmp/ov-ac/src/arm64.c: arm64.c do_svc cases (already applied)
+ok /tmp/ov-ac/src/shims.c: shims.c includes (already applied)
+ok /tmp/ov-ac/src/shims.c: shims.c guest ABI bridge entries (already applied)
+would patch /tmp/ov-ac/src/shims.c: shims.c _mach_port_mod_refs bridge
+would patch /tmp/ov-ac/ARCHITECTURE.md: ARCHITECTURE.md agent A section
+would patch /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md agent A section
+registration check passed (dry run)
+=== A apply ===
+ok /tmp/ov-ac/Makefile: Makefile SRCS (already applied)
+ok /tmp/ov-ac/Makefile: Makefile HDRS (already applied)
+ok /tmp/ov-ac/tests/run.sh: tests/run.sh build sources (already applied)
+ok /tmp/ov-ac/tests/run.sh: tests/run.sh agent A block (already applied)
+patched /tmp/ov-ac/tests/run.sh: tests/run.sh agent A loop new tests
+patched /tmp/ov-ac/tests/programs.manifest: agent A entries
+ok /tmp/ov-ac/scripts/build-clang-programs.sh: build-clang-programs.sh agent-a source lookup (already applied)
+ok /tmp/ov-ac/scripts/build-clang-programs.sh: build-clang-programs.sh dynamic_lookup (already applied)
+ok /tmp/ov-ac/src/darwin_syscall.c: darwin_syscall.c g_sysmap entries (already applied)
+ok /tmp/ov-ac/src/arm64.c: arm64.c includes (already applied)
+ok /tmp/ov-ac/src/arm64.c: arm64.c do_svc cases (already applied)
+ok /tmp/ov-ac/src/shims.c: shims.c includes (already applied)
+ok /tmp/ov-ac/src/shims.c: shims.c guest ABI bridge entries (already applied)
+patched /tmp/ov-ac/src/shims.c: shims.c _mach_port_mod_refs bridge
+patched /tmp/ov-ac/ARCHITECTURE.md: ARCHITECTURE.md agent A section
+patched /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md agent A section
+registration applied successfully
+=== do_branch after A (anchor text before C) ===
+static int do_branch(a64_cpu_t *c, uint64_t target, int link, uint64_t lr) {
+    if (link) c->x[30] = lr;
+    if (target == A64_SENTINEL || target == 0) {
+        c->exited = 1;
+        c->exit_code = (int)(c->x[0] & 0xff);
+        return 0;
+    }
+    if (seg_exec(c->ctx, target)) {
+        c->pc = target;
+        return 0;
+    }
+    uint64_t args[6] = { c->x[0], c->x[1], c->x[2], c->x[3], c->x[4], c->x[5] };
+    uint64_t ret = 0;
+    if (!mb_shim_call((void *)(uintptr_t)target, args, &ret)) {
+        a64_error(c, "branch to unmapped address 0x%llx (not guest code or a libSystem shim)",
+                  (unsigned long long)target);
+        return -1;
+    }
+    c->x[0] = mask_sf(ret, 1);
+    if (mb_guest_exit_requested) {
+        c->exited = 1;
+        c->exit_code = mb_guest_exit_code;
+        return 0;
+    }
+    c->pc = c->x[30];
+    if (c->pc == A64_SENTINEL || c->pc == 0) {
+        c->exited = 1;
+        c->exit_code = (int)(c->x[0] & 0xff);
+    }
+    return 0;
+}
+=== C --check ===
+ok /tmp/ov-ac/Makefile: Makefile SRCS (already applied)
+ok /tmp/ov-ac/Makefile: Makefile HDRS (already applied)
+ok /tmp/ov-ac/Makefile: Makefile object directory rule (already applied)
+ok /tmp/ov-ac/tests/run.sh: tests/run.sh build sources (already applied)
+ok /tmp/ov-ac/tests/run.sh: tests/run.sh agent C suite hook (already applied)
+ok /tmp/ov-ac/src/main.c: src/main.c ObjC lookup_shim (already applied)
+ok /tmp/ov-ac/src/main.c: src/main.c ctx.lookup_shim (already applied)
+ok /tmp/ov-ac/src/main.c: src/main.c mb_objc_bootstrap (already applied)
+ok /tmp/ov-ac/src/shims.c: src/shims.c mb_objc_shim_call fallback (already applied)
+would patch /tmp/ov-ac/src/arm64.c: src/arm64.c do_branch caller SP hook
+would patch /tmp/ov-ac/src/shims.c: src/shims.c shim_free guest arena
+ok /tmp/ov-ac/ARCHITECTURE.md: ARCHITECTURE.md ObjC runtime section (already applied)
+would patch /tmp/ov-ac/ARCHITECTURE.md: ARCHITECTURE.md agent C language gaps section
+ok /tmp/ov-ac/ROADMAP.md: ROADMAP.md milestone 5 row (already applied)
+ok /tmp/ov-ac/ROADMAP.md: ROADMAP.md next work item 5 (already applied)
+would patch /tmp/ov-ac/ROADMAP.md: ROADMAP.md milestone 5 row update
+would patch /tmp/ov-ac/ROADMAP.md: ROADMAP.md next work item 5 update
+ok /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md ObjC metadata row (already applied)
+ok /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md agent C section (already applied)
+would patch /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md ivars/properties row update
+would patch /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md string row update
+would patch /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md NSLog row update
+would patch /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md status rows update
+would patch /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md old missing row replacement
+ok /tmp/ov-ac/CHANGELOG.md: CHANGELOG.md agent C entry (already applied)
+would patch /tmp/ov-ac/CHANGELOG.md: CHANGELOG.md agent C language gaps entry
+would patch /tmp/ov-ac/CHANGELOG.md: CHANGELOG.md known gaps update
+registration check passed (dry run)
+=== C apply ===
+ok /tmp/ov-ac/Makefile: Makefile SRCS (already applied)
+ok /tmp/ov-ac/Makefile: Makefile HDRS (already applied)
+ok /tmp/ov-ac/Makefile: Makefile object directory rule (already applied)
+ok /tmp/ov-ac/tests/run.sh: tests/run.sh build sources (already applied)
+ok /tmp/ov-ac/tests/run.sh: tests/run.sh agent C suite hook (already applied)
+ok /tmp/ov-ac/src/main.c: src/main.c ObjC lookup_shim (already applied)
+ok /tmp/ov-ac/src/main.c: src/main.c ctx.lookup_shim (already applied)
+ok /tmp/ov-ac/src/main.c: src/main.c mb_objc_bootstrap (already applied)
+ok /tmp/ov-ac/src/shims.c: src/shims.c mb_objc_shim_call fallback (already applied)
+patched /tmp/ov-ac/src/arm64.c: src/arm64.c do_branch caller SP hook
+patched /tmp/ov-ac/src/shims.c: src/shims.c shim_free guest arena
+ok /tmp/ov-ac/ARCHITECTURE.md: ARCHITECTURE.md ObjC runtime section (already applied)
+patched /tmp/ov-ac/ARCHITECTURE.md: ARCHITECTURE.md agent C language gaps section
+ok /tmp/ov-ac/ROADMAP.md: ROADMAP.md milestone 5 row (already applied)
+ok /tmp/ov-ac/ROADMAP.md: ROADMAP.md next work item 5 (already applied)
+patched /tmp/ov-ac/ROADMAP.md: ROADMAP.md milestone 5 row update
+patched /tmp/ov-ac/ROADMAP.md: ROADMAP.md next work item 5 update
+ok /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md ObjC metadata row (already applied)
+ok /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md agent C section (already applied)
+patched /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md ivars/properties row update
+patched /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md string row update
+patched /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md NSLog row update
+patched /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md status rows update
+patched /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md old missing row replacement
+ok /tmp/ov-ac/CHANGELOG.md: CHANGELOG.md agent C entry (already applied)
+patched /tmp/ov-ac/CHANGELOG.md: CHANGELOG.md agent C language gaps entry
+patched /tmp/ov-ac/CHANGELOG.md: CHANGELOG.md known gaps update
+registration applied successfully
+=== do_branch after C (C mb_shim_enter anchor applied) ===
+static int do_branch(a64_cpu_t *c, uint64_t target, int link, uint64_t lr) {
+    if (link) c->x[30] = lr;
+    if (target == A64_SENTINEL || target == 0) {
+        c->exited = 1;
+        c->exit_code = (int)(c->x[0] & 0xff);
+        return 0;
+    }
+    if (seg_exec(c->ctx, target)) {
+        c->pc = target;
+        return 0;
+    }
+    uint64_t args[6] = { c->x[0], c->x[1], c->x[2], c->x[3], c->x[4], c->x[5] };
+    uint64_t ret = 0;
+    {
+        /* agent C: publish the caller SP for stack-passed varargs
+         * (direct _NSLog calls); weak so trees without the ObjC
+         * runtime still link. */
+        extern void mb_shim_enter(uint64_t) __attribute__((weak));
+        if (mb_shim_enter) mb_shim_enter(c->sp);
+    }
+    if (!mb_shim_call((void *)(uintptr_t)target, args, &ret)) {
+        a64_error(c, "branch to unmapped address 0x%llx (not guest code or a libSystem shim)",
+                  (unsigned long long)target);
+        return -1;
+    }
+    c->x[0] = mask_sf(ret, 1);
+    if (mb_guest_exit_requested) {
+        c->exited = 1;
+        c->exit_code = mb_guest_exit_code;
+        return 0;
+    }
+    c->pc = c->x[30];
+    if (c->pc == A64_SENTINEL || c->pc == 0) {
+        c->exited = 1;
+        c->exit_code = (int)(c->x[0] & 0xff);
+    }
+    return 0;
+}
+=== G --check (before) ===
+would patch /tmp/ov-ac/Makefile: Makefile SRCS src/unwind.c
+would patch /tmp/ov-ac/tests/run.sh: tests/run.sh build sources
+would patch /tmp/ov-ac/tests/run.sh: tests/run.sh objc-bridge-test sources
+ok /tmp/ov-ac/tests/run.sh: tests/run.sh agent-d imp-returns test sources (block not in this tree)
+would patch /tmp/ov-ac/tests/run.sh: tests/run.sh agent G suite hook
+would patch /tmp/ov-ac/src/arm64.c: src/arm64.c mb_unwind.h include
+would patch /tmp/ov-ac/src/arm64.c: src/arm64.c do_branch unwinder anchors
+would patch /tmp/ov-ac/src/shims.c: src/shims.c mb_unwind.h include
+would patch /tmp/ov-ac/src/shims.c: src/shims.c unwinder/ObjC entries
+would patch /tmp/ov-ac/src/objc_runtime_dylib_bootstrap.c: bootstrap NSException raise -> objc_exception_throw
+would patch /tmp/ov-ac/ARCHITECTURE.md: ARCHITECTURE.md unwinder section
+would patch /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md NSException row
+would patch /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md exception unwinding row
+would patch /tmp/ov-ac/ROADMAP.md: ROADMAP.md next work item 5
+would patch /tmp/ov-ac/CHANGELOG.md: CHANGELOG.md unwinder entry
+registration check passed (dry run)
+=== G apply ===
+patched /tmp/ov-ac/Makefile: Makefile SRCS src/unwind.c
+patched /tmp/ov-ac/tests/run.sh: tests/run.sh build sources
+patched /tmp/ov-ac/tests/run.sh: tests/run.sh objc-bridge-test sources
+ok /tmp/ov-ac/tests/run.sh: tests/run.sh agent-d imp-returns test sources (block not in this tree)
+patched /tmp/ov-ac/tests/run.sh: tests/run.sh agent G suite hook
+patched /tmp/ov-ac/src/arm64.c: src/arm64.c mb_unwind.h include
+patched /tmp/ov-ac/src/arm64.c: src/arm64.c do_branch unwinder anchors
+patched /tmp/ov-ac/src/shims.c: src/shims.c mb_unwind.h include
+patched /tmp/ov-ac/src/shims.c: src/shims.c unwinder/ObjC entries
+patched /tmp/ov-ac/src/objc_runtime_dylib_bootstrap.c: bootstrap NSException raise -> objc_exception_throw
+patched /tmp/ov-ac/ARCHITECTURE.md: ARCHITECTURE.md unwinder section
+patched /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md NSException row
+patched /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md exception unwinding row
+patched /tmp/ov-ac/ROADMAP.md: ROADMAP.md next work item 5
+patched /tmp/ov-ac/CHANGELOG.md: CHANGELOG.md unwinder entry
+registration applied successfully
+=== G --check (after) ===
+ok /tmp/ov-ac/Makefile: Makefile SRCS src/unwind.c (already applied)
+ok /tmp/ov-ac/tests/run.sh: tests/run.sh build sources (already applied)
+ok /tmp/ov-ac/tests/run.sh: tests/run.sh objc-bridge-test sources (already applied)
+ok /tmp/ov-ac/tests/run.sh: tests/run.sh agent-d imp-returns test sources (block not in this tree)
+ok /tmp/ov-ac/tests/run.sh: tests/run.sh agent G suite hook (already applied)
+ok /tmp/ov-ac/src/arm64.c: src/arm64.c mb_unwind.h include (already applied)
+ok /tmp/ov-ac/src/arm64.c: src/arm64.c do_branch unwinder anchors (already applied)
+ok /tmp/ov-ac/src/shims.c: src/shims.c mb_unwind.h include (already applied)
+ok /tmp/ov-ac/src/shims.c: src/shims.c unwinder/ObjC entries (already applied)
+ok /tmp/ov-ac/src/objc_runtime_dylib_bootstrap.c: bootstrap NSException raise -> objc_exception_throw (already applied)
+ok /tmp/ov-ac/ARCHITECTURE.md: ARCHITECTURE.md unwinder section (already applied)
+ok /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md NSException row (already applied)
+ok /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md exception unwinding row (already applied)
+ok /tmp/ov-ac/ROADMAP.md: ROADMAP.md next work item 5 (already applied)
+ok /tmp/ov-ac/CHANGELOG.md: CHANGELOG.md unwinder entry (already applied)
+registration check passed (dry run)
+=== G apply 2 ===
+ok /tmp/ov-ac/Makefile: Makefile SRCS src/unwind.c (already applied)
+ok /tmp/ov-ac/tests/run.sh: tests/run.sh build sources (already applied)
+ok /tmp/ov-ac/tests/run.sh: tests/run.sh objc-bridge-test sources (already applied)
+ok /tmp/ov-ac/tests/run.sh: tests/run.sh agent-d imp-returns test sources (block not in this tree)
+ok /tmp/ov-ac/tests/run.sh: tests/run.sh agent G suite hook (already applied)
+ok /tmp/ov-ac/src/arm64.c: src/arm64.c mb_unwind.h include (already applied)
+ok /tmp/ov-ac/src/arm64.c: src/arm64.c do_branch unwinder anchors (already applied)
+ok /tmp/ov-ac/src/shims.c: src/shims.c mb_unwind.h include (already applied)
+ok /tmp/ov-ac/src/shims.c: src/shims.c unwinder/ObjC entries (already applied)
+ok /tmp/ov-ac/src/objc_runtime_dylib_bootstrap.c: bootstrap NSException raise -> objc_exception_throw (already applied)
+ok /tmp/ov-ac/ARCHITECTURE.md: ARCHITECTURE.md unwinder section (already applied)
+ok /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md NSException row (already applied)
+ok /tmp/ov-ac/COMPATIBILITY.md: COMPATIBILITY.md exception unwinding row (already applied)
+ok /tmp/ov-ac/ROADMAP.md: ROADMAP.md next work item 5 (already applied)
+ok /tmp/ov-ac/CHANGELOG.md: CHANGELOG.md unwinder entry (already applied)
+registration applied successfully
+=== do_branch after C + G (resulting diff) ===
+static int do_branch(a64_cpu_t *c, uint64_t target, int link, uint64_t lr) {
+    if (link) c->x[30] = lr;
+    if (target == A64_SENTINEL || target == 0) {
+        c->exited = 1;
+        c->exit_code = (int)(c->x[0] & 0xff);
+        return 0;
+    }
+    if (seg_exec(c->ctx, target)) {
+        c->pc = target;
+        return 0;
+    }
+    uint64_t args[6] = { c->x[0], c->x[1], c->x[2], c->x[3], c->x[4], c->x[5] };
+    uint64_t ret = 0;
+    {
+        /* agent C: publish the caller SP for stack-passed varargs
+         * (direct _NSLog calls); weak so trees without the ObjC
+         * runtime still link. */
+        extern void mb_shim_enter(uint64_t) __attribute__((weak));
+        if (mb_shim_enter) mb_shim_enter(c->sp);
+    }
+    mb_unwind_set_current((mb_unwind_state_t *)c);
+    int shim_ok = mb_shim_call((void *)(uintptr_t)target, args, &ret);
+    int unwind_redirect = mb_unwind_take_redirect();
+    mb_unwind_set_current(NULL);
+    if (!shim_ok) {
+        a64_error(c, "branch to unmapped address 0x%llx (not guest code or a libSystem shim)",
+                  (unsigned long long)target);
+        return -1;
+    }
+    if (unwind_redirect)
+        return 0;
+    c->x[0] = mask_sf(ret, 1);
+    if (mb_guest_exit_requested) {
+        c->exited = 1;
+        c->exit_code = mb_guest_exit_code;
+        return 0;
+    }
+    c->pc = c->x[30];
+    if (c->pc == A64_SENTINEL || c->pc == 0) {
+        c->exited = 1;
+        c->exit_code = (int)(c->x[0] & 0xff);
+    }
+    return 0;
+}

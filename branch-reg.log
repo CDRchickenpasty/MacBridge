@@ -1,0 +1,68 @@
+=== branch: apply check (before) ===
+would patch /tmp/mb-g/Makefile: Makefile SRCS src/unwind.c
+would patch /tmp/mb-g/tests/run.sh: tests/run.sh build sources
+would patch /tmp/mb-g/tests/run.sh: tests/run.sh objc-bridge-test sources
+ok /tmp/mb-g/tests/run.sh: tests/run.sh agent-d imp-returns test sources (block not in this tree)
+would patch /tmp/mb-g/tests/run.sh: tests/run.sh agent G suite hook
+would patch /tmp/mb-g/src/arm64.c: src/arm64.c mb_unwind.h include
+would patch /tmp/mb-g/src/arm64.c: src/arm64.c do_branch unwinder anchors
+would patch /tmp/mb-g/src/shims.c: src/shims.c mb_unwind.h include
+would patch /tmp/mb-g/src/shims.c: src/shims.c unwinder/ObjC entries
+would patch /tmp/mb-g/src/objc_runtime_dylib_bootstrap.c: bootstrap NSException raise -> objc_exception_throw
+would patch /tmp/mb-g/ARCHITECTURE.md: ARCHITECTURE.md unwinder section
+would patch /tmp/mb-g/COMPATIBILITY.md: COMPATIBILITY.md NSException row
+would patch /tmp/mb-g/COMPATIBILITY.md: COMPATIBILITY.md exception unwinding row
+would patch /tmp/mb-g/ROADMAP.md: ROADMAP.md next work item 5
+would patch /tmp/mb-g/CHANGELOG.md: CHANGELOG.md unwinder entry
+registration check passed (dry run)
+=== branch: apply ===
+patched /tmp/mb-g/Makefile: Makefile SRCS src/unwind.c
+patched /tmp/mb-g/tests/run.sh: tests/run.sh build sources
+patched /tmp/mb-g/tests/run.sh: tests/run.sh objc-bridge-test sources
+ok /tmp/mb-g/tests/run.sh: tests/run.sh agent-d imp-returns test sources (block not in this tree)
+patched /tmp/mb-g/tests/run.sh: tests/run.sh agent G suite hook
+patched /tmp/mb-g/src/arm64.c: src/arm64.c mb_unwind.h include
+patched /tmp/mb-g/src/arm64.c: src/arm64.c do_branch unwinder anchors
+patched /tmp/mb-g/src/shims.c: src/shims.c mb_unwind.h include
+patched /tmp/mb-g/src/shims.c: src/shims.c unwinder/ObjC entries
+patched /tmp/mb-g/src/objc_runtime_dylib_bootstrap.c: bootstrap NSException raise -> objc_exception_throw
+patched /tmp/mb-g/ARCHITECTURE.md: ARCHITECTURE.md unwinder section
+patched /tmp/mb-g/COMPATIBILITY.md: COMPATIBILITY.md NSException row
+patched /tmp/mb-g/COMPATIBILITY.md: COMPATIBILITY.md exception unwinding row
+patched /tmp/mb-g/ROADMAP.md: ROADMAP.md next work item 5
+patched /tmp/mb-g/CHANGELOG.md: CHANGELOG.md unwinder entry
+registration applied successfully
+=== branch: apply check (after) ===
+ok /tmp/mb-g/Makefile: Makefile SRCS src/unwind.c (already applied)
+ok /tmp/mb-g/tests/run.sh: tests/run.sh build sources (already applied)
+ok /tmp/mb-g/tests/run.sh: tests/run.sh objc-bridge-test sources (already applied)
+ok /tmp/mb-g/tests/run.sh: tests/run.sh agent-d imp-returns test sources (block not in this tree)
+ok /tmp/mb-g/tests/run.sh: tests/run.sh agent G suite hook (already applied)
+ok /tmp/mb-g/src/arm64.c: src/arm64.c mb_unwind.h include (already applied)
+ok /tmp/mb-g/src/arm64.c: src/arm64.c do_branch unwinder anchors (already applied)
+ok /tmp/mb-g/src/shims.c: src/shims.c mb_unwind.h include (already applied)
+ok /tmp/mb-g/src/shims.c: src/shims.c unwinder/ObjC entries (already applied)
+ok /tmp/mb-g/src/objc_runtime_dylib_bootstrap.c: bootstrap NSException raise -> objc_exception_throw (already applied)
+ok /tmp/mb-g/ARCHITECTURE.md: ARCHITECTURE.md unwinder section (already applied)
+ok /tmp/mb-g/COMPATIBILITY.md: COMPATIBILITY.md NSException row (already applied)
+ok /tmp/mb-g/COMPATIBILITY.md: COMPATIBILITY.md exception unwinding row (already applied)
+ok /tmp/mb-g/ROADMAP.md: ROADMAP.md next work item 5 (already applied)
+ok /tmp/mb-g/CHANGELOG.md: CHANGELOG.md unwinder entry (already applied)
+registration check passed (dry run)
+=== branch: apply 2 ===
+ok /tmp/mb-g/Makefile: Makefile SRCS src/unwind.c (already applied)
+ok /tmp/mb-g/tests/run.sh: tests/run.sh build sources (already applied)
+ok /tmp/mb-g/tests/run.sh: tests/run.sh objc-bridge-test sources (already applied)
+ok /tmp/mb-g/tests/run.sh: tests/run.sh agent-d imp-returns test sources (block not in this tree)
+ok /tmp/mb-g/tests/run.sh: tests/run.sh agent G suite hook (already applied)
+ok /tmp/mb-g/src/arm64.c: src/arm64.c mb_unwind.h include (already applied)
+ok /tmp/mb-g/src/arm64.c: src/arm64.c do_branch unwinder anchors (already applied)
+ok /tmp/mb-g/src/shims.c: src/shims.c mb_unwind.h include (already applied)
+ok /tmp/mb-g/src/shims.c: src/shims.c unwinder/ObjC entries (already applied)
+ok /tmp/mb-g/src/objc_runtime_dylib_bootstrap.c: bootstrap NSException raise -> objc_exception_throw (already applied)
+ok /tmp/mb-g/ARCHITECTURE.md: ARCHITECTURE.md unwinder section (already applied)
+ok /tmp/mb-g/COMPATIBILITY.md: COMPATIBILITY.md NSException row (already applied)
+ok /tmp/mb-g/COMPATIBILITY.md: COMPATIBILITY.md exception unwinding row (already applied)
+ok /tmp/mb-g/ROADMAP.md: ROADMAP.md next work item 5 (already applied)
+ok /tmp/mb-g/CHANGELOG.md: CHANGELOG.md unwinder entry (already applied)
+registration applied successfully

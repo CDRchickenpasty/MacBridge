@@ -1,0 +1,10 @@
+ok /tmp/order-gc/Makefile: Makefile SRCS (already applied)
+ok /tmp/order-gc/Makefile: Makefile HDRS (already applied)
+ok /tmp/order-gc/Makefile: Makefile object directory rule (already applied)
+ok /tmp/order-gc/tests/run.sh: tests/run.sh build sources (already applied)
+patched /tmp/order-gc/tests/run.sh: tests/run.sh agent C suite hook
+ok /tmp/order-gc/src/main.c: src/main.c ObjC lookup_shim (already applied)
+ok /tmp/order-gc/src/main.c: src/main.c ctx.lookup_shim (already applied)
+ok /tmp/order-gc/src/main.c: src/main.c mb_objc_bootstrap (already applied)
+ok /tmp/order-gc/src/shims.c: src/shims.c mb_objc_shim_call fallback (already applied)
+/tmp/order-gc/src/arm64.c: anchor for src/arm64.c do_branch caller SP hook found 0 times (neither old nor new state matches)

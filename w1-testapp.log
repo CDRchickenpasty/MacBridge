@@ -1,0 +1,5 @@
+built /tmp/wave1-g/tests/programs/agent-d/TestApp.app
+clang: warning: argument unused during compilation: '-fobjc-exceptions' [-Wunused-command-line-argument]
+built /tmp/wave1-g/tests/programs/agent-d/ObjCApp.app
+clang: warning: argument unused during compilation: '-fobjc-exceptions' [-Wunused-command-line-argument]
+built agent-d ObjC dispatch tests in /tmp/wave1-g/tests/fixtures/agent-d/objc
