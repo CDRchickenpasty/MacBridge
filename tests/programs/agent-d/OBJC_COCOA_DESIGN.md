@@ -1,23 +1,44 @@
-# Agent D — Objective-C Cocoa App design and T3 export manifest
+# Agent D — Objective-C Cocoa App design, implementation and validation
 
 Branch: `feat/agent-d-objc-cocoa` (off `origin/main` 045fc0d).
-Status: **T1–T3 complete; T4–T6 blocked on owner signoff of DD-E1..DD-E6**
-(hard stop). No shared file, A/B/C file or PR #7 was modified on this
-branch; registration requests are at the end of this file.
+Status: **T1–T8 implemented; owner signoff received; validated on the
+branch tree (168 passed / 0 failed / 0 skipped; 57 comparisons)**. No shared
+file, A/B/C file or PR #7 was modified on this branch; registration requests
+are in `apply_registration.py` and applied by the coordinator at the end.
 
 Current main 045fc0d already has: agent A threading/TLS/Mach IPC, agent B
 dyld image graph and ObjC sections (`mb_dyld.h`), agent C ObjC runtime and
 minimal Foundation (`mb_objc.h`, `src/objc_*.c`, `src/foundation/*.c`), and
 D's CF/AppKit/.app work including `src/appkit/ns_objc_bridge.c`
 (`mb_appkit_objc_bridge_t` installed when the image has a non-empty
-`__objc_classlist`). What is missing is the ObjC-side class registry for
-AppKit/Foundation headers and full-width guest IMP return capture.
+`__objc_classlist`). This branch adds the ObjC-side headers/class registry,
+full-width guest IMP return capture, the ObjC Cocoa `ObjCApp.app` and its
+validation.
+
+## 0. Owner signoff received
+
+- **DD-E1 approved (a):** runtime class pairs + per-method add; wrapper
+  layout addendum approved (thin wrappers with `isa` at offset 0 + C pointer;
+  `create_appkit_class` computes extra size from `class_getInstanceSize(super)`
+  and fails loudly with `instance size ... < ...` if the runtime returns a
+  smaller wrapper instance; the validation build created all six AppKit
+  classes, so the runtime supports wrapper instance size).
+- **DD-E2 approved (a):** concrete classes only; cluster subclasses are a
+  documented lookup gap.
+- **DD-E3 approved (a):** handwritten headers; keep
+  `@property (strong) NSWindow *window;` with explicit `_window` ivar and
+  `@dynamic window` + manual accessors; no `@property` synthesis claimed.
+- **DD-E4 approved (a):** full IMP returns x0/x1/v0; >16-byte struct (x8),
+  HFA >v0 and long double gaps documented.
+- **DD-E5 approved:** coverage as listed; NSEvent ObjC shell, C accessors
+  retained, ObjC dispatch documented gap.
+- **DD-E6 approved:** ObjCApp scope as specified.
 
 ---
 
-## 1. DD-E proposals (owner signoff required before T4)
+## 1. DD-E proposals (approved)
 
-### DD-E1 — Registration approach: **(a) runtime class pairs + per-method add**
+### DD-E1 — Registration approach: **(a) runtime class pairs + per-method add (approved)**
 
 Use `objc_allocateClassPair` / `objc_registerClassPair` for the AppKit
 classes, and add each method with its type encoding. Reject (b) static
@@ -32,7 +53,14 @@ Runtime API gap on 045fc0d: `mb_objc.h` exports
 `mb_objc_register_info()` + `mb_objc_info_add_method()` (declared in
 `objc_internal.h`, already exported by `objc_runtime.c`); no C file is
 edited. If agent C later exports `class_addMethod`, only the bridge helper
-body changes.
+body changes. **Implemented (T4–T6):** `src/objc_class_bridge.c` resolves
+lazy lookup symbols, creates AppKit class pairs with per-method adds
+(`mb_objc_class_bridge_add_method` -> `mb_objc_register_info()` +
+`mb_objc_info_add_method()`), and `create_appkit_class()` checks
+`class_getInstanceSize(cls) >= required_size`, printing
+`mb-objc-bridge: <class> instance size <got> < <required>` and returning 0
+if the runtime under-sizes the wrapper; the validation build registered all
+six AppKit classes.
 
 Foundation classes are already created and registered by
 `mb_objc_runtime_init()` -> `mb_foundation_init()` in
@@ -63,8 +91,15 @@ wrapper; `NSApplication delegate` is the real guest delegate object and is
 returned directly; `title`/`stringValue` go through the existing bridge
 `createNSStringUTF8`). No C struct layout changes; C-shim `TestApp.app`
 keeps its non-ObjC objects and `mb_appkit_delegate_shim_t` path.
+**Implemented addendum:** wrapper identity is cached in side tables
+(`g_view_cache`, `g_window_cache`, `g_app_cache`, 96 entries each), so
+repeated getters return the same ObjC object (`[label superview] ==
+contentView`) and wrapper objects are not freed back into the guest arena;
+`ObjCApp` keeps its delegate alive through static `g_delegate_keep`. The
+runtime created each class at the required wrapper instance size (verified
+by `class_getInstanceSize`).
 
-### DD-E2 — Class cluster policy: **(a) concrete classes only**
+### DD-E2 — Class cluster policy: **(a) concrete classes only (approved)**
 
 Register/use only the concrete names: `NSObject`, `NSString`,
 `NSArray`, `NSMutableArray`, `NSDictionary`, `NSMutableDictionary`,
@@ -76,7 +111,7 @@ bridge `utf8String`/`createNSStringUTF8`; `NSConstantString`/constant
 collections remain concrete subclasses. Documented gap: code that names a
 cluster subclass receives `nil` class lookup; no silent substitution.
 
-### DD-E3 — Header subset: **(a) handwrite minimal headers**
+### DD-E3 — Header subset: **(a) handwrite minimal headers (approved)**
 
 Headers live flat in `src/objc_headers/` (`Foundation.h`, `AppKit.h`,
 per-class headers). No Apple SDK header text is copied (license check
@@ -87,12 +122,14 @@ C's method encodings (`c`); `NSRect` is four `double`s (HFA in AAPCS64).
 
 Known gap and plan: the runtime has no `@property` accessor synthesis
 (COMPATIBILITY.md). `MyDelegate` declares
-`@property (strong) NSWindow *window;` as required; ObjCApp will provide an
-explicit `_window` ivar and manual `-window`/`-setWindow:` (or `@dynamic`
-if clang accepts it) instead of relying on runtime synthesis. This keeps
+`@property (strong) NSWindow *window;` as required; `ObjCApp.m` provides an
+explicit `_window` ivar, `@dynamic window;` and manual
+`-window`/`-setWindow:` instead of relying on runtime synthesis. This keeps
 the property declaration while avoiding a silent synthesis claim.
+**Implemented:** no `@property` synthesis is claimed; the validation build
+accepts `@dynamic window;` with the manual accessors.
 
-### DD-E4 — Full IMP returns: **(a) x0 64-bit + x1 + v0**
+### DD-E4 — Full IMP returns: **(a) x0 64-bit + x1 + v0 (approved)**
 
 Current `mb_appkit_call_guest_fn()` (`ns_application.c`) reads only the
 low byte of x0 (`exit_code` is `int`), which is the C-shim delegate path.
@@ -109,8 +146,15 @@ same engine-safe technique as agent A's thread guest stub; no
 the full capture and extract by selector/return kind. Gaps documented, not
 claimed: >16-byte struct returns via x8 hidden pointer, HFA struct returns
 beyond v0 (e.g. two-double struct uses v0+v1), long double.
+**Implemented:** the trampoline stores full x0, x1 and d0 (v0) into a RW
+result slot and returns to `MB_SHIM_RETURN_PC`; `ns_objc_bridge.c` uses
+`mb_appkit_guest_imp_call()`; the host test passes int `0x12345678`, pointer
+`0x1122334455667788`, a 16-byte struct in x0/x1 and double v0. Nested guest
+IMP re-entry saves the original outer stack bounds (`g_outer_lo/g_outer_hi`)
+and adds a synthetic `__MB_OBJC_OSTK` RW segment covering the outer stack,
+priming `mb_objc_fp_snapshot()` before the first nested run.
 
-### DD-E5 — Method coverage list
+### DD-E5 — Method coverage list (approved)
 
 Foundation: everything currently implemented and listed in T1 section 3
 (NSObject, NSString, NSArray/NSMutableArray, NSDictionary/
@@ -129,7 +173,7 @@ C accessors (`NSEvent_getType` etc.) stay the supported interface in this
 milestone; ObjC message dispatch to NSEvent objects is deferred (NSEvent
 records are C stack structs without isa; documented gap, not claimed).
 
-### DD-E6 — ObjCApp scope
+### DD-E6 — ObjCApp scope (approved)
 
 `tests/programs/agent-d/ObjCApp.app` (built by
 `tests/programs/agent-d/build-objc-app.sh`, ARM64 clang `-fobjc-arc` with
@@ -153,6 +197,10 @@ records are C stack structs without isa; documented gap, not claimed).
 - optional ObjC dylib variant (`ObjCSupport.dylib`) is **not** included in
   this branch pass; if added later, failures are attributed to A/B/C
   integration, not silently skipped.
+- **Implemented/validated (T6, T8):** `build-objc-app.sh` and
+  `build-objc-tests.sh` succeed; ObjCApp exits 0 under Xvfb in interpreter
+  and JIT with identical traces; C-shim `TestApp.app` still passes its
+  interpreter and JIT differential.
 
 ---
 
@@ -353,12 +401,49 @@ sources is `-I src/objc_headers`.
   x1, and v0 (double); struct2 returns two integer/pointer words; gaps:
   >16-byte structs (x8), HFA >v0, long double.
 
-### Implementation files to add after signoff (T4–T6; not created yet)
-`src/objc_class_bridge.c`, `src/foundation/ns_foundation_classes.c`,
-`src/appkit/ns_appkit_classes.c`, `src/appkit/ns_objc_bridge_returns.c`,
-updates to `src/appkit/ns_objc_bridge.c` and `src/appkit/ns_object_stub.c`
-(D-owned), ObjC tests/ObjCApp under `tests/programs/agent-d/`, and
-`tests/programs/agent-d/apply_registration.py` updates.
+### Implementation files (T4–T8; created/updated on this branch)
+- `src/objc_headers/`: 21 handwritten flat headers (Foundation/AppKit
+  umbrellas + per-class `@interface` headers).
+- `src/mb_objc_class_bridge.h`, `src/objc_class_bridge.c`: runtime class-pair
+  bridge, symbol lookup (`_OBJC_CLASS_$_`/`_OBJC_METACLASS_$_`), per-method
+  add via `mb_objc_register_info()` + `mb_objc_info_add_method()`, ready
+  flag; no C runtime file edited.
+- `src/foundation/ns_foundation_classes.c`: idempotent Foundation class
+  registration hook (resolves runtime class/metaclass, no duplicate class
+  pairs).
+- `src/appkit/ns_appkit_classes.c`: AppKit class creation with wrapper-size
+  check, wrapper adapters, wrapper identity caches (`g_view_cache`,
+  `g_window_cache`, `g_app_cache`, 96 entries each), NSRect/NSString/object
+  conversions.
+- `src/appkit/ns_objc_bridge_returns.h`,
+  `src/appkit/ns_objc_bridge_returns.c`: full x0/x1/v0 guest IMP return
+  capture; synthetic guest RX stub + RW result slot; nested re-entry saves
+  original outer stack bounds and adds the `__MB_OBJC_OSTK` RW segment;
+  primes `mb_objc_fp_snapshot()` before the first nested run.
+- D-owned updates: `src/appkit/ns_objc_bridge.c` (`bridge_send` uses full
+  capture; installs registration hook), `src/appkit/ns_object_stub.c`
+  (class bridge symbol lookup before generic lookup),
+  `src/appkit/ns_application.c` (`mb_appkit_get_link_ctx`; registration
+  before ObjC lookups in `NSApplicationMain`), `src/appkit/ns_appkit_internal.h`.
+- Tests/build: `tests/programs/agent-d/agent-d-foundation-dispatch.m`,
+  `agent-d-appkit-dispatch.m`, `agent-d-super-init.m`, `ObjCApp.m`,
+  `imp_returns_test.c`, `build-objc-app.sh`, `build-objc-tests.sh`.
+- Registration/docs: `tests/programs/agent-d/apply_registration.py`,
+  `tests/programs/agent-d/OBJC_COCOA_DESIGN.md`; temporary validation
+  workflow `.github/workflows/agent-d-objc-validation.yml` (removed from the
+  final head).
+- Line counts (new code, measured on the branch tree): headers
+  `src/objc_headers/*.h` = 517 lines (21 files); new bridge/AppKit files =
+  1178 lines (`mb_objc_class_bridge.h` 83, `objc_class_bridge.c` 125,
+  `ns_foundation_classes.c` 40, `ns_appkit_classes.c` 628,
+  `ns_objc_bridge_returns.h` 74, `ns_objc_bridge_returns.c` 228);
+  tests/build/apply script = 1314 lines (`agent-d-foundation-dispatch.m` 41,
+  `agent-d-appkit-dispatch.m` 62, `agent-d-super-init.m` 36, `ObjCApp.m` 59,
+  `imp_returns_test.c` 141, `build-objc-app.sh` 61, `build-objc-tests.sh` 43,
+  `apply_registration.py` 871); modified D-owned files = +26/-4 lines
+  (`ns_objc_bridge.c`, `ns_object_stub.c`, `ns_application.c`,
+  `ns_appkit_internal.h`). Total new code 3009 lines plus 26 modified
+  lines.
 
 ---
 
@@ -402,79 +487,120 @@ Trace is identical in interpreter and JIT.
 
 ---
 
-## 5. Tests and expected results (T6, after signoff)
+## 5. Tests and validation results (T6, T8)
+
+Validation on the branch tree with `apply_registration.py` applied and the
+temporary validation workflow: **`Passed: 168  Failed: 0  Skipped: 0`**
+(main baseline 157 checks / 53 comparisons / 0/0; D adds 11 checks). Expected
+comparisons: 57 (main 53 + 4 D-only: three ObjC guest tests + ObjCApp JIT
+differential).
 
 - `agent-d-foundation-dispatch` (guest ObjC): `[NSString stringWithFormat:]`,
-`[NSArray array]`, `[NSNumber numberWithInt:]`, `[NSMutableArray addObject:]`,
-`[NSDictionary dictionary]` via native msgSend; interp/JIT identical.
-- `agent-d-appkit-dispatch` (guest ObjC, under Xvfb):
-`[NSWindow alloc] initWithContentRect:...`, `[NSTextField alloc]
-initWithFrame:`, `[NSString stringWithFormat:]`, `setStringValue:`,
-`addSubview:`, `makeKeyAndOrderFront:`; exit 0; interp/JIT identical.
-- `agent-d-imp-returns` (host/guest bridge test): delegate returning int
-(>8-bit), pointer, double, 16-byte struct through full return capture;
-checks x0/x1/v0; expected `OK agent-d-imp-returns`.
-- `agent-d-super-init`: `[super init]` chain for guest class; expected
-`OK agent-d-super-init`.
+  `[NSArray array]`, `[NSNumber numberWithInt:]`, `[NSMutableArray addObject:]`,
+  `[NSDictionary dictionary]` via native msgSend; interpreter PASS, JIT
+  differential PASS; prints `OK agent-d-foundation-dispatch`.
+- `agent-d-appkit-dispatch` (guest ObjC, under Xvfb): `[NSWindow alloc]`
+  `initWithContentRect:...`, `[NSTextField alloc] initWithFrame:`,
+  `[NSString stringWithFormat:]`, `setStringValue:`, `addSubview:`,
+  `makeKeyAndOrderFront:`; interpreter PASS, JIT differential PASS; prints
+  `OK agent-d-appkit-dispatch`.
+- `agent-d-super-init`: single-level `DSuper : NSObject` `[super init]`;
+  interpreter PASS, JIT differential PASS; prints `OK agent-d-super-init`.
+  Multi-level `[super init]` (`DSub : DSuper`) is a C runtime gap
+  (`objc_msgSendSuper2` `super2` heuristic recursion in
+  `src/objc_msgsend.c`); the test is intentionally single-level so it does
+  not hide or weaken that gap.
+- `agent-d-imp-returns` (host/bridge test): delegate returning int
+  `0x12345678` (>8-bit), pointer `0x1122334455667788`, double and 16-byte
+  struct in x0/x1 through full return capture; build/run PASS; prints
+  `OK agent-d-imp-returns`.
 - `ObjCApp.app` under Xvfb: trace includes display connected, window
-mapped/title `ObjCApp`, text `Hello World`, terminate source (timer or
-cmd-q), display closed; timeout 5s; `MB_APPKIT_REQUIRE_X11=1`; xdpyinfo
-assert; interp/JIT identical; exit 0.
+  mapped/title `ObjCApp`, label `Hello World`, terminate source=timer,
+  display closed; timeout 5s; `MB_APPKIT_REQUIRE_X11=1`; `xdpyinfo` assert;
+  interpreter exit 0 and JIT differential PASS; interp/JIT traces identical.
+  Cmd-Q path uses `NSApplication_keyDown`; CI uses timer via
+  `MB_APPKIT_AUTOTERMINATE_MS`.
 - C-shim `TestApp.app` remains: `AppKit TestApp shows Hello and exits 0
-(interp)` + JIT differential.
-- Gate: current main 157/53/0/0; expected additions D-only (no A/B/C
-dependency): T6 guest tests + ObjCApp adds >= N checks and M
-comparisons; final report will quote exact numbers and attribution if
-any C/B-dependent test is deferred. No test weakening/skip to hide
-missing C/B; any C/B dependency is stated explicitly.
+  (interp)` PASS + JIT differential PASS; ObjC bridge delegate callbacks +
+  NSString PASS.
+- No test weakening or skip was used to hide missing C/B; the only C-affected
+  item (multi-level `[super init]`) is attributed above and covered
+  separately by C's `super2` gap.
 
 ---
 
 ## 6. Registration requests (script only; no shared-file edits)
 
-`tests/programs/agent-d/apply_registration.py` (T7) will be extended to
-apply on the integration tree:
-- `Makefile` SRCS/HDRS: add `src/objc_class_bridge.c`,
-  `src/foundation/ns_foundation_classes.c`,
+`tests/programs/agent-d/apply_registration.py` is the executable request; on
+the integration tree (A, B, C then D order) it applies idempotently:
+- `Makefile`: SRCS/HDRS add the ObjC bridge/AppKit/CF sources and headers
+  (`src/objc_class_bridge.c`, `src/foundation/ns_foundation_classes.c`,
   `src/appkit/ns_appkit_classes.c`, `src/appkit/ns_objc_bridge_returns.c`,
-  and headers `src/mb_objc_class_bridge.h`,
-  `src/appkit/ns_objc_bridge_returns.h`; add `-I src/objc_headers` for
-  host/guest builds where needed.
-- `tests/run.sh`: add ObjCApp/ObjC test build steps (clang `-fobjc-arc
-  -fobjc-runtime=macosx-11.0 -fno-constant-cfstrings -I src/objc_headers`),
-  Xvfb block for ObjCApp, and keep TestApp block; add host bridge tests.
-- `src/shims.c`: lookup wiring already includes `mb_appkit_shim_lookup`;
-  no additional shim needed if `mb_appkit_shim_lookup` calls
-  `mb_objc_class_bridge_lookup_symbol` (edit to ns_object_stub.c is a
-  D-owned file, not shared; no shared shims.c change required beyond
-  existing).
-- `src/main.c` / `src/app_bundle.c` init hooks: optional explicit
-  `mb_objc_register_foundation_classes(); mb_objc_register_appkit_classes();`
-  calls before link/run (lazy lookup already registers); if added, script
-  patches main.c only (shared file; script only).
-- CI Xvfb: existing TestApp/ObjC bridge block in ci.yml is already on main
-  (from earlier integration); only add ObjCApp build/run if the coordinator
-  wants ObjCApp in CI; build script path
-  `tests/programs/agent-d/build-objc-app.sh`.
-- Docs: add ObjC Cocoa/ObjC headers and class registration blocks to
-  ARCHITECTURE.md, COMPATIBILITY.md, CHANGELOG.md, ROADMAP.md; no doc
-  edits on branch.
+  `src/mb_objc_class_bridge.h`, `src/appkit/ns_objc_bridge_returns.h`,
+  plus existing CF/AppKit entries), `-lX11`, and the subdirectory
+  `$(dir $@)` mkdir rule; guest ObjC compiles use `-I src/objc_headers`.
+- `tests/run.sh`: host source list adds `ns_appkit_classes.c` and
+  `ns_objc_bridge_returns.c` (plus existing CF/AppKit sources) and
+  `-lX11`; AppKit TestApp block unchanged; new agent-d ObjC block guarded
+  by `MB_APPKIT_TESTS=1` (unless `MB_OBJC_TESTS=0`) builds ObjC tests and
+  ObjCApp via the two scripts, runs three guest ObjC tests interp/JIT
+  differential, guards Xvfb with `xdpyinfo`, runs ObjCApp interp/JIT
+  differential, and builds/runs the host `agent-d-imp-returns` test.
+- `src/shims.c`: includes, CF/AppKit lookup wiring and dispatch wiring;
+  existing D-owned changes in `src/appkit/ns_objc_bridge.c`,
+  `ns_object_stub.c`, `ns_application.c`, `ns_appkit_internal.h`; no
+  `src/darwin_syscall.c` change and no explicit `src/main.c` registration
+  needed (lazy lookup registers; script only adds app-bundle include and
+  dispatch).
+- `.github/workflows/ci.yml`: X11/Xvfb/python packages for matrix entries,
+  TestApp/Xvfb steps, ObjCApp/ObjC tests build step, failure log
+  `xvfb.log`, ShellCheck/Shell syntax script lists; `build.yml`,
+  `release.yml`, `code-quality.yml` add `libx11`/`libx11-dev` for `-lX11`.
+- Docs: old D CF/AppKit blocks plus T8 ObjC Cocoa blocks:
+  - `ARCHITECTURE.md`: marker-checked `insert_once` before `## Design rules`
+    for old D CF/AppKit section and new Objective-C Cocoa section (prevents
+    old D block duplication on reruns);
+  - `COMPATIBILITY.md`: old tables before `## AArch64...`; new
+    `## Objective-C Cocoa classes and ObjCApp (agent D)` table appended at
+    EOF;
+  - `CHANGELOG.md`: old D entry under `## 0.3.6`; new `- objc-cocoa:` entry
+    inserted before `## 0.3.5 (in development)`;
+  - `ROADMAP.md`: milestone 6 note; new `## Objective-C Cocoa app (agent D)`
+    section before `## Next work items`.
+- No shared file, A/B/C file, or PR #7 changed on this branch; the branch
+  keeps only D-owned files + test files under `tests/programs/agent-d/`.
+- Temporary validation workflow `.github/workflows/agent-d-objc-validation.yml`
+  is used for branch CI and removed from the final branch head.
+- Idempotence validation on a copy of the branch tree (job 156471747660):
+  `check-before would=14 patched=0 already=23 ok=23`;
+  `apply1 would=0 patched=14 already=23 ok=23`;
+  `check-after1 would=0 patched=0 already=37 ok=37`;
+  `apply2 would=0 patched=0 already=37 ok=37`;
+  `check-after2 would=0 patched=0 already=37 ok=37`; docs changed by apply2:
+  0; doc markers each exactly 1 (`ARCH_old=1`, `ARCH_objc=1`,
+  `ARCH_rules=1`, `COMPAT_objc=1`, `CHANGELOG_objc=1`, `ROADMAP_objc=1`).
+  Build: TestApp/ObjCApp/ObjCTests rc=0; `tests/run.sh` rc=0,
+  `Passed: 168  Failed: 0  Skipped: 0`, 57 JIT differential lines,
+  `OK agent-d-imp-returns`.
 
 ---
 
-## 7. Downstream readiness / expected post-integration
+## 7. Downstream readiness / post-integration result
 
-After owner signoff and T4–T6 implementation (on the same branch, no
-shared edits), the expected branch result is:
-- existing 157 checks / 53 comparisons unchanged plus D ObjC additions;
-- ObjC msgSend to Foundation/AppKit native classes works in interpreter
-  and JIT;
-- ObjCApp shows a window with `Hello World` under Xvfb, exits 0, timer
-  and Cmd-Q paths, identical interp/JIT trace;
+With owner signoff and D registration applied by `apply_registration.py` on
+the integration tree:
+- existing main 157 checks / 53 comparisons remain, plus D ObjC additions:
+  **168 checks / 0 failed / 0 skipped**, 57 comparisons expected;
+- ObjC msgSend to native Foundation/AppKit classes works in interpreter and
+  JIT;
+- ObjCApp shows a window with `Hello World` under Xvfb, exits 0, with timer
+  and Cmd-Q terminate paths, identical interp/JIT trace;
 - C-shim TestApp still passes both interpreter and JIT differential;
-- any C/B-dependent test is explicitly attributed; no silent stubs or
-  test skips.
+- C gap is explicit: multi-level `[super init]` `super2` recursion in agent
+  C's `objc_msgSendSuper2`; single-level test passes and is documented;
+- no shared file edits on the branch, no duplicate class registration, no
+  silent stubs or test skips, PR #7 untouched; temporary validation workflow
+  is not present on the final branch head.
 
-**Signoff requested:** approve or amend DD-E1..DD-E6 (including the thin
-ObjC wrapper layout in DD-E1 and the OP-E4 return-capture gaps). T4–T6
-start only after this signoff.
+**Signoff status:** DD-E1..DD-E6 approved (option (a) each); T4–T8
+implemented and validated.
