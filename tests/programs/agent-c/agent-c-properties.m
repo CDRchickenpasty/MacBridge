@@ -58,87 +58,91 @@ static int str_has(const char *s, const char *sub) {
 @end
 
 int main(void) {
-    int ok = 1;
+    int ok = 1, fail = 0;
+#define FAIL(n) do { ok = 0; if (!fail) fail = (n); } while (0)
     @autoreleasepool {
         Props *p = [[Props alloc] init];
         p.count = 5;
-        if (p.count != 5) ok = 0;
+        if (p.count != 5) FAIL(1);
         p.name = @"hi";
-        if (![p.name isEqualToString:@"hi"]) ok = 0;
+        if (![p.name isEqualToString:@"hi"]) FAIL(2);
         p.atomicName = @"atom";
-        if (![p.atomicName isEqualToString:@"atom"]) ok = 0;
+        if (![p.atomicName isEqualToString:@"atom"]) FAIL(3);
         p.on = 1;
-        if (!(p.on == 1) || [p isOn] != 1) ok = 0;
+        if (!(p.on == 1) || [p isOn] != 1) FAIL(4);
         p.renamed = @"rn";
-        if (![[p renamedGetter] isEqualToString:@"rn"]) ok = 0;
+        if (![[p renamedGetter] isEqualToString:@"rn"]) FAIL(5);
         p.ratio = 2.5;
-        if (p.ratio != 2.5) ok = 0;
+        if (p.ratio != 2.5) FAIL(6);
 
         NSObject *t = [[NSObject alloc] init];
         p.weakRef = t;
-        if (p.weakRef != t) ok = 0;
+        if (p.weakRef != t) FAIL(7);
         t = nil;
         [NSObject class];
-        if (p.weakRef != nil) ok = 0;
+        if (p.weakRef != nil) FAIL(8);
 
         NSString *cs = [NSString stringWithUTF8String:"copy-me"];
         p.copied = cs;
         cs = nil;
-        if (![p.copied isEqualToString:@"copy-me"]) ok = 0;
-        if (p.roCount != 0) ok = 0;
+        if (![p.copied isEqualToString:@"copy-me"]) FAIL(9);
+        if (p.roCount != 0) FAIL(10);
 
         /* runtime-synthesized accessors (@dynamic, ivars _dynamicProp/_dynCount) */
         p.dynamicProp = @"dyn";
-        if (![p.dynamicProp isEqualToString:@"dyn"]) ok = 0;
+        if (![p.dynamicProp isEqualToString:@"dyn"]) FAIL(11);
         p.dynCount = 42;
-        if (p.dynCount != 42) ok = 0;
+        if (p.dynCount != 42) FAIL(12);
         [p setDynamicProp:@"again"];
-        if (![[p dynamicProp] isEqualToString:@"again"]) ok = 0;
-        if ([p dynCount] != 42) ok = 0;
+        if (![[p dynamicProp] isEqualToString:@"again"]) FAIL(13);
+        if ([p dynCount] != 42) FAIL(14);
 
         /* introspection */
         void *prop = class_getProperty([Props class], "name");
         void *prop2 = class_getProperty([Props class], "copied");
         void *prop3 = class_getProperty([Props class], "count");
         void *prop4 = class_getProperty([Props class], "dynamicProp");
-        if (!prop || !prop2 || !prop3 || !prop4) ok = 0;
-        if (prop && !str_eq(property_getName(prop), "name")) ok = 0;
+        if (!prop || !prop2 || !prop3 || !prop4) FAIL(15);
+        if (prop && !str_eq(property_getName(prop), "name")) FAIL(16);
         if (prop2) {
             const char *a2 = property_getAttributes(prop2);
-            if (!a2 || !str_has(a2, "C") || !str_has(a2, "N")) ok = 0;
+            if (!a2 || !str_has(a2, "C") || !str_has(a2, "N")) FAIL(17);
         }
         if (prop3) {
             const char *a3 = property_getAttributes(prop3);
             if (!str_eq(property_getName(prop3), "count") || !a3 ||
                 !str_has(a3, "i"))
-                ok = 0;
+                FAIL(18);
         }
-        if (class_getProperty([Props class], "missing") != nil) ok = 0;
+        if (class_getProperty([Props class], "missing") != nil) FAIL(19);
         void *cprop = class_getClassProperty([Props class], "magic");
-        if (!cprop || !str_eq(property_getName(cprop), "magic")) ok = 0;
-        if (class_getClassProperty([Props class], "name") != nil) ok = 0;
-        if ([Props magic] != 77) ok = 0;
+        if (!cprop || !str_eq(property_getName(cprop), "magic")) FAIL(20);
+        if (class_getClassProperty([Props class], "name") != nil) FAIL(21);
+        if ([Props magic] != 77) FAIL(22);
 
         unsigned int n = 0;
         void **arr = class_copyPropertyList([Props class], &n);
         if (!arr || n < 10) {
-            ok = 0;
+            FAIL(23);
         } else {
             int found = 0;
             for (unsigned int i = 0; i < n; i++) {
                 const char *pn = property_getName(arr[i]);
                 if (pn && str_eq(pn, "dynamicProp")) found = 1;
             }
-            if (!found) ok = 0;
+            if (!found) FAIL(24);
             free(arr);
         }
     }
     [NSObject class];
     long live = mb_objc_live_object_count();
     long bal = mb_objc_balance_error_count();
-    if (ok && live == 0 && bal == 0)
+    if (live != 0) FAIL(25);
+    if (bal != 0) FAIL(26);
+    if (ok)
         mb_puts("OK objc-properties\n");
     else
-        mb_fail("objc-properties", 1);
+        mb_fail("objc-properties", fail ? fail : 99);
     return 0;
+#undef FAIL
 }
