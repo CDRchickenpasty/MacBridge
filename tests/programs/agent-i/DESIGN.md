@@ -228,14 +228,14 @@ uses `timeout 10` for the client and 5 s bounded waits for the server.
 | `src/xpc/xpc_message.c` | 835 | XPC objects, refcounts, binary encode/decode, guest arena |
 | `src/xpc/xpc_connection.c` | 682 | XPC connections, callbacks, shim lookup/dispatch |
 | `src/xpc/cf_message_port.c` | 446 | CFMessagePort subset over the same transport |
-| `tests/programs/agent-i/agent_i_test.h` | 218 | Freestanding guest helpers/imports + image stack main |
+| `tests/programs/agent-i/agent_i_test.h` | 217 | Freestanding guest helpers/imports + image stack main |
 | `tests/programs/agent-i/agent-i-xpc-ping.c` | 105 | Two-process ping/pong test |
 | `tests/programs/agent-i/agent-i-xpc-dict-array.c` | 142 | String/int64/data/array-of-strings round trip |
-| `tests/programs/agent-i/agent-i-cfport.c` | 104 | Two-process CFMessagePort request/reply test |
+| `tests/programs/agent-i/agent-i-cfport.c` | 110 | Two-process CFMessagePort request/reply test |
 | `tests/programs/agent-i/agent-i-xpc-no-server.c` | 43 | Standalone no-server error event test |
 | `tests/programs/agent-i/cfport_stub.S` | 22 | Guest trampoline forwarding x0..x7 + d0/d1 |
 | `tests/programs/agent-i/xpc_unit_test.c` | ~260 | Host in-process serialization/API unit tests |
-| `tests/programs/agent-i/run-xpc-test.sh` | 186 | Build + two-process orchestration for interp/JIT |
+| `tests/programs/agent-i/run-xpc-test.sh` | 191 | Build + two-process orchestration for interp/JIT |
 | `tests/programs/agent-i/apply_registration.py` | 413 | Idempotent shared-file registration requests |
 
 ---
@@ -320,6 +320,9 @@ I block on x86-64 with clang/ld64.lld installed.
   pointers that the interpreter's `mem_ok()` does not accept for guest
   loads; the CF test therefore compares with `CFEqual` and only checks the
   byte pointer for non-NULL. XPC's own strings/data are arena-backed.
+  Likewise `kCFRunLoopDefaultMode` is a host data symbol (the guest load of
+  its value is outside guest memory in interpreter mode), so the CF test
+  passes its own CFString replyMode (this subset only tests non-NULL).
 - `.app` launch path does not call `mb_xpc_set_link_ctx`; XPC callbacks in
   an `.app` guest would need that hook in `app_bundle.c` (registration
   request not included to keep D's file untouched).

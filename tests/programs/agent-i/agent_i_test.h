@@ -191,7 +191,6 @@ extern ai_i32 CFMessagePortSendRequest(CFMessagePortRef remote, ai_i32 msgid,
                                        double rcvTimeout, CFStringRef replyMode,
                                        CFDataRef *returnData);
 extern void CFMessagePortInvalidate(CFMessagePortRef ms);
-extern const void *kCFRunLoopDefaultMode;
 
 #define AI_CF_UTF8 0x08000100u
 

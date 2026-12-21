@@ -73,9 +73,15 @@ static int run_client(void) {
     if (!remote) ai_fail(kName, 32);
     CFDataRef data = CFDataCreate(0, (const ai_u8 *)"ping", 4);
     if (!data) ai_fail(kName, 33);
+    /* A real CFString replyMode (not kCFRunLoopDefaultMode: that extern data
+     * symbol lives in the host CF binary, so a guest load from it fails the
+     * interpreter's mem_ok check; this subset only tests non-NULL). */
+    CFStringRef mode = CFStringCreateWithCString(0, "mode", AI_CF_UTF8);
+    if (!mode) ai_fail(kName, 35);
     CFDataRef reply = 0;
     ai_i32 rc = CFMessagePortSendRequest(remote, 77, data, 2.0, 2.0,
-                                         kCFRunLoopDefaultMode, &reply);
+                                         mode, &reply);
+    CFRelease(mode);
     CFRelease(data);
     if (rc != 0) ai_fail(kName, 34 + (rc < 0 ? -rc : rc));
     if (!reply) ai_fail(kName, 41);

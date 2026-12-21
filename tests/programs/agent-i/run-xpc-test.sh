@@ -152,7 +152,12 @@ run_pair() {
         $cout == *"OK $name"* ]]; then
     ok "$name exchange ($jit)"
   else
-    bad "$name exchange ($jit): server rc=$src client rc=$crc; server log: ${sout: -160} client log: ${cout: -160}"
+    bad "$name exchange ($jit): server rc=$src client rc=$crc"
+    echo "--- $name ($jit) server log ---"
+    cat "$srvlog" 2>/dev/null
+    echo "--- $name ($jit) client log ---"
+    cat "$clilog" 2>/dev/null
+    echo "--- end $name ($jit) ---"
   fi
   rm -rf "$dir"
 }
