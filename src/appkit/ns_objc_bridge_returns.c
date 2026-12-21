@@ -59,17 +59,20 @@ int mb_appkit_guest_imp_call_available(void) {
 int mb_appkit_guest_imp_call(uint64_t fn, uint64_t self, uint64_t selector,
                              uint64_t a2, uint64_t a3, uint64_t a4,
                              uint64_t a5, mb_appkit_imp_result_t *out) {
+    static uint64_t g_outer_lo, g_outer_hi;
     if (out) memset(out, 0, sizeof(*out));
     if (!fn || !out) return 0;
     void *lctx_v = mb_appkit_get_link_ctx();
     if (!lctx_v) return 0;
     mb_link_ctx_t *ctx = (mb_link_ctx_t *)lctx_v;
     if (!ctx->img) return 0;
-    /* Prime the runtime's guest FP snapshot in the caller's (outer) stack
-     * before mb_a64_run() replaces the stack-bounds window; otherwise the
-     * first nested guest message caches it in an inner stack that a later
-     * re-entry no longer recognizes. */
-    (void)mb_objc_fp_snapshot();
+    /* The first re-entry runs while the original outer guest stack bounds
+     * are current; remember them because mb_a64_run() replaces the bounds
+     * window on every nested call.  Prime the runtime's FP snapshot there. */
+    if (!g_outer_lo) {
+        mb_stack_bounds(&g_outer_lo, &g_outer_hi);
+        (void)mb_objc_fp_snapshot();
+    }
 
     uint8_t *ret_page = (uint8_t *)mmap(NULL, MB_RET_PAGE,
                                         PROT_READ | PROT_WRITE,
@@ -91,9 +94,7 @@ int mb_appkit_guest_imp_call(uint64_t fn, uint64_t self, uint64_t selector,
 
     mb_image_t *src = ctx->img;
     size_t base_n = src->nsegs;
-    uint64_t outer_lo = 0, outer_hi = 0;
-    mb_stack_bounds(&outer_lo, &outer_hi);
-    int add_stack = outer_lo && outer_hi > outer_lo;
+    int add_stack = g_outer_lo && g_outer_hi > g_outer_lo;
     size_t extra_segs = add_stack ? 3 : 2;
     mb_seg_map_t *segs = (mb_seg_map_t *)calloc(base_n + extra_segs,
                                                 sizeof(*segs));
@@ -127,8 +128,8 @@ int mb_appkit_guest_imp_call(uint64_t fn, uint64_t self, uint64_t selector,
         mb_seg_map_t *os = &segs[base_n + 2];
         memset(os, 0, sizeof(*os));
         memcpy(os->segname, "__MB_OBJC_OSTK", 15);
-        os->vmaddr = outer_lo;
-        os->vmsize = outer_hi - outer_lo;
+        os->vmaddr = g_outer_lo;
+        os->vmsize = g_outer_hi - g_outer_lo;
         os->maxprot = 3;
         os->initprot = 3;
         os->mapped = 1;
