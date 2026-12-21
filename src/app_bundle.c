@@ -13,14 +13,15 @@
  *   6. return the guest exit status (0..255) or a negative MB_ERR_* code.
  *
  * Fallback: mb_link_add_dylib_file is used instead of agent B's
- * mb_dyld_dlopen until its contract is merged; the site is marked
- * MB-STUB: agent-b mb_dyld_dlopen.
+ * mb_dyld_dlopen until its contract is merged; the site is a documented
+ * fallback for a tree without mb_dyld.h.
  */
 #define _GNU_SOURCE
 #include "mb_app_bundle.h"
 
 #include "mb_appkit.h"
 #include "mb_cf.h"
+#include "mb_objc.h"
 #include "macho.h"
 #include "dyld.h"
 #include "shims.h"
@@ -57,6 +58,8 @@ static void *app_bundle_lookup(const char *name) {
     p = mb_cf_shim_lookup(name);
     if (p) return p;
     p = mb_appkit_shim_lookup(name);
+    if (p) return p;
+    p = mb_objc_lookup_symbol(name);
     if (p) return p;
 #if MB_HAVE_DYLD_API
     /* Agent B's image graph (dlopen handles + dependencies): the main bind
@@ -359,9 +362,8 @@ int mb_app_bundle_launch_ex(const char *app_path, int argc, char **argv,
             return MB_ERR_SYMBOL;
         }
 #else
-        /* MB-STUB: agent-b mb_dyld_dlopen */
-        /* Fallback until agent B's resolver is merged: map/register the
-         * dylib directly from Contents/Frameworks (absolute path), tolerating
+        /* Fallback only when mb_dyld.h is absent: map/register the dylib
+         * directly from Contents/Frameworks (absolute path), tolerating
          * a true MH_DYLIB (no entry point) and sliding a zero-base image. */
         rc = load_dylib_fallback(&ctx, abspath);
         if (rc != MB_OK) {
@@ -394,6 +396,16 @@ int mb_app_bundle_launch_ex(const char *app_path, int argc, char **argv,
         fprintf(stderr, "mb-app-bundle: %s: linked, entry 0x%llx\n", exec_path,
                 (unsigned long long)image.entry);
     mb_cf_bundle_set_main(bundle);
+    rc = mb_objc_bootstrap(&image);
+    if (rc != MB_OK) {
+        set_err("objc bootstrap failed: %s", err[0] ? err : "objc error");
+        mb_link_ctx_free(&ctx);
+        mb_macho_close(&image);
+        CFRelease(bundle);
+        return rc;
+    }
+    if (mb_objc_image_has_classes(&image))
+        mb_appkit_objc_bridge_install();
     mb_shims_init();
     mb_shims_set_args(g_argc, g_argv);
     mb_appkit_set_link_ctx(&ctx);

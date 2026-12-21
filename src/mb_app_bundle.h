@@ -39,7 +39,7 @@
  *          when mb_dyld.h is absent, the fallback maps the dylib from
  *          Contents/Frameworks directly, tolerates a true MH_DYLIB (no entry
  *          point) and slides a zero-base image above mmap_min_addr. Stub sites
- *          are marked MB-STUB: agent-b mb_dyld_dlopen.
+ *          are the documented fallback when mb_dyld.h is absent.
  *      A framework that exists in Contents/Frameworks but is not required by
  *      the main image is not loaded (Apple loads lazily via dlopen).
  *   6. mb_shims_init() + mb_shims_set_args(1, {exec_path}) (guarded against
@@ -62,7 +62,7 @@
  *
  * Agent C (ObjC runtime/Foundation) and agent B (dyld) are consumed through
  * optional interfaces only; this module compiles and runs without either via
- * the MB-STUB fallbacks documented in DESIGN.md section 15.
+ * the fallback notes in DESIGN.md section 15.
  */
 #ifndef MB_APP_BUNDLE_H
 #define MB_APP_BUNDLE_H

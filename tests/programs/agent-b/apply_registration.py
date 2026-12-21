@@ -70,13 +70,24 @@ def main():
     )
     run_prefix = run_anchor_tail[:-len("fi\n")]
     agent_b_run_block = """  # ---- agent B dyld: image graph, two-level symbols, rpath, weak, ObjC sections
+  # Folded hook: the runner's counters feed the main PASS/FAIL counters and its
+  # PASS lines are surfaced so 'PASS.*JIT differential' includes the six
+  # interp==JIT comparison checks; build/agent-b.log stays for diagnostics.
   if command -v "${CLANG:-clang}" >/dev/null 2>&1 &&
      command -v "${LD64_LLD:-ld64.lld}" >/dev/null 2>&1; then
-    if AGENT_B_GATE_JIT=1 bash "$HERE/tests/programs/agent-b/run-agent-b.sh" \
-         > "$BUILD/agent-b.log" 2>&1; then
-      ok "agent B dyld suite (image graph, symbols, fixups, ObjC sections)"
+    ALOG="$BUILD/agent-b.log"
+    AGENT_B_GATE_JIT=1 bash "$HERE/tests/programs/agent-b/run-agent-b.sh" \\
+         > "$ALOG" 2>&1
+    rc=$?
+    b_summary=$(sed -n 's/^Agent B: Passed: \\([0-9][0-9]*\\)  Failed: \\([0-9][0-9]*\\)  Comparisons: \\([0-9][0-9]*\\)$/\\1 \\2 \\3/p' "$ALOG" | tail -n 1)
+    if [[ $rc == 0 && $b_summary =~ ^([0-9]+)\\ ([0-9]+)\\ ([0-9]+)$ ]]; then
+      PASS=$((PASS + BASH_REMATCH[1]))
+      FAIL=$((FAIL + BASH_REMATCH[2]))
+      grep '^PASS: ' "$ALOG"
     else
-      bad "agent B dyld suite (see build/agent-b.log)"
+      FAIL=$((FAIL + 1))
+      echo "FAIL: agent B dyld suite (see build/agent-b.log)"
+      tail -40 "$ALOG"
     fi
   else
     skip "agent B dyld tests (clang/ld64.lld not installed)"

@@ -40,6 +40,8 @@
 #include "arm64.h"
 #include "shims.h"
 #include "darwin_syscall.h"
+#include "mb_thread.h"
+#include "mb_tls.h"
 
 #define A64_SENTINEL 0xdeadbeef00000000ULL
 
@@ -534,6 +536,33 @@ static void do_svc(a64_cpu_t *c) {
         return;
     }
     case 199: r = lseek((int)a0, (off_t)a1, (int)a2); break;
+    /* Agent A: Darwin threading/TLS syscalls (x16 = 0x2000000 | nr). */
+    case 286: { /* gettid(uidp, gidp) */
+        if (a0 && !mem_ok(c->ctx, a0, 4)) { errno = EFAULT; break; }
+        if (a1 && !mem_ok(c->ctx, a1, 4)) { errno = EFAULT; break; }
+        r = mb_thread_gettid((uint32_t *)(uintptr_t)a0, (uint32_t *)(uintptr_t)a1);
+        break;
+    }
+    case 301: r = mb_thread_psynch_mutexwait(a0, a1, a2, a3, a4); break;
+    case 302: r = mb_thread_psynch_mutexdrop(a0, a1, a2, a3, a4); break;
+    case 303: r = mb_thread_psynch_cvbroad(a0, a1, a2, a3, a4, a5, c->x[6]); break;
+    case 304: r = mb_thread_psynch_cvsignal(a0, a1, a2, a3, a4, a5, c->x[6], c->x[7]); break;
+    case 305: r = mb_thread_psynch_cvwait(a0, a1, a2, a3, a4, a5,
+                                          (int64_t)c->x[6], (uint32_t)c->x[7]); break;
+    case 306: r = mb_thread_psynch_rwlock(0, a0, a1, a2, a3, a4); break;
+    case 307: r = mb_thread_psynch_rwlock(1, a0, a1, a2, a3, a4); break;
+    case 308: case 309: r = mb_thread_psynch_rwlock(2, a0, a1, a2, a3, a4); break;
+    case 334: r = mb_thread_semwait_signal((int)a0, (int)a1, (int)a2, (int)a3,
+                                           (int64_t)a4, (int32_t)a5); break;
+    case 360: r = mb_thread_bsdthread_create(a0, a1, a2, a3, a4); break;
+    case 361: /* bsdthread_terminate: finish this guest thread */
+        mb_thread_bsdthread_terminate(a0, a1, a2, a3);
+        c->exited = 1;
+        c->exit_code = 0;
+        return;
+    case 372: r = (long)mb_thread_selfid(); break;
+    case 610: r = (long)mb_tls_get_self(); break;      /* MacBridge-private */
+    case 611: mb_tls_set_self(a0); r = 0; break;       /* MacBridge-private */
     default: errno = ENOSYS; r = -1; break;
     }
     guest_result(c, r);

@@ -73,6 +73,27 @@ static const sys_map_t g_sysmap[] = {
     { 338, 4,   MB_SYSARG_STAT, "stat64" },
     { 339, 5,   MB_SYSARG_STAT, "fstat64" },
     { 340, 6,   MB_SYSARG_STAT, "lstat64" },
+    /* Agent A threading/TLS syscalls.  The ARM64 engine implements
+     * them in do_svc(); the legacy x86-64 ptrace translator cannot
+     * translate them, so -1 makes it return ENOSYS (loud failure).
+     * gettid/thread_selfid map to Linux gettid (the x86 path does
+     * not write the Darwin uidp/gidp out-pointers). */
+    { 286, 186, MB_SYSARG_NONE, "gettid" },
+    { 301, -1,  MB_SYSARG_NONE, "psynch_mutexwait" },
+    { 302, -1,  MB_SYSARG_NONE, "psynch_mutexdrop" },
+    { 303, -1,  MB_SYSARG_NONE, "psynch_cvbroad" },
+    { 304, -1,  MB_SYSARG_NONE, "psynch_cvsignal" },
+    { 305, -1,  MB_SYSARG_NONE, "psynch_cvwait" },
+    { 306, -1,  MB_SYSARG_NONE, "psynch_rw_rdlock" },
+    { 307, -1,  MB_SYSARG_NONE, "psynch_rw_wrlock" },
+    { 308, -1,  MB_SYSARG_NONE, "psynch_rw_unlock" },
+    { 309, -1,  MB_SYSARG_NONE, "psynch_rw_unlock2" },
+    { 334, -1,  MB_SYSARG_NONE, "__semwait_signal" },
+    { 360, -1,  MB_SYSARG_NONE, "bsdthread_create" },
+    { 361, -1,  MB_SYSARG_NONE, "bsdthread_terminate" },
+    { 372, 186, MB_SYSARG_NONE, "thread_selfid" },
+    { 610, -1,  MB_SYSARG_NONE, "__thread_self" },
+    { 611, -1,  MB_SYSARG_NONE, "__thread_set_self" },
 };
 
 int mb_darwin_syscall_to_linux(uint64_t darwin_nr, int *argkind) {

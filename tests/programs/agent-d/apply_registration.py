@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply agent D's registration requests to a coordinator-owned MacBridge tree.
+r"""Apply agent D's registration requests to a coordinator-owned MacBridge tree.
 
 Usage:
     python3 tests/programs/agent-d/apply_registration.py [--check] [repo-root]

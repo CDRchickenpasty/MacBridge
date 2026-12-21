@@ -9,3 +9,12 @@ strings     O0 O1 O2 O3
 calls       O0 O1 O2 O3
 fp          O0 O1 O2 O3
 neon_instr  O0 O1 O2 O3
+
+# Agent A: thread/TLS/local Mach IPC guest ARM64 programs.
+agent-a-pthread-basic O2
+agent-a-tls           O2
+agent-a-mach-port     O2
+agent-a-mach-errors   O2
+
+# Agent D: CoreFoundation/AppKit guest ARM64 programs.
+cf_core O2

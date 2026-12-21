@@ -20,7 +20,9 @@ build() {
   gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
       -o "$BIN" \
       "$HERE/src/macho.c" "$HERE/src/dyld.c" "$HERE/src/shims.c" \
-      "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" "$HERE/src/main.c" -lm \
+      "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \
+      "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \
+      "$HERE/src/thread.c" "$HERE/src/tls.c" "$HERE/src/mach_ipc.c" "$HERE/src/cf/cf_string.c" "$HERE/src/cf/cf_array.c" "$HERE/src/cf/cf_dictionary.c" "$HERE/src/cf/cf_runloop.c" "$HERE/src/cf/cf_bundle.c" "$HERE/src/cf/cf_bplist.c" "$HERE/src/appkit/ns_application.c" "$HERE/src/appkit/ns_window.c" "$HERE/src/appkit/ns_view.c" "$HERE/src/appkit/ns_responder.c" "$HERE/src/appkit/ns_event.c" "$HERE/src/appkit/ns_object_stub.c" "$HERE/src/appkit/x11_backend.c" "$HERE/src/appkit/ns_objc_bridge.c" "$HERE/src/app_bundle.c" "$HERE/src/main.c" -lm -lX11 \
       || return 1
   return 0
 }
@@ -154,6 +156,46 @@ if is_x86_64; then
     bad "dry-run chained fixups output unexpected: $out"
   fi
 
+  # ---- agent C: Objective-C runtime + minimal Foundation guest tests
+  # run-agent-c.sh emits one RESULT line per check:
+  #   RESULT <name> PASS|FAIL interp=<rc> jit=<rc> eq=yes|no marker=yes|no
+  #   RESULT digest PASS|FAIL
+  # The hook turns them into one PASS per check and one
+  # "PASS: JIT differential <name> == interpreter" per interp/JIT comparison,
+  # so the standard harness summary counts N_C checks + M_C comparisons.
+  if command -v clang >/dev/null 2>&1 && command -v ld64.lld >/dev/null 2>&1; then
+    ALOG="$BUILD/agent-c.log"
+    bash "$HERE/tests/programs/agent-c/run-agent-c.sh" > "$ALOG" 2>&1
+    ac_seen=0
+    while read -r ac_tag ac_name ac_status ac_rest; do
+      [[ "$ac_tag" == "RESULT" ]] || continue
+      ac_seen=$((ac_seen + 1))
+      if [[ "$ac_name" == "digest" ]]; then
+        if [[ "$ac_status" == "PASS" ]]; then
+          ok "agent C: NSLog output deterministic digest"
+        else
+          bad "agent C: NSLog output deterministic digest"
+        fi
+        continue
+      fi
+      if [[ "$ac_status" == "PASS" && "$ac_rest" == *"eq=yes"* ]]; then
+        ok "agent C: $ac_name (interpreter == JIT, rc=0)"
+        ok "JIT differential $ac_name == interpreter"
+      else
+        bad "agent C: $ac_name ($ac_rest)"
+        bad "JIT differential $ac_name == interpreter"
+      fi
+    done < <(grep '^RESULT ' "$ALOG")
+    if [[ $ac_seen == 0 ]]; then
+      bad "agent C ObjC/Foundation suite (no results; see build/agent-c.log)"
+      tail -30 "$ALOG"
+    elif ! grep -q '^agent-c: Passed: .*Failed: 0' "$ALOG"; then
+      tail -30 "$ALOG"
+    fi
+  else
+    skip "agent C ObjC/Foundation tests (clang/ld64.lld not installed)"
+  fi
+
   # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)
   if command -v "${CLANG:-clang}" >/dev/null 2>&1 && command -v "${LD64_LLD:-ld64.lld}" >/dev/null 2>&1; then
     if bash "$HERE/scripts/build-clang-programs.sh" "$FIX/clang" >/dev/null 2>"$FIX/clang-build.log"; then
@@ -203,6 +245,22 @@ if is_x86_64; then
     skip "clang/ld64.lld not installed (compiled ARM64 program tests)"
   fi
 
+  # ---- Agent A: threading, TLS and local Mach IPC guest binaries.
+  for t in agent-a-pthread-basic agent-a-tls agent-a-mach-port \
+           agent-a-mach-errors; do
+    if [[ -x "$FIX/clang/$t-O2" ]]; then
+      run_expect "$t-O2 interpreter exits 0" 0 "$FIX/clang/$t-O2"
+      out=$(env -u MB_NO_JIT MB_JIT=1 "$BIN" "$FIX/clang/$t-O2" 2>&1); rc=$?
+      if [[ $rc == 0 && $out == *"OK $t"* ]]; then
+        ok "$t-O2 JIT alone prints OK $t"
+      else
+        bad "$t-O2 JIT alone (rc=$rc): $out"
+      fi
+    else
+      skip "Agent A $t-O2 not built"
+    fi
+  done
+
   # ---- syscall translation: hello writes 14 bytes; check exact stdout only
   out=$("$BIN" "$FIX/hello_bind" 2>/dev/null); rc=$?
   if [[ $rc == 0 && $out == "Hello, world!" ]]; then
@@ -210,7 +268,115 @@ if is_x86_64; then
   else
     bad "hello_bind stdout unexpected (rc=$rc): '$out'"
   fi
+
+  # ---- agent B dyld: image graph, two-level symbols, rpath, weak, ObjC sections
+  # Folded hook: the runner's counters feed the main PASS/FAIL counters and its
+  # PASS lines are surfaced so 'PASS.*JIT differential' includes the six
+  # interp==JIT comparison checks; build/agent-b.log stays for diagnostics.
+  if command -v "${CLANG:-clang}" >/dev/null 2>&1 &&
+     command -v "${LD64_LLD:-ld64.lld}" >/dev/null 2>&1; then
+    ALOG="$BUILD/agent-b.log"
+    AGENT_B_GATE_JIT=1 bash "$HERE/tests/programs/agent-b/run-agent-b.sh" \
+         > "$ALOG" 2>&1
+    rc=$?
+    b_summary=$(sed -n 's/^Agent B: Passed: \([0-9][0-9]*\)  Failed: \([0-9][0-9]*\)  Comparisons: \([0-9][0-9]*\)$/\1 \2 \3/p' "$ALOG" | tail -n 1)
+    if [[ $rc == 0 && $b_summary =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]]; then
+      PASS=$((PASS + BASH_REMATCH[1]))
+      FAIL=$((FAIL + BASH_REMATCH[2]))
+      grep '^PASS: ' "$ALOG"
+    else
+      FAIL=$((FAIL + 1))
+      echo "FAIL: agent B dyld suite (see build/agent-b.log)"
+      tail -40 "$ALOG"
+    fi
+  else
+    skip "agent B dyld tests (clang/ld64.lld not installed)"
+  fi
 fi
+
+  # ---- AppKit GUI app bundle (X11 + Xvfb; MB_APPKIT_TESTS=1 in CI)
+  if [[ ${MB_APPKIT_TESTS:-0} == 1 ]]; then
+    if ! is_x86_64; then
+      bad "AppKit TestApp requires an x86_64 host"
+    else
+      APP="$HERE/tests/programs/agent-d/TestApp.app"
+      APP_BIN="$APP/Contents/MacOS/TestApp"
+      if [[ ! -x "$APP_BIN" ]]; then
+        bad "AppKit TestApp.app missing: $APP_BIN"
+      elif ! command -v xdpyinfo >/dev/null 2>&1; then
+        bad "AppKit TestApp: xdpyinfo not installed (cannot verify X11 display)"
+      else
+        started_xvfb=0
+        XVFB_PID=
+        if [[ -z ${DISPLAY:-} ]] || ! xdpyinfo >/dev/null 2>&1; then
+          if command -v Xvfb >/dev/null 2>&1; then
+            Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >"$BUILD/xvfb.log" 2>&1 &
+            XVFB_PID=$!
+            started_xvfb=1
+            export DISPLAY=:99
+            for _ in $(seq 1 50); do
+              xdpyinfo >/dev/null 2>&1 && break
+              sleep 0.1
+            done
+          fi
+        fi
+        if [[ -z ${DISPLAY:-} ]] || ! xdpyinfo >/dev/null 2>&1; then
+          bad "AppKit TestApp: X11 display unavailable (Xvfb guard)"
+        else
+          out0=$(timeout 5 env MB_APPKIT_REQUIRE_X11=1 \
+                   MB_APPKIT_AUTOTERMINATE_MS=500 MB_APPKIT_TRACE=1 \
+                   "$BIN" "$APP" 2>&1); rc0=$?
+          out1=$(timeout 5 env MB_APPKIT_REQUIRE_X11=1 \
+                   MB_APPKIT_AUTOTERMINATE_MS=500 MB_APPKIT_TRACE=1 MB_JIT=1 \
+                   "$BIN" "$APP" 2>&1); rc1=$?
+          if [[ $rc0 == 0 && $out0 == *"mb-appkit:"* && $out0 == *"Hello"* ]]; then
+            ok "AppKit TestApp shows Hello and exits 0 (interp)"
+          else
+            bad "AppKit TestApp interp (rc=$rc0): $out0"
+          fi
+          if [[ $rc1 == 0 && $out0 == "$out1" ]]; then
+            ok "JIT differential TestApp.app == interpreter"
+          else
+            bad "JIT differential TestApp.app: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
+          fi
+        fi
+        if [[ $started_xvfb == 1 ]]; then
+          kill "$XVFB_PID" 2>/dev/null || true
+          wait "$XVFB_PID" 2>/dev/null || true
+        fi
+      fi
+    fi
+  fi
+
+  # ---- AppKit <-> ObjC runtime bridge proof (host-side, no X11 needed)
+  if [[ ${MB_APPKIT_TESTS:-0} == 1 ]]; then
+    if gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
+         -o "$BUILD/objc-bridge-test" \
+         "$HERE/tests/programs/agent-d/objc_bridge_test.c" \
+         "$HERE/src/macho.c" "$HERE/src/dyld.c" "$HERE/src/shims.c" \
+         "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \
+         "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \
+         "$HERE/src/thread.c" "$HERE/src/tls.c" "$HERE/src/mach_ipc.c" \
+         "$HERE/src/cf/cf_string.c" "$HERE/src/cf/cf_array.c" \
+         "$HERE/src/cf/cf_dictionary.c" "$HERE/src/cf/cf_runloop.c" \
+         "$HERE/src/cf/cf_bundle.c" "$HERE/src/cf/cf_bplist.c" \
+         "$HERE/src/appkit/ns_application.c" "$HERE/src/appkit/ns_window.c" \
+         "$HERE/src/appkit/ns_view.c" "$HERE/src/appkit/ns_responder.c" \
+         "$HERE/src/appkit/ns_event.c" "$HERE/src/appkit/ns_object_stub.c" \
+         "$HERE/src/appkit/x11_backend.c" \
+         "$HERE/src/appkit/ns_objc_bridge.c" "$HERE/src/app_bundle.c" \
+         -lm -lX11 2>"$BUILD/objc-bridge-build.log"; then
+      if timeout 10 "$BUILD/objc-bridge-test" >"$BUILD/objc-bridge.log" 2>&1; then
+        ok "ObjC bridge: delegate callbacks + NSString via AppKit"
+      else
+        bad "ObjC bridge host check (see build/objc-bridge.log)"
+        tail -20 "$BUILD/objc-bridge.log"
+      fi
+    else
+      bad "ObjC bridge host check build (see build/objc-bridge-build.log)"
+      tail -20 "$BUILD/objc-bridge-build.log"
+    fi
+  fi
 
 echo
 echo "Passed: $PASS  Failed: $FAIL  Skipped: $SKIP"

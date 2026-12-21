@@ -22,7 +22,9 @@
 #    define MB_OBJC_HAVE_THREADS 1
 #  endif
 #endif
-/* MB-STUB: agent-a mb_pthread_* (used only when mb_thread.h is absent) */
+/* Agent A's mb_thread.h is present on main: the lock helpers below wrap
+ * mb_pthread_once/mutex; the no-op single-threaded fallback compiles only
+ * for a tree without the header. */
 void mb_objc_lock_init(void);
 void mb_objc_lock(void);
 void mb_objc_unlock(void);

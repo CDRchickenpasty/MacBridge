@@ -58,10 +58,10 @@ const char *mb_appkit_last_error(void) {
     return mb_cf_last_error();
 }
 
-/* Convert an AppKit string argument to a newly allocated UTF-8 copy. In the
- * C-shim path the argument is a CFStringRef; with the ObjC bridge installed
- * it is an NSString*. NULL is treated as the empty string. */
-/* MB-STUB: agent-c mb_foundation_* */
+/* Convert an AppKit string argument to a newly allocated UTF-8 copy. A bridge
+ * NSString is converted through the runtime's UTF8String IMP; a CFStringRef is
+ * accepted for C-shim applications (including the C-shim TestApp). NULL is
+ * treated as the empty string. */
 int mb_appkit_string_to_utf8(void *nsstring, char **out, size_t *len) {
     if (out) *out = NULL;
     if (len) *len = 0;
@@ -78,17 +78,17 @@ int mb_appkit_string_to_utf8(void *nsstring, char **out, size_t *len) {
     size_t n = 0;
     if (g_bridge && g_bridge->abi_version == MB_APPKIT_OBJC_BRIDGE_ABI) {
         u = g_bridge->utf8String ? g_bridge->utf8String(nsstring) : NULL;
-        if (!u) {
-            mb_cf_set_error("AppKit string argument is not an NSString");
-            return -1;
-        }
-        n = strlen(u);
-    } else {
+        if (u) n = strlen(u);
+    }
+    if (!u && CFGetTypeID((CFTypeRef)nsstring) == CFStringGetTypeID()) {
         u = mb_cf_string_utf8((CFStringRef)nsstring, &n);
-        if (!u) {
-            mb_cf_set_error("AppKit string argument is not a CFString (no ObjC bridge)");
-            return -1;
-        }
+    }
+    if (!u) {
+        mb_cf_set_error(g_bridge &&
+                        g_bridge->abi_version == MB_APPKIT_OBJC_BRIDGE_ABI
+                        ? "AppKit string argument is neither NSString nor CFString"
+                        : "AppKit string argument is not a CFString (no ObjC bridge)");
+        return -1;
     }
     char *copy = (char *)malloc(n + 1);
     if (!copy) { mb_cf_set_error("out of memory"); return -1; }
@@ -114,10 +114,9 @@ void *mb_appkit_string_from_utf8(const char *s, size_t len) {
                                                       kCFStringEncodingUTF8, 0);
 }
 
-/* Minimal NSObject shim (fallback only; agent C's runtime supplies the real
- * NSObject). It records a class name and a refcount; AppKit does not use it
- * as an ObjC object. */
-/* MB-STUB: agent-c mb_foundation_* */
+/* Minimal NSObject shim (C-shim fallback when no ObjC class is involved;
+ * agent C's runtime supplies the real NSObject). It records a class name and
+ * a refcount; AppKit does not use it as an ObjC object. */
 typedef struct {
     uint32_t magic;
     uint32_t refs;
