@@ -10,7 +10,7 @@
 
 @class NSNotification;
 
-@protocol NSTextFieldDelegate <NSObject>
+@protocol NSTextFieldDelegate
 @optional
 - (void)controlTextDidChange:(NSNotification *)obj;
 - (void)controlTextDidEndEditing:(NSNotification *)obj;
