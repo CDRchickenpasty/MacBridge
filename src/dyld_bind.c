@@ -815,6 +815,7 @@ static int dyld_chained_walk(dyld_env_t *env, mb_dyld_node_t *node,
         int rc = MB_OK;
         if (is_bind) {
             uint32_t ordinal = (uint32_t)(raw & 0xFFFFFFULL);
+            uint64_t inline_addend = (raw >> 24) & 0xFFULL;
             if (ordinal >= imports_count) {
                 dyld_seterr(env, MB_ERR_FORMAT,
                             "\"%s\": LC_DYLD_CHAINED_FIXUPS bind ordinal %u >= imports_count %u",
@@ -836,7 +837,7 @@ static int dyld_chained_walk(dyld_env_t *env, mb_dyld_node_t *node,
                 value = 0;
                 if (env->ctx) env->ctx->weak_bind_count++;
             }
-            uint64_t v = value + (uint64_t)imports[ordinal].addend;
+            uint64_t v = value + (uint64_t)imports[ordinal].addend + inline_addend;
             rc = dyld_write_u64(env, node, addr, v, "chained fixup bind");
             if (rc != MB_OK) return rc;
             if (env->ctx) env->ctx->chained_fixups_count++;

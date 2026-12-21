@@ -47,6 +47,7 @@ def build(path, base, filetype):
         ("__objc_classlist", "__DATA", data_vm + 0x00, 16, 0x2000, 0),
         ("__objc_selrefs", "__DATA", data_vm + 0x10, 24, 0x2010, 0),
         ("__objc_protolist", "__DATA", data_vm + 0x30, 8, 0x2030, 0),
+        ("__objc_catlist", "__DATA", data_vm + 0x40, 16, 0x2040, 0),
     ]
     lcs = [seg_cmd("__TEXT", text_vm, 0x2000, 0, 0x2000, 5, text_sections),
            seg_cmd("__DATA", data_vm, 0x1000, 0x2000, 0x1000, 3, data_sections)]
@@ -63,6 +64,7 @@ def build(path, base, filetype):
     struct.pack_into("<QQ", buf, 0x2000, 0x1111, 0x2222)
     struct.pack_into("<QQQ", buf, 0x2010, 0x3333, 0x4444, 0x5555)
     struct.pack_into("<Q", buf, 0x2030, 0x6666)
+    struct.pack_into("<QQ", buf, 0x2040, 0x7777, 0x8888)
     with open(path, "wb") as f:
         f.write(buf)
     return path

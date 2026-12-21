@@ -150,6 +150,13 @@ ok "build agent-b-libSym"
 python3 "$HERE/gen-objc-stub.py" "$OUT" || { echo "FAIL: gen-objc-stub"; exit 1; }
 ok "generate ObjC section stubs"
 
+# ---- chained-fixups + ObjC image-registration fixtures (follow-up gaps)
+if [[ -f "$HERE/gen-chained-fixtures.py" ]]; then
+  python3 "$HERE/gen-chained-fixtures.py" "$OUT" || {
+    echo "FAIL: gen-chained-fixtures"; exit 1; }
+  ok "generate chained-fixups and ObjC-loader fixtures"
+fi
+
 # ---- host unit test (dlopen/dlsym/dlclose + ObjC section readout)
 gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -I "$ROOT/src" \
     -o "$OUT/host-test" "$HERE/host-test.c" "$ROOT/src/macho.c" \
@@ -207,11 +214,17 @@ else
 fi
 
 # ---- host checks for dlopen/dlsym/dlclose and ObjC section readout
-host_out=$("$OUT/host-test" "$OUT/stub-objc.dylib" "$OUT/stub-objc-main" \
-           "$OUT/libSym.dylib" 2>&1); host_rc=$?
+host_args=("$OUT/stub-objc.dylib" "$OUT/stub-objc-main" "$OUT/libSym.dylib")
+if [[ -f "$HERE/gen-chained-fixtures.py" ]]; then
+  host_args+=("$OUT")
+fi
+host_out=$("$OUT/host-test" "${host_args[@]}" 2>&1); host_rc=$?
 if [[ $host_rc == 0 && $host_out == *"0 failed"* && $host_out != *"FAIL:"* ]]; then
   ok "host-test: dlopen/dlsym/dlclose + ObjC sections"
   echo "$host_out" | tail -n 1
+  if [[ -f "$HERE/gen-chained-fixtures.py" ]]; then
+    echo "$host_out" | grep '^PASS: ' || true
+  fi
 else
   bad "host-test: rc=$host_rc"
   echo "$host_out"
