@@ -168,7 +168,6 @@ def main():
         "src/appkit/ns_view.c src/appkit/ns_responder.c "
         "src/appkit/ns_event.c src/appkit/ns_object_stub.c "
         "src/appkit/x11_backend.c src/appkit/ns_objc_bridge.c "
-        "src/objc_class_bridge.c src/foundation/ns_foundation_classes.c "
         "src/appkit/ns_appkit_classes.c "
         "src/appkit/ns_objc_bridge_returns.c src/app_bundle.c"
     )
@@ -234,8 +233,6 @@ def main():
         '"$HERE/src/appkit/ns_view.c" "$HERE/src/appkit/ns_responder.c" '
         '"$HERE/src/appkit/ns_event.c" "$HERE/src/appkit/ns_object_stub.c" '
         '"$HERE/src/appkit/x11_backend.c" "$HERE/src/appkit/ns_objc_bridge.c" '
-        '"$HERE/src/objc_class_bridge.c" '
-        '"$HERE/src/foundation/ns_foundation_classes.c" '
         '"$HERE/src/appkit/ns_appkit_classes.c" '
         '"$HERE/src/appkit/ns_objc_bridge_returns.c" "$HERE/src/app_bundle.c"'
     )
