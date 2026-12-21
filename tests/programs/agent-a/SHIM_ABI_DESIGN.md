@@ -1,0 +1,282 @@
+# Agent A Wave 3 — full-register shim ABI design report
+
+Branch `feat/agent-a-shim-abi` (off `054dec2`).  Scope: extend the guest
+shim dispatch with the Apple arm64 floating-point argument/return registers
+(DA3.1..DA3.4 below), ship by-value CoreGraphics/CoreText symbol variants
+against agent F's pointer-form core, widen libSystem coverage (os_log,
+version probes, libm, common libc additions) and test it from guest ARM64.
+
+Related reports in this directory: `SHIM_GAP_AUDIT.md` (T1 gap report),
+`KNOWN_GAPS.md` (wave 1/2 scope, updated for wave 3).
+
+---
+
+## 1. DA3.1..DA3.4 proposals and owner signoff
+
+Signoff is requested before any T4–T6 implementation; this section records
+the proposals and, after the owner's answer, the approval line.
+
+### DA3.1 — shim ABI shape
+
+**Proposal: (a) one ABI-aware table with a per-symbol flag.**  Keep
+`mb_shim_call(void *fn, const uint64_t args[6], uint64_t *ret)` unchanged
+for every existing caller (D's `--wrap=mb_shim_call` smoke test, the
+framework shim tables) and add `mb_shim_call_fp(void *fn,
+mb_shim_abi_v_t *abi)` for the full register file:
+
+```
+typedef enum { MB_SHIM_ABI_INT = 0, MB_SHIM_ABI_FP = 1 } mb_shim_abi_kind_t;
+typedef struct {
+    uint64_t x[8];     /* in x0..x7; out x0, x1 */
+    uint64_t d[8];     /* in d0..d7 (bit patterns) */
+    uint64_t v[4][2];  /* out v0..v3 ([i][0] low = d_i, [i][1] high) */
+} mb_shim_abi_v_t;
+```
+
+`src/mb_shim_abi.h` publishes the contract.  `mb_shim_abi_for_fn(fn)`
+reports INT/FP for a resolved address; `mb_shim_lookup_by_abi(name,
+&kind)` resolves an import name and tells the caller which entry to use.
+The engine (`src/arm64.c`) publishes x0..x7/d0..d7 with
+`mb_shim_abi_prepare()` before its existing `mb_shim_call()` line and
+merges x1/v0..v3 with `mb_shim_abi_finish()` after x0 is stored.  The
+`do_branch` text anchored by agents C and G (`mb_shim_enter(c->sp)`,
+`mb_unwind_set_current`, `int shim_ok = mb_shim_call(...)`,
+`c->x[0] = mask_sf(ret, 1);`) stays byte-identical so re-running their
+registration scripts still reports the edits as already applied.
+Option (b) (a second table checked first) is rejected: two lookup
+orders for the same import name make the INT/FP decision ambiguous.
+
+### DA3.2 — CG/CT by-value adapter
+
+**Proposal: (a) agent A's adapters translate the Apple by-value ABI into
+agent F's pointer-form core; F stays pointer-form and edits nothing.**
+`_CGContextFillRect` and the other by-value CG/CT names registered in
+`g_abi_fp_shims[]` resolve to FP adapters that build the `CGRect`/`CGPoint`/
+`CGColorComponents`/`CGFloat` from `d0..d3`/`d0..d1`/`d0` and call F's
+core with a pointer to a host stack copy; `CTLineGetTypographicBounds`
+returns the width as the double result in v0.
+
+F's pointer-form guest tests import the **same** symbol names as Apple
+binaries (`_CGContextFillRect`, `_CTLineDraw`, ...), so the adapters accept
+both register shapes: the pointer-form shape is recognised when the
+legacy pointer argument is a readable guest pointer to a plausible
+struct (`mb_shim_abi_guest_readable()` + finite, ordinary-magnitude
+doubles), and `CTLineDraw` additionally checks x0 against the live
+CGContext registry recorded by the `_CGContextCreateWithBitmap`/
+`_CGContextRelease` pass-through wrappers (F's order is (ctx, line,
+origin); Apple's is (line, ctx)).  This keeps all eight F guest tests on
+the existing pointer-form ABI without touching F's files.  Option (b)
+(F implements by-value itself) duplicates the adapter in F's files;
+option (c) (rename F's pointer-form guest imports with a build-script
+macro) would edit the shared `scripts/build-clang-programs.sh` and break
+any pointer-form guest built outside that script.  Known limitation:
+an Apple by-value caller whose *unspecified* x1/x2 happens to point at a
+plausible guest struct is misread as pointer-form (documented gap).
+
+Adapter list (all `MB_SHIM_ABI_FP`):
+
+* `_CGContextFillRect`, `_CGContextStrokeRect`, `_CGContextClearRect` —
+  CGRect in d0..d3 vs `&CGRect` in x1.
+* `_CGContextSetRGBFillColor`, `_CGContextSetRGBStrokeColor` —
+  four CGFloats in d0..d3 vs `&CGColorComponents` in x1.
+* `_CGContextSetAlpha`, `_CGContextSetLineWidth` — CGFloat in d0 vs
+  `&CGFloat` in x1.
+* `_CGContextMoveToPoint`, `_CGContextAddLineToPoint` — CGPoint in
+  d0..d1 vs `&CGPoint` in x1.
+* `_CGContextAddCurveToPoint` — six CGFloats in d0..d5 vs three CGPoint
+  pointers in x1..x3.
+* `_CGContextDrawImage` — CGRect in d0..d3 + image in x1 vs `&CGRect` in
+  x1 + image in x2.
+* `_CTFontCreateWithName` — CFStringRef in x0, CGFloat size in d0,
+  matrix in x1 (ignored, documented) vs C string in x0 + `&size` in x1.
+  The name is read as a C string when x0 is a readable guest C string,
+  otherwise through `CFStringGetCStringPtr(kCFStringEncodingUTF8)`.
+* `_CTLineDraw` — line in x0, context in x1 (draws at origin 0,0; no
+  text-position API is claimed) vs context in x0, line in x1, `&origin`
+  in x2.
+* `_CTLineGetTypographicBounds` — line in x0, ascent/descent/leading out
+  pointers in x1..x3, width returned in v0 vs F's x4 width out pointer.
+  Out pointers are only written when NULL or readable guest memory.
+* `_CGContextCreateWithBitmap`, `_CGContextRelease` — pass-through
+  wrappers that maintain the live context registry for `_CTLineDraw`.
+
+### DA3.3 — os_log behaviour
+
+**Proposal: (a) write one line to stderr, prefixed with subsystem,
+category and type; `MB_OSLOG=0` silences; no syslog.**  Format:
+
+```
+mb-oslog: <subsystem>: <category>: <type>: <formatted message>\n
+```
+
+`<type>` is `default|info|debug|error|fault` (the Apple type number is
+mapped; unknown values print `type<N>`).  The default handle
+(`_os_log_default`) uses subsystem `com.apple.os_log` and category
+`default`; `_os_log_create()` copies its two strings and returns an
+opaque handle (process lifetime, never freed).  `_os_log` and
+`_os_log_with_type` format their varargs from the Apple arm64 variadic
+stack slots at the caller SP published by the engine; the formatter
+supports `%%`, `%d`/`%i`, `%u`, `%x`/`%X`, `%o`, `%c`, `%s`, `%p`,
+`%f`/`%g`/`%e`, `%lld`/`%llu`/`%zu`-style length modifiers and
+`%{public}@` / `%{private}@` / `%{sensitive}@` / `%@` (the `@` argument
+is printed as a C string; ObjC object descriptions are not looked up).
+`_os_log_impl`/`_os_log_error_impl` print the format string only (the
+serialized binary argument buffer is not decoded — documented gap).
+Option (b) swallows output unless `MB_OSLOG=1`; option (c) attempts a
+real syslog connection.  Neither is chosen: (a) is deterministic and
+CI-testable through stderr.
+
+### DA3.4 — libSystem expansion list
+
+**Proposal: (a) the curated list in `SHIM_GAP_AUDIT.md`.**  Add (this
+wave): the os_log family above, `___isPlatformVersionAtLeast` and
+`___isOSVersionAtLeast` (compare `major.minor.patch` against 14.0.0, or
+the `MB_MACOS_VERSION` / `MB_PLATFORM_VERSION` `major.minor[.patch]`
+environment override), `_clock_gettime_nsec_np`, `_getpagesize`, `_uname`
+(Darwin 5×256 `utsname`: Darwin / host nodename / 23.0.0 / Darwin Kernel
+Version text / arm64), the string additions (`_strlcpy`, `_strlcat`,
+`_strnlen`, `_strspn`, `_strcspn`, `_strpbrk`, `_memmem`, `_bcmp`), the
+B dyld `dlopen` family (`_dlopen`, `_dlsym`, `_dlclose`), and 31 libm
+double functions as MB_SHIM_ABI_FP shims.  Everything else in the audit
+stays an explicit gap (`_sysctl`, `_fcntl`, `_poll`, signals,
+`posix_spawn`, `_os_unfair_lock_*`, float libm, `_dlerror`, ...).
+Option (b) (a much larger raw list) has no Apple fixture to validate it;
+option (c) (minimum os_log only) leaves common math/string imports
+unresolved.  `_os_unfair_lock_*` and `_sysctl` are listed as the next
+families for a later ticket, not claimed here.
+
+---
+
+## 2. T1 gap report
+
+See `SHIM_GAP_AUDIT.md` in this directory (symbol | currently shimmed |
+needed for Apple-linked ObjC app, by family).  Summary: on `054dec2` the
+libSystem table covers process/memory/string/stdio/POSIX/time/random,
+agent A's threading/local-Mach bridges, agent G's unwinder, agent F's
+pointer-form CG/CT tables and the C/D/E/H/I framework tables.  Missing
+families added here: FP register ABI, by-value CG/CT, os_log, platform
+version probes, libm, `clock_gettime_nsec_np`, `uname`, `getpagesize`,
+`strl*`/`memmem`/`bcmp`, `dlopen` family.  Still missing: `_sysctl`,
+`fcntl`/`ioctl`/`poll`, signals, `posix_spawn`, `_os_unfair_lock_*`,
+float libm, `_dlerror`, `_NSGetExecutablePath`.
+
+## 3. T3 export manifest (`src/mb_shim_abi.h`)
+
+Published first (commit `4675285`, pushed before any `arm64.c` edit) so F
+and D can compile against it.
+
+* Constants/types: `MB_SHIM_ABI_ABI_VERSION` (1),
+  `mb_shim_abi_kind_t { MB_SHIM_ABI_INT=0, MB_SHIM_ABI_FP=1 }`,
+  `mb_shim_abi_v_t { uint64_t x[8]; uint64_t d[8]; uint64_t v[4][2]; }`.
+* Functions: `mb_shim_abi_for_fn(void *fn)` → kind;
+  `mb_shim_lookup_by_abi(const char *name, mb_shim_abi_kind_t *kind_out)`
+  → host address (same value as `mb_shim_lookup`) and kind;
+  `mb_shim_call_fp(void *fn, mb_shim_abi_v_t *abi)` → 1 handled / 0 not;
+  `mb_shim_abi_prepare(uint64_t sp, const uint64_t x[8],
+  const uint64_t v[32][2])`; `mb_shim_abi_finish(uint64_t *x,
+  uint64_t v[32][2])`; `mb_shim_abi_guest_readable(uint64_t addr,
+  size_t len)`; inline helpers `mb_shim_abi_get_d`, `mb_shim_abi_set_d`,
+  `mb_shim_abi_set_v`.
+* Unchanged exports relied on: `mb_shim_call(void *fn, const uint64_t
+  args[6], uint64_t *ret)`, `mb_shim_lookup(const char *name)`,
+  `int mb_guest_exit_requested` / `int mb_guest_exit_code`.
+* ABI notes: argument/return structs match the Apple arm64 C ABI used by
+  clang (HFA up to 4 doubles in d0..d3 / returned in v0..v3, scalar double
+  in d0 / returned in v0, 16-byte integer structs in x0/x1, integer args
+  x0..x7); the legacy MB_SHIM_ABI_INT path still forwards only x0..x5 and
+  writes only x0.  `mb_shim_abi_prepare` state is `_Thread_local` (one
+  register file per guest/host thread).
+
+## 4. Design summary
+
+(placeholder — filled after T4–T6 implementation)
+
+## 5. Implementation files | lines
+
+(placeholder — filled after implementation)
+
+## 6. Tests and diff results
+
+(placeholder — filled after the branch CI run)
+
+## 7. CI result
+
+(placeholder — filled from the pushed branch run)
+
+## 8. Known gaps
+
+* By-value detection of the pointer-form register shape is a heuristic
+  for the struct-argument CG/CT calls (x1/x2 readable guest pointer to a
+  plausible struct); an Apple by-value caller that leaves such a pointer
+  in the unspecified register would be misrouted.  `_CTLineDraw` is
+  deterministic through the context registry.
+* `_CTFontCreateWithName` ignores the `CGAffineTransform *matrix`
+  argument and does not decode an arbitrary Apple CFString (only MacBridge
+  CFStringRef or a C string is read).
+* `_CTLineDraw` by-value draws at origin (0,0); there is no text-position
+  API.
+* `_CTLineGetTypographicBounds` writes width to x4 only when x4 is a
+  readable guest pointer (pointer-form); an Apple call with a plausible
+  stale x4 would see an extra 8-byte write there while the return value
+  in v0 stays correct.
+* `_os_log_impl` / `_os_log_error_impl` print the format string only;
+  the serialized binary argument buffer is not decoded.  `%@` prints the
+  pointer as a C string, not an ObjC object description.
+* `_getpagesize` returns the host page size (4 KiB), not Apple arm64's
+  16 KiB, to stay consistent with the engine's Linux mappings.
+* `_uname` reports a synthetic Darwin 23.0.0 release and the host
+  nodename; `_sysctl`/`_sysctlbyname` are not shimmed.
+* libm covers double-precision functions only; float/long-double variants
+  are missing.
+* No real Apple-built binary is executed in CI; os_log/CG by-value tests
+  are guest ARM64 tests written for this repo.
+* Branch-only validation workflow `.github/workflows/agent-a-wave3.yml`
+  is temporary and removed before the PR is marked ready.
+
+## 9. apply_registration.py requests
+
+`python3 tests/programs/agent-a/apply_registration.py [--check] [root]`
+stays idempotent and now also requests (shared files are edited only by
+the script, never on the branch):
+
+1. `tests/programs.manifest`: six `O2` guest entries —
+   `agent-a-shim-fp`, `agent-a-cg-byvalue`, `agent-a-ct-byvalue`,
+   `agent-a-oslog`, `agent-a-platform`, `agent-a-libsystem-audit` under
+   the existing `# Agent A:` header (the generic manifest loop then adds
+   one PASS check plus one JIT differential comparison each).
+2. `tests/run.sh`: extend the existing `for t in agent-a-...` loop list
+   with the same six names (two PASS checks each: interpreter exit 0 and
+   JIT alone prints `OK <name>`).  The transition accepts the wave-2 loop
+   list (main `054dec2`) and the pre-wave-2 list, so the script applies
+   on both.
+3. Docs: append the Wave 3 shim-ABI section and compatibility rows to
+   `ARCHITECTURE.md` / `COMPATIBILITY.md` (marker-checked, appended so
+   wave 1/2 anchors stay intact) and the changelog entry to
+   `CHANGELOG.md`.
+4. No Makefile or `tests/run.sh` build-source edit is needed:
+   `src/mb_shim_abi.h` matches the existing `$(wildcard src/mb_*.h)` and
+   the implementation lives in `src/shims.c`/`src/arm64.c`.
+   No `.github/workflows/ci.yml` edit is requested; the coordinator
+   updates the counted gates (302 → 320 checks, 107 → 113 comparisons,
+   see section 7).
+
+## 10. Downstream readiness
+
+* **Agent F (CG/CT)**: existing pointer-form guest tests keep their
+  symbol names and pass through the dual-form adapters unchanged; no F
+  file is edited.  The Apple by-value names now translate into F's core.
+  F's wave-3 symbols that take CGFloats/CGPoint/CGSize/CGAffineTransform
+  by value in Apple's ABI (`CGContextSetGrayFillColor` gray+alpha,
+  `CGContextClipToRect`, `CGContextSetLineDash` phase,
+  `CGContextDrawLinearGradient`/`DrawRadialGradient` points,
+  `CGGradientCreateWithColors` is pointer-form) still need adapters in
+  `g_abi_fp_shims[]` once F's wave 3 branch merges; F's wave 3 report
+  publishes the exact argument classes for that.
+* **Agent D (AppKit/CF)**: CF and AppKit exports stay pointer-form (x0..x5
+  / RAX); any Apple by-value CF/AppKit symbol (e.g. CGRect/NSRect
+  by-value) can register an MB_SHIM_ABI_FP adapter in `g_abi_fp_shims[]`
+  or call `mb_shim_lookup_by_abi()` to learn the convention.
+* **Downstream callers** resolve `mb_shim_lookup_by_abi(name, &kind)` and
+  dispatch with `mb_shim_call_fp(fn, &abi)`; `mb_shim_lookup()` still
+  returns the callable address, `mb_shim_call()` still handles the
+  legacy INT shims and the smoke-test `--wrap=mb_shim_call` link.
