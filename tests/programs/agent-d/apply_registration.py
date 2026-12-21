@@ -538,11 +538,17 @@ def main():
         "            apt-get install -y --no-install-recommends make python3 gcc libc6-dev libx11-dev ca-certificates >/dev/null\n",
         "ci.yml sanitizers libx11-dev",
     )
-    replace_once(
+    def fix_clang_packages(line):
+        body = line.rstrip("\n")
+        for tok in ("libx11-dev", "xvfb", "x11-utils", "python3"):
+            if tok not in body:
+                body += " " + tok
+        return body + "\n"
+    edit_line_merge(
         ci,
-        "          sudo apt-get install -y clang lld llvm\n",
-        "          sudo apt-get install -y clang lld llvm libx11-dev xvfb x11-utils\n",
-        "ci.yml clang-arm64 X11/Xvfb packages",
+        lambda l: l.startswith("          sudo apt-get install -y clang lld llvm"),
+        fix_clang_packages,
+        "ci.yml clang-arm64 X11/Xvfb/python3 packages",
     )
     ci_steps = """      - name: Build AppKit TestApp.app bundle
         run: bash tests/programs/agent-d/build-test-app.sh
@@ -601,9 +607,13 @@ def main():
     )
     replace_once(
         ci,
-        "          sudo apt-get install -y clang lld llvm libx11-dev xvfb x11-utils\n",
-        "          sudo apt-get install -y clang lld llvm libx11-dev xvfb x11-utils python3\n",
-        "ci.yml clang-arm64 python3",
+        "      - name: Build AppKit TestApp.app bundle\n",
+        "      - name: Build ObjCApp.app and agent-d ObjC tests\n"
+        "        run: |\n"
+        "          bash tests/programs/agent-d/build-objc-app.sh\n"
+        "          bash tests/programs/agent-d/build-objc-tests.sh\n"
+        "      - name: Build AppKit TestApp.app bundle\n",
+        "ci.yml ObjCApp/ObjC test build step",
     )
 
     # 7. Package-build workflows need libX11 because the Makefile links -lX11.
