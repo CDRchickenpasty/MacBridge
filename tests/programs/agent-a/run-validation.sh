@@ -48,13 +48,13 @@ else
 fi
 
 # ---- 3. worker-thread JIT differential and stats proof
-exe="$FIX/agent-a-jit-threads-O2"
+exe="$FIX/agent-a-jit-threads"
 if [[ -x "$exe" ]]; then
   out_i=$(timeout 120 env -u MB_JIT -u MB_NO_JIT "$BIN" "$exe" 2>&1); rc_i=$?
   if [[ $rc_i == 0 && $out_i == *"OK agent-a-jit-threads"* ]]; then
-    ok "agent-a-jit-threads-O2 interpreter prints OK agent-a-jit-threads"
+    ok "agent-a-jit-threads interpreter prints OK agent-a-jit-threads"
   else
-    bad "agent-a-jit-threads-O2 interpreter (rc=$rc_i): $out_i"
+    bad "agent-a-jit-threads interpreter (rc=$rc_i): $out_i"
   fi
   out_j=$(timeout 120 env -u MB_NO_JIT MB_JIT=1 "$BIN" "$exe" 2>&1); rc_j=$?
   if [[ $rc_j == 0 && $out_j == "$out_i" ]]; then
@@ -89,19 +89,19 @@ if [[ -x "$exe" ]]; then
     bad "worker JIT stats: expected per-thread stats lines, got $nstats"
   fi
 else
-  bad "agent-a-jit-threads-O2 not built"
+  bad "agent-a-jit-threads not built"
 fi
 
 # ---- 4. guest Mach rights binary (needs the _mach_port_mod_refs bridge)
-exe="$FIX/agent-a-mach-rights-O2"
+exe="$FIX/agent-a-mach-rights"
 if grep -q 'F("_mach_port_mod_refs", mb_darwin_mach_port_mod_refs)' \
      "$ROOT/src/shims.c"; then
   if [[ -x "$exe" ]]; then
     out_i=$(timeout 120 env -u MB_JIT -u MB_NO_JIT "$BIN" "$exe" 2>&1); rc_i=$?
     if [[ $rc_i == 0 && $out_i == *"OK agent-a-mach-rights"* ]]; then
-      ok "agent-a-mach-rights-O2 interpreter prints OK agent-a-mach-rights"
+      ok "agent-a-mach-rights interpreter prints OK agent-a-mach-rights"
     else
-      bad "agent-a-mach-rights-O2 interpreter (rc=$rc_i): $out_i"
+      bad "agent-a-mach-rights interpreter (rc=$rc_i): $out_i"
     fi
     out_j=$(timeout 120 env -u MB_NO_JIT MB_JIT=1 "$BIN" "$exe" 2>&1); rc_j=$?
     if [[ $rc_j == 0 && $out_j == "$out_i" ]]; then
@@ -110,10 +110,10 @@ if grep -q 'F("_mach_port_mod_refs", mb_darwin_mach_port_mod_refs)' \
       bad "JIT differential agent-a-mach-rights != interpreter (interp rc=$rc_i '$out_i', jit rc=$rc_j '$out_j')"
     fi
   else
-    bad "agent-a-mach-rights-O2 not built"
+    bad "agent-a-mach-rights not built"
   fi
 else
-  skip "agent-a-mach-rights-O2 (apply_registration.py adds the _mach_port_mod_refs bridge)"
+  skip "agent-a-mach-rights (apply_registration.py adds the _mach_port_mod_refs bridge)"
 fi
 
 echo
