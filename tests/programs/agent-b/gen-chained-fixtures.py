@@ -156,7 +156,7 @@ def build_imports(imports, imports_format, names):
 def chained_payload(ptr_format, page_start, extra_starts, segment_size,
                     imports=(), imports_format=1, symbols_format=0,
                     compress_level=6, compress_strategy=None, names_prefix=b"",
-                    corrupt_symbols=None):
+                    corrupt_symbols=None, expect_deflate_type=None):
     """Build an LC_DYLD_CHAINED_FIXUPS payload.
 
     page_start: list of uint16 entries for the page_start[] array.
@@ -178,6 +178,10 @@ def chained_payload(ptr_format, page_start, extra_starts, segment_size,
             kw["strategy"] = compress_strategy
         co = zlib.compressobj(**kw)
         symbols_blob = co.compress(bytes(names)) + co.flush()
+        if expect_deflate_type is not None:
+            btype = (symbols_blob[2] >> 1) & 3
+            assert btype == expect_deflate_type, \
+                (btype, expect_deflate_type, len(symbols_blob))
     else:
         symbols_blob = bytes(names)
     if corrupt_symbols is not None:
@@ -212,12 +216,13 @@ def make_chain_fixture(outdir, name, base, ptr_format, page_start,
                        extra_starts, words, imports=(), imports_format=1,
                        symbols_format=0, compress_level=6,
                        compress_strategy=None, names_prefix=b"",
-                       corrupt_symbols=None, deps_extra=()):
+                       corrupt_symbols=None, deps_extra=(),
+                       expect_deflate_type=None):
     """Create a chained-fixups MH_EXECUTE and return (path, slot_offsets)."""
     payload = chained_payload(ptr_format, page_start, extra_starts, DATA_SIZE,
                               imports, imports_format, symbols_format,
                               compress_level, compress_strategy, names_prefix,
-                              corrupt_symbols)
+                              corrupt_symbols, expect_deflate_type)
     deps = list(deps_extra)
     if imports:
         deps.insert(0, "/usr/lib/libSystem.B.dylib")
@@ -280,18 +285,18 @@ def main():
     # Each bind has imports-format-2 addend 0x1000 and inline addend 0x20;
     # host-test's shim resolver returns 0x11110000 for _write.
     zlib_cases = [
-        ("chain-zlib-stored", 0x404000000, 0, zlib.Z_DEFAULT_STRATEGY, b""),
-        ("chain-zlib-fixed", 0x404100000, 6, zlib.Z_FIXED, b""),
+        ("chain-zlib-stored", 0x404000000, 0, zlib.Z_DEFAULT_STRATEGY, b"", 0),
+        ("chain-zlib-fixed", 0x404100000, 6, zlib.Z_FIXED, b"", 1),
         ("chain-zlib-dynamic", 0x404200000, 9, zlib.Z_DEFAULT_STRATEGY,
-         bytes(range(32, 127)) * 8),
+         bytes(range(32, 127)) * 8, 2),
     ]
-    for name, base, level, strategy, prefix in zlib_cases:
+    for name, base, level, strategy, prefix, btype in zlib_cases:
         words = {0x10: bind_word(0, 0x20, 0)}
         make_chain_fixture(outdir, name, base, 2, [0x10], [], words,
                            imports=[("_write", 1, 0, 0x1000)],
                            imports_format=2, symbols_format=1,
                            compress_level=level, compress_strategy=strategy,
-                           names_prefix=prefix)
+                           names_prefix=prefix, expect_deflate_type=btype)
         expect(name, base + 0x2010, 0x11110000 + 0x1000 + 0x20)
 
     # ---- corrupt zlib stream -> explicit quoted error

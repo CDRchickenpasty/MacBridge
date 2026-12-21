@@ -581,6 +581,7 @@ static int huff_build(mb_huff_t *h, const uint8_t *len, int n) {
         if ((int)offs[i] + (int)h->count[i] > 288) return -1;
         offs[i + 1] = (uint16_t)(offs[i] + h->count[i]);
     }
+    if ((int)offs[15] + (int)h->count[15] > 288) return -1;
     for (int i = 0; i < n; i++) {
         if (!len[i]) continue;
         if (offs[len[i]] >= 288) return -1;
@@ -767,6 +768,24 @@ static int dyld_inflate_symbols(const uint8_t *src, size_t src_size,
         if (rc != 0) break;
     }
     if (s.err || !final) {
+        free(s.out);
+        return -1;
+    }
+    inf_align(&s);
+    int c0 = inf_byte(&s), c1 = inf_byte(&s);
+    int c2 = inf_byte(&s), c3 = inf_byte(&s);
+    if (s.err) {
+        free(s.out);
+        return -1;
+    }
+    uint32_t want = ((uint32_t)c0 << 24) | ((uint32_t)c1 << 16) |
+                    ((uint32_t)c2 << 8) | (uint32_t)c3;
+    uint32_t a = 1, b = 0;
+    for (size_t i = 0; i < s.out_len; i++) {
+        a = (a + s.out[i]) % 65521u;
+        b = (b + a) % 65521u;
+    }
+    if (((b << 16) | a) != want) {
         free(s.out);
         return -1;
     }
