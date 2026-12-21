@@ -47,7 +47,10 @@ Anchors checked against the A, B and C registration scripts:
 - Docs: ARCHITECTURE/COMPATIBILITY/CHANGELOG insert before anchors that
   agent B's own blocks precede (`## Design rules`, the AArch64 heading, the
   0.3.6 JIT line), so B must run before D; agent A/B/C ROADMAP rows are
-  disjoint.
+  disjoint.  The T8 ObjC Cocoa docs blocks are marker-checked inserts:
+  ARCHITECTURE before `## Design rules`, COMPATIBILITY appended at EOF,
+  CHANGELOG before `## 0.3.5 (in development)`, and ROADMAP before
+  `## Next work items`; no duplicate old D block is reinserted on reruns.
 """
 import os
 import sys
@@ -345,6 +348,15 @@ def main():
                 "(neither old nor new state matches)"
             )
         write_text(path, text.replace(anchor, block + anchor, 1))
+        print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+    def append_once(path, marker, block, label):
+        text = read_text(path)
+        if marker in text:
+            print(f"ok {path}: {label} (already applied)")
+            return
+        if not text.endswith("\n"):
+            text += "\n"
+        write_text(path, text + "\n" + block)
         print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
     insert_once(
         p("tests", "run.sh"),
@@ -671,9 +683,7 @@ def main():
     )
 
     # 8. Docs blocks.
-    replace_once(
-        p("ARCHITECTURE.md"),
-        "## Design rules\n",
+    arch_d_block = (
         "## CoreFoundation, AppKit and .app bundles (agent D)\n"
         "\n"
         "`src/cf/*` implements the CFString/CFArray/CFDictionary/CFNumber/\n"
@@ -692,14 +702,74 @@ def main():
         "See tests/programs/agent-d/DESIGN.md for the ABI, stub registry and\n"
         "registration blocks.\n"
         "\n"
+    )
+    insert_once(
+        p("ARCHITECTURE.md"),
+        "## CoreFoundation, AppKit and .app bundles (agent D)",
         "## Design rules\n",
+        arch_d_block,
         "ARCHITECTURE.md agent D section",
+    )
+    arch_objc_block = (
+        "## Objective-C Cocoa classes, IMP returns and ObjCApp (agent D)\n"
+        "\n"
+        "`src/objc_headers/` carries handwritten minimal `@interface` headers for\n"
+        "the Foundation and AppKit subset (no Apple SDK header text); guest ObjC\n"
+        "sources compile with `-I src/objc_headers`. `src/objc_class_bridge.c`\n"
+        "registers the AppKit classes through the runtime class-pair API\n"
+        "(`objc_allocateClassPair` + per-method add + `objc_registerClassPair`,\n"
+        "DD-E1 a) and re-registers the Foundation classes idempotently via the\n"
+        "runtime's existing registry hook; no duplicate class pairs and no C runtime\n"
+        "file edited. ObjC AppKit objects are thin wrappers with `isa` at offset 0\n"
+        "and the existing C object pointer behind it (`{void *isa; struct\n"
+        "mb_nswindow *window;}` etc.), so the C-shim TestApp stays byte-for-byte\n"
+        "unchanged; wrapper size is checked against `class_getInstanceSize(super)`\n"
+        "at class creation. `src/appkit/ns_objc_bridge_returns.c` replaces the\n"
+        "low-byte guest IMP capture with full 64-bit return capture (x0, x1, v0;\n"
+        "typed helpers; synthetic guest RX stub + RW result slot) and keeps the\n"
+        "original outer guest stack bounds across nested re-entry. Guest ObjC\n"
+        "`ObjCApp.app` (`tests/programs/agent-d/ObjCApp.app`) runs\n"
+        "`NSApplicationDelegate` + `NSWindow` + `NSTextField` with\n"
+        "`[NSString stringWithFormat:]`, timer/Cmd-Q termination under Xvfb; its\n"
+        "trace is identical in interpreter and JIT. Gaps (not claimed): `@property`\n"
+        "accessor synthesis (manual `_window`/`@dynamic`), NSEvent ObjC dispatch\n"
+        "(C accessors remain), multi-level `[super init]` `super2` recursion in\n"
+        "agent C's `objc_msgSendSuper2`, >16-byte struct returns (x8), HFA returns\n"
+        "beyond v0 and `long double`; see\n"
+        "`tests/programs/agent-d/OBJC_COCOA_DESIGN.md`.\n"
+        "\n"
+    )
+    insert_once(
+        p("ARCHITECTURE.md"),
+        "## Objective-C Cocoa classes, IMP returns and ObjCApp (agent D)",
+        "## Design rules\n",
+        arch_objc_block,
+        "ARCHITECTURE.md agent D ObjC Cocoa section",
     )
     replace_once(
         p("ROADMAP.md"),
         "| 6 | First GUI app in a native Linux window | planned | AppKit/CoreGraphics/CoreAnimation + Wayland/X11 |\n",
         "| 6 | First GUI app in a native Linux window | in development | AppKit subset + X11/Xvfb + .app loader (agent D); CoreGraphics/CoreAnimation deferred |\n",
         "ROADMAP.md milestone 6 note",
+    )
+    roadmap_objc_block = (
+        "## Objective-C Cocoa app (agent D)\n"
+        "\n"
+        "`tests/programs/agent-d/ObjCApp.app` runs an Objective-C\n"
+        "`NSApplicationDelegate` (`MyDelegate : NSObject <NSApplicationDelegate>`)\n"
+        "with `NSWindow` + `NSTextField` label via `[NSString stringWithFormat:]`\n"
+        "through native AppKit/Foundation ObjC classes (handwritten headers in\n"
+        "`src/objc_headers/`, class bridge, full guest IMP returns) and timer/Cmd-Q\n"
+        "termination under Xvfb; interpreter/JIT traces are identical. Scope and\n"
+        "gaps: `tests/programs/agent-d/OBJC_COCOA_DESIGN.md`.\n"
+        "\n"
+    )
+    insert_once(
+        p("ROADMAP.md"),
+        "## Objective-C Cocoa app (agent D)",
+        "## Next work items\n",
+        roadmap_objc_block,
+        "ROADMAP.md agent D ObjC Cocoa section",
     )
     replace_once(
         p("COMPATIBILITY.md"),
@@ -730,6 +800,28 @@ def main():
         "## AArch64 instruction engine (`src/arm64.c`)\n",
         "COMPATIBILITY.md agent D tables",
     )
+    compat_objc_block = (
+        "## Objective-C Cocoa classes and ObjCApp (agent D)\n"
+        "\n"
+        "| Surface | Status | Notes |\n"
+        "| --- | --- | --- |\n"
+        "| Handwritten Foundation/AppKit ObjC headers (`src/objc_headers/`) | implemented | minimal flat `@interface` subset; compiled `-I src/objc_headers -fobjc-arc -fobjc-runtime=macosx-11.0` |\n"
+        "| Native ObjC class registration for AppKit classes | implemented | `objc_allocateClassPair` + per-method add + `objc_registerClassPair`; Foundation classes re-registered idempotently; no C runtime edit |\n"
+        "| ObjC wrapper object layout | implemented | thin wrapper `{void *isa; C object *}` at offset 0; size checked against `class_getInstanceSize(super)`; C-shim TestApp unchanged; wrapper identity cached |\n"
+        "| Full guest IMP returns | implemented | x0/x1/v0 capture through synthetic guest RX stub + RW result slot; nested re-entry keeps original outer stack bounds |\n"
+        "| ObjC Cocoa `ObjCApp.app` | implemented | `NSApplicationDelegate` + NSWindow + NSTextField; `stringWithFormat:` label `Hello World`; timer/Cmd-Q terminate under Xvfb; interp/JIT trace identical |\n"
+        "| `@property` accessor synthesis | missing | `MyDelegate` uses explicit `_window` ivar, `@dynamic window`, manual accessors; no synthesis claimed |\n"
+        "| NSEvent ObjC message dispatch | missing | NSEvent is a registered ObjC shell; existing C accessors (`NSEvent_getType` etc.) remain the interface |\n"
+        "| Multi-level `[super init]` | missing | agent C `objc_msgSendSuper2` `super2` recursion; single-level `DSuper : NSObject` passes |\n"
+        "| Struct returns >16 bytes / HFA beyond v0 / long double | missing | x8 hidden return pointer and wider FP returns not captured |\n"
+        "\n"
+    )
+    append_once(
+        p("COMPATIBILITY.md"),
+        "## Objective-C Cocoa classes and ObjCApp (agent D)",
+        compat_objc_block,
+        "COMPATIBILITY.md agent D ObjC Cocoa table",
+    )
     replace_once(
         p("CHANGELOG.md"),
         "## 0.3.6 (in development)\n\n",
@@ -741,6 +833,32 @@ def main():
         "  on the PR #7 verified base; registration is an idempotent script in\n"
         "  `tests/programs/agent-d/apply_registration.py`.\n",
         "CHANGELOG.md agent D entry",
+    )
+    changelog_objc_block = (
+        "- objc-cocoa: handwritten minimal Foundation/AppKit `@interface` headers\n"
+        "  (`src/objc_headers/`), native ObjC class registration for AppKit classes\n"
+        "  (`objc_allocateClassPair` + per-method add + `objc_registerClassPair`)\n"
+        "  and idempotent Foundation re-registration; thin wrapper layout with isa\n"
+        "  at offset 0 + C object pointer; wrapper identity cache; full 64-bit\n"
+        "  guest IMP returns (x0/x1/v0) via a synthetic guest RX stub + RW result\n"
+        "  slot with nested re-entry stack-bounds preservation; `ObjCApp.app`\n"
+        "  (`NSApplicationDelegate` + `NSWindow` + `NSTextField` via\n"
+        "  `[NSString stringWithFormat:]`, timer/Cmd-Q) validated under Xvfb\n"
+        "  (168 passed / 0 failed / 0 skipped; 57 comparisons); interp/JIT traces\n"
+        "  identical. Known gaps: `@property` synthesis (manual `_window`/\n"
+        "  `@dynamic`), NSEvent ObjC dispatch (C accessors remain), multi-level\n"
+        "  `[super init]` `super2` recursion (agent C), >16-byte struct/x8, HFA\n"
+        "  beyond v0, long double returns. Registration in\n"
+        "  `tests/programs/agent-d/apply_registration.py`; design in\n"
+        "  `tests/programs/agent-d/OBJC_COCOA_DESIGN.md`.\n"
+        "\n"
+    )
+    insert_once(
+        p("CHANGELOG.md"),
+        "- objc-cocoa: handwritten minimal Foundation/AppKit",
+        "## 0.3.5 (in development)\n",
+        changelog_objc_block,
+        "CHANGELOG.md agent D ObjC Cocoa entry",
     )
 
     # No darwin_syscall.c edit: no g_sysmap keys added by agent D (disjoint
