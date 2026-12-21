@@ -63,6 +63,8 @@ jobs:
           done
           echo done > "$OUT/README.txt"
       - name: Publish data branch
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cd /tmp/out
@@ -71,4 +73,4 @@ jobs:
           git config user.email "agent-g-ci@users.noreply.github.com"
           git add -A
           git commit -q -m "agent-g T1 data ${GITHUB_SHA}"
-          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/agent-g-data
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/agent-g-data
