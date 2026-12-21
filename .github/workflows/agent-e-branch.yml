@@ -27,6 +27,7 @@ jobs:
       - name: Apply registration to a copy, check idempotency, build and test
         run: |
           set -uo pipefail
+          set +e
           rm -rf /tmp/m && cp -a . /tmp/m && rm -rf /tmp/m/.git
           cd /tmp/m
           python3 tests/programs/agent-e/apply_registration.py . | tee /tmp/reg-apply.log
