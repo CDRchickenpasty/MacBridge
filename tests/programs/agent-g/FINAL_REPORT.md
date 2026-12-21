@@ -1,10 +1,14 @@
 # Agent G — ARM64 unwinder + Objective-C exception personality (final report)
 
-Branch: `feat/agent-g-eh-unwinder` (base `main` 045fc0d; code commit eb1652f, then this report).
+Branch: `feat/agent-g-eh-unwinder` → `main`, pull request #22 (base `main` 78ad37c,
+"Merge pull request #23 integration/agent-e-wave-1"; the branch was opened on
+main 045fc0d and rebased by GitHub's merge ref after Wave 1 landed).
 Owned sources: `src/mb_unwind.h`, `src/unwind.c`, `src/objc_exception.c`,
 `tests/programs/agent-g/*`. Shared files (Makefile, tests/run.sh, src/arm64.c,
 src/shims.c, src/objc_runtime_dylib_bootstrap.c, docs) are only patched in a
-scratch tree by `tests/programs/agent-g/apply_registration.py`.
+scratch tree by `tests/programs/agent-g/apply_registration.py`.  The temporary
+branch workflow `.github/workflows/agent-g.yml` was removed before merge, so
+shared CI (ci.yml, code-quality.yml, release.yml) is the merge gate.
 
 ## DG-E1 — unwinder format decision
 
@@ -39,10 +43,10 @@ present is skipped; otherwise its anchor must occur exactly once).  Requests:
 
 1. `src/arm64.c`: anchor
    `#include "arm64.h"\n#include "shims.h"\n` → insert `#include "mb_unwind.h"`.
-2. `src/arm64.c` `do_branch()`: anchor
+2. `src/arm64.c` `do_branch()`: the anchor **starts at the `mb_shim_call()`
+   test line** (after `uint64_t ret = 0;`), so agent C's registered
+   `mb_shim_enter(c->sp)` block above it is preserved:
    ```
-       uint64_t args[6] = { c->x[0], c->x[1], c->x[2], c->x[3], c->x[4], c->x[5] };
-       uint64_t ret = 0;
        if (!mb_shim_call((void *)(uintptr_t)target, args, &ret)) {
            a64_error(c, "branch to unmapped address 0x%llx (not guest code or a libSystem shim)",
                      (unsigned long long)target);
@@ -53,9 +57,56 @@ present is skipped; otherwise its anchor must occur exactly once).  Requests:
    → publish `mb_unwind_set_current((mb_unwind_state_t *)c)` before
    `mb_shim_call`, take `mb_unwind_take_redirect()` after it, clear the state,
    and `if (unwind_redirect) return 0;` before `c->x[0] = mask_sf(ret, 1);`.
-   These lines are byte-identical to main/agent A's `do_branch` (agent A
-   confirmed `do_branch` unchanged in A's branch; the anchor does not include
-   A's include block or JIT lock areas).
+   **Required registration order: A → C → G.**  Agent C's anchor (the
+   `uint64_t ret = 0;` + `if (!mb_shim_call(...)` pair) no longer matches once
+   this hook has rewritten the call to `int shim_ok = mb_shim_call(...)`, so
+   G must run after C; the reverse probe (A → G → C) fails in C's script with
+   "anchor for src/arm64.c do_branch caller SP hook found 0 times"
+   (`ORDER_A_G_C=FAILED` in the CI summary).  Agent A's edit does not touch
+   these lines.  Both anchor blocks (quoted):
+
+   Agent C (`tests/programs/agent-c/apply_registration.py`, "src/arm64.c
+   do_branch caller SP hook"):
+   ```
+       uint64_t ret = 0;
+       if (!mb_shim_call((void *)(uintptr_t)target, args, &ret)) {
+   ```
+   → inserts the weak `mb_shim_enter(c->sp)` block between those two lines.
+
+   Agent G (`tests/programs/agent-g/apply_registration.py`, "src/arm64.c
+   do_branch unwinder anchors"):
+   ```
+       if (!mb_shim_call((void *)(uintptr_t)target, args, &ret)) {
+           a64_error(c, "branch to unmapped address 0x%llx (not guest code or a libSystem shim)",
+                     (unsigned long long)target);
+           return -1;
+       }
+       c->x[0] = mask_sf(ret, 1);
+   ```
+   → resulting `do_branch` on the A+C+G (and Wave 1 + G) tree:
+   ```
+       uint64_t args[6] = { c->x[0], c->x[1], c->x[2], c->x[3], c->x[4], c->x[5] };
+       uint64_t ret = 0;
+       {
+           /* agent C: publish the caller SP for stack-passed varargs
+            * (direct _NSLog calls); weak so trees without the ObjC
+            * runtime still link. */
+           extern void mb_shim_enter(uint64_t) __attribute__((weak));
+           if (mb_shim_enter) mb_shim_enter(c->sp);
+       }
+       mb_unwind_set_current((mb_unwind_state_t *)c);
+       int shim_ok = mb_shim_call((void *)(uintptr_t)target, args, &ret);
+       int unwind_redirect = mb_unwind_take_redirect();
+       mb_unwind_set_current(NULL);
+       if (!shim_ok) {
+           a64_error(c, "branch to unmapped address 0x%llx (not guest code or a libSystem shim)",
+                     (unsigned long long)target);
+           return -1;
+       }
+       if (unwind_redirect)
+           return 0;
+       c->x[0] = mask_sf(ret, 1);
+   ```
 3. `src/shims.c`: anchor `#include "shims.h"\n` → add `#include "mb_unwind.h"`;
    anchor `F("_arc4random_buf", shim_arc4random_buf),\n` → add the F() entries
    for every `_Unwind_*` entry point (both `_Unwind_` and `__Unwind_` Mach-O
@@ -73,19 +124,23 @@ present is skipped; otherwise its anchor must occur exactly once).  Requests:
 5. `Makefile`: anchor the `SRCS :=` line ending
    `$(wildcard src/objc_*.c) $(wildcard src/foundation/*.c)\nHDRS := ` → add
    `src/unwind.c`.
-6. `tests/run.sh`: the two compile-source lists that contain
-   `"$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c` and
-   `"$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c"` gain `"$HERE/src/unwind.c"`;
-   and the agent G suite hook is inserted before the anchor
+6. `tests/run.sh`: the loader and ObjC-bridge source lists gain
+   `"$HERE/src/unwind.c"`; agent D's IMP-returns host test (which compiles
+   src/arm64.c; only present on trees that carry agent D's test) gains it too
+   via a presence-based edit; and the agent G suite hook is inserted before
    `  # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)\n`.  The
-   hook runs `run-agent-g.sh`, counts one PASS per host RESULT line and two
-   PASS (check + "JIT differential") per passing guest RESULT line.
+   hook counts one PASS per host RESULT line and two PASS (check + "JIT
+   differential") per passing guest RESULT line.
 7. Docs: `ARCHITECTURE.md` (before `## Design rules`), `COMPATIBILITY.md`
-   (NSException/NSError row and exception unwinding row), `ROADMAP.md` item 5,
-   `CHANGELOG.md` 0.3.6.
+   (NSException/NSError row; the exception-unwinding row accepts agent C's
+   reworded `(DC-E1 c deferred)` variant), `ROADMAP.md` work item 5 (accepts
+   agent C's reworded line), `CHANGELOG.md` 0.3.6 — the two shared lines are
+   matched with "any of N accepted states" (agent C's registration reworded
+   them).
 
-Validation in CI: `--check` is clean before apply, `--check` after apply prints
-no `would patch`, and a second apply prints no `patched ` line.
+Validation in CI (branch workflow on a79d822, then Wave 1 + G): `--check` is
+clean before apply, `--check` after apply prints no `would patch`, and a
+second apply prints no `patched ` line in every tree measured below.
 
 ## DG-E3 — cross-frame unwinding is the primary model
 
@@ -109,16 +164,19 @@ no `would patch`, and a second apply prints no `patched ` line.
   action walk accepts negative and positive offsets relative to the `next`
   field and stops at 0.
 * Host IMPs dispatched through the guest `_objc_msgSend` stub
-  (`-[NSException raise]` via agent C's `objc_msgsend_stub.S`) run with x30
-  inside the stub.  The stub is an assembly function with no unwind row and
-  the last compact row of the page can extend over its address, so:
-  `is_objc_stub_pc` resolves `_objc_msgSend`/`_objc_msgSendSuper2`/
-  `_objc_msgSendSuper` **per image export trie** (`mb_dyld_lookup(img, name)`;
-  `mb_dyld_lookup_flat` returns the host shim first), `cursor_load` loads no
-  row for a stub pc, and `stub_frame_step` steps the stub frame: return
-  address from the saved x30 at `[sp+72]`, caller SP = `sp + 192` (the lookup
-  helper clears the out struct, so the scratch slot at `[sp+184]` is
-  transient).
+  (`-[NSException raise]`) run with x30 inside the stub.  The stub is an
+  assembly function with no unwind row and the last compact row of the page
+  can extend over its address, so: `is_objc_stub_pc` resolves `_objc_msgSend`/
+  `_objc_msgSendSuper2`/`_objc_msgSendSuper` **per image export trie**
+  (`mb_dyld_lookup(img, name)`; `mb_dyld_lookup_flat` returns the host shim
+  first), `cursor_load` loads no row for a stub pc, and `stub_frame_step`
+  steps the stub frame: return address from the saved x30 at `[sp+72]`, caller
+  SP = `sp + 192` (the lookup helper clears the out struct, so the scratch
+  slot at `[sp+184]` is transient).
+* The engine hook runs unlocked: `do_branch` never takes agent A's
+  `g_jit_lock` (it only publishes the CPU state and calls `mb_shim_call` /
+  `mb_unwind_take_redirect`), and agent A's `jit_get_block()` releases the
+  lock before returning the block so `jfn(&c)` runs outside it.
 
 ## DG-E4 — signals / crash deferral
 
@@ -157,9 +215,12 @@ Toolchain/flags used by the tests:
   `objc_begin_catch`/`objc_end_catch`; `@throw;` calls
   `objc_exception_rethrow` with an invoke cleanup pad; `@autoreleasepool`
   cleanup pads call `objc_autoreleasePoolPop` and `_Unwind_Resume`.
-* Guest msgSend stub: `stp x0, x1, [sp, #-192]!`, saves x30 at `[sp+72]`,
+* Guest msgSend stub (agent C's `tests/programs/agent-c/objc_msgsend_stub.S`,
+  round-2 head on main): `stp x0, x1, [sp, #-192]!`, saves x30 at `[sp+72]`,
   publishes caller SP at `[sp+184]` for the lookup helper, and calls host IMPs
-  with `blr x16`, so a host IMP runs with x30 inside the stub.
+  with `blr x16`, so a host IMP runs with x30 inside the stub.  The round-2
+  stub only appends the `_NSLog` trampoline; the frame layout is unchanged,
+  so `sp + 192` and `[sp+72]` still hold.
 
 ## T3 — export / lookup manifest (Mach-O symbol names)
 
@@ -191,14 +252,19 @@ Host C entry points (declared in `src/mb_unwind.h`): `_Unwind_*` as above,
 `__objc_personality_v0`, `objc_exception_throw`, `objc_exception_rethrow`,
 `objc_begin_catch`, `objc_end_catch`, `objc_exception_extract`,
 `objc_exception_match`, `objc_exception_try_enter`, `objc_exception_try_exit`,
-`mb_objc_ehtype_vtable`, engine hook `mb_unwind_set_current(uintptr_t)` /
-`mb_unwind_take_redirect()`, diagnostics `mb_unwind_find_proc`, and host test
+`mb_objc_ehtype_vtable`, engine hook `mb_unwind_set_current` /
+`mb_unwind_take_redirect`, diagnostics `mb_unwind_find_proc`, and host test
 hooks `mb_unwind_test_reset`, `mb_unwind_test_add_eh_frame`,
 `mb_unwind_test_add_unwind_info`, `mb_unwind_test_add_memory`,
 `mb_unwind_step_state`.
 
 Anchor contract: `apply_registration.py` anchors only on the exact text quoted
-in DG-E2; a moved tree fails loudly, a patched tree is a no-op.
+in DG-E2; a moved tree fails loudly, a patched tree is a no-op.  The loader
+build picks up `src/objc_*.c` by wildcard while `src/unwind.c` is added by the
+script, so `src/objc_exception.c` also carries **weak** definitions of the
+four `mb_unwind_*` readers: an unregistered tree (the PR merge tree before the
+coordinator applies the script) still links, and `src/unwind.c`'s strong
+definitions win in every registered tree.
 
 ## Design summary
 
@@ -243,42 +309,62 @@ in DG-E2; a moved tree fails loudly, a patched tree is a no-op.
 |---|---|---|
 | `src/mb_unwind.h` | 158 | Itanium ABI / ObjC prototypes, state struct, engine hook, diagnostics, test hooks, shared readers |
 | `src/unwind.c` | 2363 | unwinding engine, DWARF + compact parsing, cursor, phase 1/2, `_Unwind_*` API |
-| `src/objc_exception.c` | 423 | exception records, LSDA scan/match, `__objc_personality_v0`, ObjC exception entries |
+| `src/objc_exception.c` | 558 | exception records, LSDA scan/match, `__objc_personality_v0`, ObjC exception entries, weak reader fallbacks for unregistered trees |
 | `tests/programs/agent-g/agent-g-host-unwind.c` | 460 | 18 host unwinder checks (handcrafted `.eh_frame`, LSDA, compact pages) |
 | `tests/programs/agent-g/agent-g-throw-single.m` | 22 | `@throw`/`@catch(id)` in one frame |
 | `tests/programs/agent-g/agent-g-try-catch.m` | 81 | no-throw path, typed-first, id-first, NSError skipped to `id` |
 | `tests/programs/agent-g/agent-g-throw-across-frames.m` | 38 | throw across nested helpers with `@autoreleasepool` cleanups |
 | `tests/programs/agent-g/agent-g-nested-rethrow.m` | 33 | catch and `@throw;` to an outer catch |
 | `tests/programs/agent-g/agent-g-nsexception-catch.m` | 41 | NSException class catch and `[r raise]` (host IMP through the msgsend stub) |
-| `tests/programs/agent-g/run-agent-g.sh` | 130 | host test build/run, guest compile/link/run (interp + JIT), RESULT lines |
-| `tests/programs/agent-g/apply_registration.py` | 329 | idempotent `--check`/apply registration script |
+| `tests/programs/agent-g/run-agent-g.sh` | 132 | host test build/run (glob sources incl. cg/ct), guest compile/link/run (interp + JIT), RESULT lines |
+| `tests/programs/agent-g/apply_registration.py` | 425 | idempotent `--check`/apply registration script (anchored edits, multi-state/accepted-state and presence-based helpers) |
 | `tests/programs/agent-g/extract_section.py` | 65 | Mach-O section lister / hex dump (T1 tool) |
 | `tests/programs/agent-g/t1_probe.m` | 37 | T1 inventory probe |
+| `tests/programs/agent-g/FINAL_REPORT.md` | this file | report |
 
-Shared files untouched on the branch: `Makefile`, `tests/run.sh`,
-`src/arm64.c`, `src/shims.c`, `src/objc_runtime_dylib_bootstrap.c`, docs.
+Shared files untouched on the branch (edited only by the registration script in
+the coordinator's tree): `Makefile`, `tests/run.sh`, `src/arm64.c`,
+`src/shims.c`, `src/objc_runtime_dylib_bootstrap.c`, docs.  PR diff: 14 files,
+all additions, no deletions/renames.
 
 ## Tests and results
 
-CI run on `eb1652f` (GitHub Actions, branch workflow agent-g.yml, both jobs
-green):
+Shared CI on the final branch head (PR #22 merge ref = main 78ad37c + G):
+all checks green — build-and-test matrix (ubuntu:22.04/24.04, debian:12/13,
+archlinux × gcc/clang), ASan+UBSan, Clang + LLVM ARM64 Mach-O programs,
+ShellCheck + Python syntax, cppcheck + `-Werror` (gcc and clang), Build
+release artifacts (x86-64).
 
-* Host (18/18 PASS): dwarf-frame-step, dwarf-frame-sp, dwarf-frame-pc,
-  dwarf-frame-fp, dwarf-advance-before, dwarf-advance-after,
+Branch validation (temporary workflow, removed before merge; results in the
+`agent-g-logs` branch):
+
+| tree | counts | comparisons | `-Werror` | idempotent | second apply |
+|---|---|---|---|---|---|
+| branch + G registration | 185 / 0 / 0 | 58 | ok | YES | NOOP |
+| 045fc0d + A (round 2) + C (round 2) + G | 209 / 0 / 0 | 68 | ok | YES | NOOP |
+| Wave 1 integrated (A/B/C/D/F/H registration) + G | 254 / 0 / 0 | 88 | ok | YES | NOOP |
+
+* Host (18/18 PASS on every tree): dwarf-frame-step, dwarf-frame-sp,
+  dwarf-frame-pc, dwarf-frame-fp, dwarf-advance-before, dwarf-advance-after,
   dwarf-remember-state, dwarf-register-rule, dwarf-cfa-expression,
   raise-lsda-return, raise-lsda-redirect, raise-lsda-landing-pad,
   raise-lsda-selector, raise-lsda-exc-ptr, raise-lsda-sp, compact-frame-step,
   compact-frame-pairs, compact-frameless.
 * Guest (each interpreter == JIT, rc=0, check + JIT differential PASS):
   agent-g-throw-single, agent-g-try-catch, agent-g-throw-across-frames,
-  agent-g-nested-rethrow, agent-g-nsexception-catch.
-* `tests/run.sh`: `Passed: 185  Failed: 0  Skipped: 0`; JIT differential
-  comparisons: 58 (gate ≥ 185 / 0 failures / ≥ 58 comparisons).
-* `make CFLAGS="... -Werror ..."`: ok.  `apply_registration.py --check`
-  clean before/after apply and a second apply is a no-op.
-* `MB_UNWIND_DEBUG=1` prints the throw / personality / action / catch trace
-  (it located the multi-catch negative action offsets and the stubbed host
-  IMP frame).
+  agent-g-nested-rethrow, agent-g-nsexception-catch — also on the Wave 1 + G
+  tree with agent C's round-2 `objc_msgsend_stub.S` and agent B's dyld
+  (`mb_dyld_lookup(img, sym)` still resolves per image through the export
+  trie; the stub frame layout is unchanged, caller SP = sp + 192).
+* Counts arithmetic: N_G = +28 (18 host + 2 × 5 guest), M_G = +5 (the five
+  `JIT differential agent-g-* == interpreter` comparisons).  157/53 (base) +
+  24/10 (agent A round-2: 2 manifest programs × (O2 fixture + O2 differential)
+  + 2 tests × 2 hook lines; agent C round-2: 8 tests × 2 lines) + G = 209/68;
+  Wave 1 (226/83) + G = 254/88.
+* Order probe: A → G → C fails in agent C's script (anchor for `src/arm64.c
+  do_branch caller SP hook` found 0 times) because G rewrites the call;
+  A → C → G applies cleanly.
+* `MB_UNWIND_DEBUG=1` prints the throw / personality / action / catch trace.
 
 ## Gaps and registration requests for the coordinator
 
@@ -290,10 +376,15 @@ green):
 * Semantics note: thrown objects are retained and released in the unwind
   cleanup callback; `objc_end_catch` does not release (documented to avoid a
   use-after-free on `@throw;`).
-* Registration: nothing is committed in shared files on this branch; run
-  `python3 tests/programs/agent-g/apply_registration.py .` on the fresh
-  integrated tree after agent A's `do_branch` lands (anchors quoted in DG-E2
-  are byte-identical on main and A's branch).  After the merge the branch-only
-  workflow can be dropped like the other agents' workflows; the suite gate
-  stays 185 / 0 / 0 with 58 comparisons (157 + 18 host + 2×5 guest added to
-  the 157/53 baseline).
+* Registration: nothing is committed in shared files on this branch.  Run
+  `python3 tests/programs/agent-g/apply_registration.py .` after agents A and
+  C (required order **A → C → G**; agent B's dyld and D/F/H do not affect the
+  anchors).  It adds: `src/unwind.c` to the Makefile, the loader/ObjC-bridge
+  (and agent D IMP-returns) `tests/run.sh` source lists, the agent G suite
+  hook, the `do_branch` hook and include in `src/arm64.c`, the shim entries
+  and bootstrap route, and the doc rows.  Every edit is a no-op on a second
+  run (`--check` clean, apply prints no `patched` lines).
+* Downstream: the branch-only workflow `.github/workflows/agent-g.yml` is
+  removed at the final head; shared CI on the PR merge ref is green at the
+  226/83 Wave 1 gate (G contributes no test hook to the un-registered tree).
+  After registration the suite gate is 254/0/0 with 88 comparisons.
