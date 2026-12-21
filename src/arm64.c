@@ -36,6 +36,7 @@
 #include <sys/stat.h>
 #include <sys/mman.h>
 #include <sys/types.h>
+#include <pthread.h>
 
 #include "arm64.h"
 #include "shims.h"
@@ -757,7 +758,17 @@ static int do_pair_ldst(a64_cpu_t *c, uint32_t insn, uint64_t addr, int64_t off,
 /* Emit helpers. All generated blocks are leaf x86-64 functions taking
  * a64_cpu_t * in rdi. RBX/RBP/R12/R13 are callee-saved and used for the
  * block's register allocation; R14 holds the cpu pointer; helper calls
- * (flag update, conditional branch selection) use the SysV ABI. */
+ * (flag update, conditional branch selection) use the SysV ABI.
+ *
+ * Thread safety (DA-E1 option a, DA-E2): one static global mutex
+ * (g_jit_lock) serialises the block-cache lookup/insert, the lazy
+ * code-cache setup (page size, mmap), code-buffer reservation and
+ * emission, mprotect, and the published cache/code-byte stats.  A
+ * generated block executes outside the lock, so guest threads run JIT
+ * code concurrently; the block-invocation and fallback counters are
+ * updated atomically.  Each cached block owns whole fresh pages: its page
+ * span is sealed PROT_READ|PROT_EXEC before the block is published to the
+ * cache, and a cached page is never reopened or rewritten (W^X). */
 typedef struct { uint8_t *p; size_t len, cap; } jb_t;
 
 static void jb8(jb_t *b, uint8_t v) { if (b->len < b->cap && b->p) b->p[b->len] = v; b->len++; }
@@ -1031,8 +1042,12 @@ static int g_jit_tried;
 /* JIT execution statistics (reported with MB_JIT_STATS=1 or verbose >= 2). */
 static unsigned long g_jit_blocks_run;
 static unsigned long g_jit_fallbacks;
+/* DA-E1 option (a): global JIT lock (see the section comment above). */
+static pthread_mutex_t g_jit_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out))(a64_cpu_t *) {
+/* Caller holds g_jit_lock. */
+static void (*jit_get_block_locked(mb_link_ctx_t *ctx, uint64_t start,
+                                   int *ninsns_out))(a64_cpu_t *) {
     for (int i = 0; i < g_jit_ncache; i++) {
         if (g_jit_cache[i].pc == start) {
             if (ninsns_out) *ninsns_out = g_jit_cache[i].ninsns;
@@ -1244,6 +1259,17 @@ static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start, int *ninsns_out)
     return fn;
 }
 
+/* Look up (or emit and publish) the block starting at `start`.  The lock is
+ * held only around the cache/code-cache work; the returned block runs after
+ * the caller releases it (mb_a64_run invokes jfn outside the lock). */
+static void (*jit_get_block(mb_link_ctx_t *ctx, uint64_t start,
+                            int *ninsns_out))(a64_cpu_t *) {
+    pthread_mutex_lock(&g_jit_lock);
+    void (*fn)(a64_cpu_t *) = jit_get_block_locked(ctx, start, ninsns_out);
+    pthread_mutex_unlock(&g_jit_lock);
+    return fn;
+}
+
 int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
                int verbose, int *exit_code, char *err, size_t errlen) {
     mb_image_t *img = ctx->img;
@@ -1290,7 +1316,7 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
             int jn = 0;
             void (*jfn)(a64_cpu_t *) = jit_get_block(ctx, c.pc, &jn);
             if (jfn) {
-                g_jit_blocks_run++;
+                __atomic_fetch_add(&g_jit_blocks_run, 1, __ATOMIC_RELAXED);
                 jfn(&c);
                 c.steps += (uint64_t)jn;
                 if (c.pc == A64_SENTINEL) {
@@ -1299,7 +1325,7 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
                 }
                 continue;
             }
-            g_jit_fallbacks++;
+            __atomic_fetch_add(&g_jit_fallbacks, 1, __ATOMIC_RELAXED);
         }
         uint64_t pc = c.pc;
         if (!mem_ok(ctx, pc, 4) || !seg_exec(ctx, pc)) {
@@ -2584,11 +2610,20 @@ int mb_a64_run(mb_link_ctx_t *ctx, int argc, char **argv, char **envp,
         return MB_ERR_FORMAT;
     }
     *exit_code = c.exit_code;
-    if (use_jit && (verbose > 1 || getenv("MB_JIT_STATS")))
+    if (use_jit && (verbose > 1 || getenv("MB_JIT_STATS"))) {
+        pthread_mutex_lock(&g_jit_lock);
+        int cached = g_jit_ncache;
+        size_t code_bytes = g_jit_code_bytes;
+        pthread_mutex_unlock(&g_jit_lock);
+        unsigned long blocks_run =
+            __atomic_load_n(&g_jit_blocks_run, __ATOMIC_RELAXED);
+        unsigned long fallbacks =
+            __atomic_load_n(&g_jit_fallbacks, __ATOMIC_RELAXED);
         fprintf(stderr,
                 "mb-loader: jit stats: blocks_cached=%d block_invocations=%lu "
                 "interpreter_fallbacks=%lu code_bytes=%zu\n",
-                g_jit_ncache, g_jit_blocks_run, g_jit_fallbacks, g_jit_code_bytes);
+                cached, blocks_run, fallbacks, code_bytes);
+    }
     if (verbose)
         fprintf(stderr, "mb-loader: arm64 engine exit %d after %llu instructions\n",
                 c.exit_code, (unsigned long long)c.steps);
