@@ -451,6 +451,10 @@ def main():
         kill "$XVFB_PID" 2>/dev/null || true
         wait "$XVFB_PID" 2>/dev/null || true
       fi
+      extra_srcs=()
+      if compgen -G "$HERE/src/cg/*.c" >/dev/null; then
+        extra_srcs+=("$HERE"/src/cg/*.c "$HERE"/src/ct/*.c)
+      fi
       if gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \\
            -I "$HERE/src" -o "$BUILD/agent-d-imp-returns-test" \\
            "$HERE/tests/programs/agent-d/imp_returns_test.c" \\
@@ -459,6 +463,7 @@ def main():
            "$HERE/src/thread.c" "$HERE/src/tls.c" "$HERE/src/mach_ipc.c" \\
            "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \\
            "$HERE"/src/cf/*.c "$HERE"/src/appkit/*.c \\
+           "${extra_srcs[@]}" \\
            "$HERE/src/app_bundle.c" -lm -lX11 \\
            >"$BUILD/agent-d-imp-returns-build.log" 2>&1; then
         if timeout 10 "$BUILD/agent-d-imp-returns-test" >"$BUILD/agent-d-imp-returns.log" 2>&1; then
