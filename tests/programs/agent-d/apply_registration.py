@@ -508,12 +508,12 @@ def main():
     )
 
     # 4. src/shims.c: includes, lookup wiring and dispatch wiring.
-    replace_once(
+    insert_once(
         p("src", "shims.c"),
+        '#include "mb_cf.h"',
         '#include "shims.h"\n',
         '#include "mb_cf.h"\n'
-        '#include "mb_appkit.h"\n'
-        '#include "shims.h"\n',
+        '#include "mb_appkit.h"\n',
         "shims.c includes",
     )
     lookup_wiring = (
@@ -521,11 +521,11 @@ def main():
         '    if (!d) d = mb_appkit_shim_lookup(name);\n'
         '    if (d) return d;\n'
     )
-    replace_once(
+    insert_once(
         p("src", "shims.c"),
+        "mb_cf_shim_lookup",
         '    if (strcmp(name, "___stdoutp") == 0) return &mb_stdoutp;\n',
-        lookup_wiring
-        + '    if (strcmp(name, "___stdoutp") == 0) return &mb_stdoutp;\n',
+        lookup_wiring,
         "shims.c CF/AppKit lookup wiring",
     )
     replace_once(
@@ -751,10 +751,23 @@ def main():
         arch_objc_block,
         "ARCHITECTURE.md agent D ObjC Cocoa section",
     )
-    replace_once(
+    def update_roadmap_d(line):
+        if "in development" in line:
+            return line
+        old_planned = (
+            "| 6 | First GUI app in a native Linux window | planned | "
+            "AppKit/CoreGraphics/CoreAnimation + Wayland/X11 |\n"
+        )
+        new_dev = (
+            "| 6 | First GUI app in a native Linux window | in development | "
+            "AppKit subset + X11/Xvfb + .app loader (agent D); "
+            "CoreGraphics/CoreAnimation deferred |\n"
+        )
+        return new_dev if line == old_planned else line
+    edit_line_merge(
         p("ROADMAP.md"),
-        "| 6 | First GUI app in a native Linux window | planned | AppKit/CoreGraphics/CoreAnimation + Wayland/X11 |\n",
-        "| 6 | First GUI app in a native Linux window | in development | AppKit subset + X11/Xvfb + .app loader (agent D); CoreGraphics/CoreAnimation deferred |\n",
+        lambda l: l.startswith("| 6 | First GUI app in a native Linux window |"),
+        update_roadmap_d,
         "ROADMAP.md milestone 6 note",
     )
     roadmap_objc_block = (
