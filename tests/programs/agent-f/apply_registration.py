@@ -15,7 +15,10 @@ when an edit is neither applied nor applicable.
 
 Registration order: F composes after A-D.  Its anchors target the tree at
 045fc0d (A-D registered); in particular the host test block is inserted
-before the final summary, after agent D's AppKit block.
+before the final summary, after agent D's AppKit block.  The ci.yml edit is
+additive/non-gating: it only appends this script to the Python syntax list;
+it does not change the clang-arm64 pass/comparison gates, which the
+coordinator updates to the folded integrated totals.
 """
 import os
 import sys
@@ -310,14 +313,10 @@ def main():
     )
     replace_once(
         p("src", "shims.c"),
-        '    void *d = mb_cf_shim_lookup(name);\n'
-        '    if (!d) d = mb_appkit_shim_lookup(name);\n'
-        '    if (d) return d;\n',
-        '    void *d = mb_cf_shim_lookup(name);\n'
+        '    if (!d) d = mb_appkit_shim_lookup(name);\n',
         '    if (!d) d = mb_appkit_shim_lookup(name);\n'
         '    if (!d) d = mb_cg_shim_lookup(name);\n'
-        '    if (!d) d = mb_ct_shim_lookup(name);\n'
-        '    if (d) return d;\n',
+        '    if (!d) d = mb_ct_shim_lookup(name);\n',
         "shims.c CG/CT lookup wiring",
     )
     replace_once(
@@ -329,24 +328,21 @@ def main():
         "shims.c CG/CT call wiring",
     )
 
-    # 6. .github/workflows/ci.yml: branch gate counts and Python syntax.
-    replace_once(
+    # 6. .github/workflows/ci.yml: additive/non-gating only.  Append this
+    #    script to the Python syntax list; do NOT rewrite the clang-arm64
+    #    pass/comparison gates (the coordinator folds A/B/C/D/F into the
+    #    final totals on integrated main).  The line transform survives any
+    #    other scripts appended before/after F on the same line.
+    def add_py_compile(line):
+        if "tests/programs/agent-f/apply_registration.py" in line:
+            return line
+        return line.rstrip("\n") + " tests/programs/agent-f/apply_registration.py\n"
+
+    edit_line_merge(
         p(".github", "workflows", "ci.yml"),
-        "          awk '/^Passed:/ { complete = ($2 >= 157 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log\n",
-        "          awk '/^Passed:/ { complete = ($2 >= 174 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log\n",
-        "ci.yml clang-arm64 pass gate (>= 174)",
-    )
-    replace_once(
-        p(".github", "workflows", "ci.yml"),
-        "          test \"$(grep -c 'PASS.*JIT differential' clang-program-tests.log)\" -eq 53\n",
-        "          test \"$(grep -c 'PASS.*JIT differential' clang-program-tests.log)\" -ge 61\n",
-        "ci.yml clang-arm64 comparison gate (>= 61)",
-    )
-    replace_once(
-        p(".github", "workflows", "ci.yml"),
-        "        run: python3 -m py_compile scripts/gen-fixtures.py src/macho_parse.py\n",
-        "        run: python3 -m py_compile scripts/gen-fixtures.py src/macho_parse.py tests/programs/agent-f/apply_registration.py\n",
-        "ci.yml Python syntax list",
+        lambda l: l.startswith("        run: python3 -m py_compile "),
+        add_py_compile,
+        "ci.yml Python syntax list (additive)",
     )
 
     # 7. Docs blocks.
@@ -379,14 +375,26 @@ coverage are claimed. See tests/programs/agent-f/DESIGN.md.
 
     compat_block = """## CoreGraphics and CoreText subset (agent F)
 
+**ABI limitation (prominent):** the guest shim dispatch forwards only
+x0-x5 and RAX.  All `CGFloat`/`CGPoint`/`CGRect`/`CGColorComponents`
+arguments and `CGFloat` outputs in `mb_cg.h`/`mb_ct.h` are **pointer-form
+only** (`const CGPoint *`, `const CGRect *`, `const CGColorComponents *`,
+`const CGFloat *`, out pointers).  Apple's real CoreGraphics HFA /
+v0-v3 ABI (by-value `CGRect`/`CGPoint`, `double` arguments and returns
+in d0-d3/v0-v3) is **not yet adapted**; ObjC callers must use the
+pointer-form declarations/inline helpers.  The present hook is host-side
+only and is **never invoked implicitly**; agent D's X11 backend must wire
+and call it later.
+
 | Feature | Status | Notes |
 |---|---|---|
+| Pointer-form ABI only (x0-x5/RAX shim) | implemented | CGPoint/CGRect/CGColorComponents/CGFloat passed by pointer; double outputs via out pointers; real CG HFA/v0-v3 ABI not adapted |
 | RGBA8888 bitmap context, source-over alpha | implemented | premultiplied RGBA8888; row 0 top; pixel-center coverage, no anti-aliasing |
 | Rects, lines, cubic beziers; fill + stroke | implemented | non-zero fill; 0.25 px flattening; round joins/caps; non-zero line width only |
 | CGColor | implemented | RGBA components; SetRGB*Color and *ColorWithColor |
 | CGImage + CGContextDrawImage | implemented | own RGBA buffer copy; nearest-neighbor scaling; top row maps to rect top |
 | CGFont/CTFont/CTLine + built-in 5x7 bitmap font | implemented | printable ASCII 0x20..0x7E; non-ASCII/invalid UTF-8 -> '?'; integer pixel scale from font size |
-| Present hook for X11 backend | implemented | mb_cg_present_hook_t / mb_cg_set_present_hook / mb_cg_present (host callback, not implicit) |
+| Present hook for X11 backend | explicit only | mb_cg_present_hook_t / mb_cg_set_present_hook / mb_cg_present; host callback, never called implicitly, D wires later |
 | Anti-aliased coverage, CTM/transforms, clipping paths | missing | deferred; not claimed |
 | ICC/CMYK, compressed image formats, CoreAnimation, Metal | missing | deferred; not claimed |
 | Font faces/shaping, ligatures, bidi, IME, attributed strings | missing | every font name uses the single built-in bitmap face |

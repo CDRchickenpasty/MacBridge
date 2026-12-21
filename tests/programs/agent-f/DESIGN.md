@@ -331,7 +331,9 @@ Branch-local validation workflow: `.github/workflows/agent-f-cg-ct.yml`
 
 Measured on `feat/agent-f-cg-ct` at code/registration commit `b61472b`
 (workflow run https://github.com/CDRchickenpasty/MacBridge/actions/runs/50712383975,
-job 156485579371, conclusion **success**):
+job 156485579371, conclusion **success**).  The branch-only validation
+workflow used for these measurements was removed before opening the PR;
+shared `ci.yml` on the PR is the merge gate for the unmodified branch.
 
 - `Apply agent F registration and check idempotence`: success. `--check`
   before apply was clean, apply patched all anchors, `--check` after apply
@@ -372,6 +374,14 @@ code or registration.)
 
 ## 8. Known gaps
 
+**ABI limitation (prominent):** the guest shim dispatch forwards only
+x0-x5 and RAX.  All `CGFloat`/`CGPoint`/`CGRect`/`CGColorComponents`
+arguments and `CGFloat` outputs are **pointer-form only**; Apple's real
+CoreGraphics HFA / v0-v3 ABI (by-value `CGRect`/`CGPoint`, `double`
+arguments/returns in d0-d3/v0-v3) is **not yet adapted**.  The present
+hook is **host-side only and never invoked implicitly**; D must wire and
+call it later.
+
 - No anti-aliasing/subpixel coverage; no clipping paths, CTM/affine
   transforms, gradients, shadows, dash/miter/bevel caps, even-odd fill
   rule or blend modes beyond source-over.
@@ -383,7 +393,7 @@ code or registration.)
   metrics beyond fixed-cell bounds, or anti-aliased text.
 - All `CGFloat` arguments/outputs are pointer-form because the current
   `mb_shim_call` forwards only x0..x5/RAX; Apple by-value CGRect/double
-  ABIs are not directly bindable without an adapter.
+  ABIs (HFA/v0-v3) are not directly bindable without an adapter.
 - The present hook is host-side only, never called implicitly, and D's
   X11 backend still draws with its own 5x7 font until the proposed
   integration lands; no D file was edited.
@@ -409,17 +419,21 @@ is idempotent and fails loudly on moved anchors.  It performs:
 5. `src/shims.c`: includes `mb_cg.h`/`mb_ct.h`; adds
    `mb_cg_shim_lookup`/`mb_ct_shim_lookup` to `mb_shim_lookup` and
    `mb_cg_shim_call`/`mb_ct_shim_call` to `mb_shim_call`.
-6. `.github/workflows/ci.yml`: raises the clang-arm64 gate to
-   `>= 174` PASS / `>= 61` JIT differential lines and adds this script to
-   the Python syntax list.  The pinned-base registration step is left
-   untouched (it still validates A-D); a separate fresh 045fc0d check
-   runs in the branch-local workflow.
+6. `.github/workflows/ci.yml`: **additive/non-gating only** — appends
+   `tests/programs/agent-f/apply_registration.py` to the Python syntax
+   line via a line transform that tolerates other scripts on the same
+   line.  It does **not** rewrite the clang-arm64 pass/comparison gates.
+   The coordinator must update those gates after folding A/B/C/D/F to the
+   measured integrated totals (expected 210 PASS / 75 comparisons; the
+   pinned-base step is separate).
 7. Docs: ARCHITECTURE CG/CT section, COMPATIBILITY CG/CT table,
    CHANGELOG 0.3.6 entry, ROADMAP milestone 6 note.
 
 No edits are made to `src/appkit/*`, `src/cf/*`, `src/app_bundle.c`,
 `mb_appkit.h`, `mb_cf.h`, `src/objc_*`, `src/foundation/*`, `arm64.c`,
-`thread*`, `mach_ipc.c`, `dyld*` or other agents' files.
+`thread*`, `mach_ipc.c`, `dyld*` or other agents' files.  The
+branch-only `.github/workflows/agent-f-cg-ct.yml` was removed before
+the PR; no shared file is modified on the branch.
 
 ## 10. Downstream readiness
 
