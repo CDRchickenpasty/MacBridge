@@ -904,6 +904,8 @@ static int cfi_exec(const mb_cie_t *cie, const uint8_t *p,
         case MB_CFA_def_cfa_expression: {
             uint64_t n = 0, o = 0;
             unsigned sh = 0; int ok = 0;
+            /* expr_eval() takes a pointer at the ULEB length prefix. */
+            const uint8_t *expr0 = p;
             for (int i = 0; i < 10 && p < end; i++) {
                 uint8_t b = *p++;
                 o |= (uint64_t)(b & 0x7f) << sh; sh += 7;
@@ -915,7 +917,7 @@ static int cfi_exec(const mb_cie_t *cie, const uint8_t *p,
             rules->has_cfa = 1;
             rules->cfa_reg = 0;
             rules->cfa_off = 0;
-            rules->cfa_expr = p;
+            rules->cfa_expr = expr0;
             rules->cfa_expr_len = (uint32_t)n;
             p += n;
             break;
@@ -932,6 +934,8 @@ static int cfi_exec(const mb_cie_t *cie, const uint8_t *p,
             if (!ok) return 0;
             reg = o1;
             uint64_t n = 0;
+            /* expr_eval() takes a pointer at the ULEB length prefix. */
+            const uint8_t *expr0 = p;
             sh = 0; ok = 0; o1 = 0;
             for (int i = 0; i < 10 && p < end; i++) {
                 uint8_t b = *p++;
@@ -944,7 +948,7 @@ static int cfi_exec(const mb_cie_t *cie, const uint8_t *p,
             if (!cfi_set_rule(rules, reg,
                               op == MB_CFA_expression ? MB_RULE_EXPRESSION
                                                       : MB_RULE_IS_EXPRESSION,
-                              0, p, (uint32_t)n))
+                              0, expr0, (uint32_t)n))
                 return 0;
             p += n;
             break;
@@ -1961,19 +1965,20 @@ static int stub_frame_step(const mb_unwind_state_t *cur,
                            mb_unwind_state_t *next) {
     if (!is_objc_stub_pc(cur->pc)) return 0;
     uint64_t sp = cur->sp;
-    uint64_t orig_lr = 0, orig_sp = 0;
-    if (!rd64(sp + 72, &orig_lr) || !rd64(sp + 184, &orig_sp)) return 0;
+    uint64_t orig_lr = 0;
+    if (!rd64(sp + 72, &orig_lr)) return 0;
+    /* The lookup helper clears the whole out struct, including the scratch
+     * slot at [sp+184] that briefly held the caller SP, so the caller SP is
+     * just the stub's frame size: sp + 192. */
     if (getenv("MB_UNWIND_DEBUG"))
-        fprintf(stderr,
-                "unwind: stub frame pc=%llx sp=%llx orig_lr=%llx orig_sp=%llx\n",
+        fprintf(stderr, "unwind: stub frame pc=%llx sp=%llx orig_lr=%llx\n",
                 (unsigned long long)cur->pc, (unsigned long long)sp,
-                (unsigned long long)orig_lr, (unsigned long long)orig_sp);
-    if (orig_sp != sp + 192) return 0;
-    if (orig_lr == 0) return 0;
+                (unsigned long long)orig_lr);
+    if (orig_lr == 0 || is_objc_stub_pc(orig_lr)) return 0;
     *next = *cur;
     next->pc = orig_lr;
     next->x[30] = orig_lr;
-    next->sp = orig_sp;
+    next->sp = sp + 192;
     return 1;
 }
 
@@ -2007,6 +2012,10 @@ static int cursor_load(mb_cursor_t *c) {
     c->have_row = 0;
     memset(&c->proc, 0, sizeof(c->proc));
     if (c->regs.pc == 0) return 0;
+    /* The guest objc_msgSend stub has no row of its own and the last row of
+     * the page before it extends over the stub, so do not let that row claim
+     * the stub frame (it would run the wrong personality for it). */
+    if (is_objc_stub_pc(c->regs.pc)) return 0;
     uintptr_t site = c->regs.pc - 1;
     if (!find_proc_full(site, &c->proc)) return 0;
     if (c->proc.pub.compact) {
