@@ -39,6 +39,20 @@
 
 #if defined(MB_NSOP_USE_BRIDGE) || defined(MB_NSOP_USE_INTERNAL)
 
+/* The branch tree's Makefile compiles this foundation wildcard before the
+ * registration script adds src/libdispatch/dispatch.c.  Keep the libdispatch
+ * references weak so an unregistered PR build links; the registration turns
+ * them into strong definitions for the real run. */
+#if defined(__GNUC__) || defined(__clang__)
+#pragma weak mb_dispatch_queue_create_internal
+#pragma weak mb_dispatch_get_main_queue
+#pragma weak mb_dispatch_suspend
+#pragma weak mb_dispatch_resume
+#pragma weak mb_dispatch_submit_guest
+#pragma weak mb_dispatch_test_note_nsop_completed
+#pragma weak mb_dispatch_test_note_nsopqueue
+#endif
+
 typedef unsigned long long u64;
 #define U(x) ((u64)(uintptr_t)(x))
 #define P(x) ((void *)(uintptr_t)(x))
@@ -150,8 +164,9 @@ static mb_nsopq *nsopq_find_locked(void *obj) {
 }
 
 static uint64_t nsopq_make_dq(int effective_max, int suspended) {
+    if (!mb_dispatch_queue_create_internal) return 0;
     uint64_t dq = mb_dispatch_queue_create_internal(effective_max);
-    if (dq && suspended > 0)
+    if (dq && suspended > 0 && mb_dispatch_suspend)
         for (int i = 0; i < suspended; i++) (void)mb_dispatch_suspend(dq);
     return dq;
 }
@@ -177,7 +192,7 @@ static mb_nsopq *nsopq_for_obj(void *obj, int create) {
     }
     q->next = g_nsop_queues;
     g_nsop_queues = q;
-    mb_dispatch_test_note_nsopqueue();
+    if (mb_dispatch_test_note_nsopqueue) mb_dispatch_test_note_nsopqueue();
     pthread_mutex_unlock(&g_nsop_lock);
     return q;
 }
@@ -201,7 +216,8 @@ static void nsopq_op_done(void *ctx) {
         pthread_cond_broadcast(&q->cond);
         pthread_mutex_unlock(&q->lock);
     }
-    mb_dispatch_test_note_nsop_completed();
+    if (mb_dispatch_test_note_nsop_completed)
+        mb_dispatch_test_note_nsop_completed();
     objc_release(op);
 }
 
@@ -228,8 +244,9 @@ static int nsopq_add(void *qobj, void *op) {
     q->opcount++;
     pthread_mutex_unlock(&q->lock);
     objc_retain(op);
-    if (!mb_dispatch_submit_guest(q->dq, invoke, block_ptr, 0,
-                                   nsopq_op_done, op)) {
+    if (!mb_dispatch_submit_guest ||
+        !mb_dispatch_submit_guest(q->dq, invoke, block_ptr, 0,
+                                  nsopq_op_done, op)) {
         pthread_mutex_lock(&q->lock);
         if (q->opcount > 0) q->opcount--;
         pthread_cond_broadcast(&q->cond);
@@ -341,7 +358,7 @@ static u64 nsoq_suspend(ARGS6) {
     q->suspended++;
     uint64_t dq = q->dq;
     pthread_mutex_unlock(&q->lock);
-    (void)mb_dispatch_suspend(dq);
+    if (mb_dispatch_suspend) (void)mb_dispatch_suspend(dq);
     return 0;
 }
 
@@ -358,7 +375,7 @@ static u64 nsoq_resume(ARGS6) {
         do_resume = 1;
     }
     pthread_mutex_unlock(&q->lock);
-    if (do_resume) (void)mb_dispatch_resume(dq);
+    if (do_resume && mb_dispatch_resume) (void)mb_dispatch_resume(dq);
     return 0;
 }
 
@@ -392,14 +409,20 @@ static u64 nsoq_mainQueue(ARGS6) {
     q->max_value = 1;
     q->effective_max = 1;
     q->is_main = 1;
-    q->dq = mb_dispatch_get_main_queue();
+    if (mb_dispatch_get_main_queue) q->dq = mb_dispatch_get_main_queue();
+    if (!q->dq) {
+        free(q);
+        pthread_mutex_unlock(&g_nsop_lock);
+        objc_release(obj);
+        return 0;
+    }
     pthread_mutex_init(&q->lock, NULL);
     pthread_cond_init(&q->cond, NULL);
     q->next = g_nsop_queues;
     g_nsop_queues = q;
     g_main_queue_obj = obj;
     objc_retain(obj); /* singleton stays alive */
-    mb_dispatch_test_note_nsopqueue();
+    if (mb_dispatch_test_note_nsopqueue) mb_dispatch_test_note_nsopqueue();
     pthread_mutex_unlock(&g_nsop_lock);
     (void)g_nsop_main_queue_obj;
     return U(obj);
