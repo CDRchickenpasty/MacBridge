@@ -691,3 +691,49 @@ checks both wildcards).
   request to coordinator/D's `src/objc_headers/`; guest tests use
   `tests/programs/agent-h/foundation_io_test.h`, and runtime callers can use
   `mb_foundation_io.h` / `objc_getClass` immediately.
+
+
+
+---
+
+# MERGE-ELIGIBILITY CLOSURE NOTES (agent H)
+
+- **Branch workflow removed before merge**: `.github/workflows/agent-h-foundation-io.yml`
+  was used for the branch-local validation runs above and is deleted from the
+  final branch head; it is absent from the PR diff.
+- **Private C runtime isolation**: only `src/foundation/ns_file_manager.c`
+  calls `mb_objc_host_class_create` and `mb_objc_host_add_methods` (the
+  private `objc_internal.h` host-class path; not present in main's public
+  `mb_objc.h`). All other agent H files call the `mb_h_io_new_host_class()`
+  wrapper declared in `mb_foundation_io.h` under `MB_FOUNDATION_IO_IMPL`.
+  Coordination request: agent C to export a stable class/method-add API
+  (equivalent to the host-class path) from `mb_objc.h`; no C file was edited.
+- **CF private access marker**: the single isolated `MB_CF_IMPL`
+  `struct __CFDictionary` keys/values/count read in `src/foundation/ns_plist.c`
+  is marked `/* CONTRACT-PRIVATE: agent-d CFDictionary enumeration */`.
+  Coordination request: agent D to expose public `CFDictionaryGetKeysAndValues`
+  and `CFBundleCopyBundleURL` (the latter for NSBundle path retrieval when
+  available), replacing the private read later.
+- **Foundation idempotency delta**: new class pairs are created only for
+  `NSFileManager`, `NSURL`, `NSPropertyListSerialization`,
+  `NSJSONSerialization`, `NSUserDefaults`, `NSBundle`, `NSDate`,
+  `NSRegularExpression` and `NSNull`. `NSData` is the existing agent C class:
+  only two selectors are added through `mb_objc_host_add_methods` on that
+  existing class pair (`+dataWithContentsOfFile:` and
+  `-writeToFile:atomically:`), guarded by a one-time static flag in
+  `mb_h_io_register_nsdata_methods()`. No duplicate NSData class pair or
+  duplicate selectors; existing NSData methods are untouched.
+- **Idempotent registration**: on the integrated 045fc0d tree, `--check`
+  before apply reported the expected `would patch` set; after apply #1,
+  `--check` reported all entries `already applied`; apply #2 reported all
+  entries `already applied`; `--check` after apply #2 reported all entries
+  `already applied` with no `would patch`/`patched` lines. No shared file is
+  edited on the branch; the branch diff is additions-only to H-owned files.
+- **Measured H-only integrated counts**: `Passed: 173  Failed: 0  Skipped: 0`
+  with `jit_differential_passed=61` (baseline 157/53 + 16/8) and
+  `agent-h: Passed: 8  Failed: 0  Skipped: 0`, at commit `331d298`
+  (branch workflow run job 156491989928). The full A/B/C/D follow-up
+  milestone-block combination (expected 205/73) is not present in 045fc0d
+  alone; 045fc0d already contains the A/B/C/D base registration blocks
+  (157/53). Shared ci.yml matrix/Clang-ARM64 validation is run by the PR
+  against main 045fc0d on the final workflow-free head.
