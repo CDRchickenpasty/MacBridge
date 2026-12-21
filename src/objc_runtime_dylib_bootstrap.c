@@ -150,6 +150,22 @@ static void *mb_lookup_core(const char *name) {
         S("_method_getTypeEncoding", method_getTypeEncoding),
         S("_method_getName", method_getName),
         S("_method_getImplementation", method_getImplementation),
+        /* Wave 3 swizzling / sync / fast enumeration surface */
+        S("_class_addMethod", class_addMethod),
+        S("_class_replaceMethod", class_replaceMethod),
+        S("_method_setImplementation", method_setImplementation),
+        S("_method_exchangeImplementations", method_exchangeImplementations),
+        S("_method_getNumberOfArguments", method_getNumberOfArguments),
+        S("_method_getArgumentType", method_getArgumentType),
+        S("_method_getReturnType", method_getReturnType),
+        S("_method_copyArgumentType", method_copyArgumentType),
+        S("_method_copyReturnType", method_copyReturnType),
+        S("_object_setClass", object_setClass),
+        S("_class_getMethodImplementation_stret",
+          class_getMethodImplementation_stret),
+        S("_objc_sync_enter", objc_sync_enter),
+        S("_objc_sync_exit", objc_sync_exit),
+        S("_objc_enumerationMutation", objc_enumerationMutation),
         S("_class_getInstanceVariable", class_getInstanceVariable),
         S("_object_getIvar", object_getIvar),
         S("_object_setIvar", object_setIvar),
@@ -191,6 +207,8 @@ static void *mb_lookup_core(const char *name) {
 void *mb_objc_lookup_symbol(const char *name) {
     if (!name) return NULL;
     mb_objc_runtime_init();
+    void *kv = mb_objc_kvo_lookup_symbol(name);
+    if (kv) return kv;
     static const char class_prefix[] = "_OBJC_CLASS_$_";
     static const char meta_prefix[] = "_OBJC_METACLASS_$_";
     static const char eh_prefix[] = "_OBJC_EHTYPE_$_";

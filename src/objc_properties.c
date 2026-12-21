@@ -322,6 +322,8 @@ typedef struct {
     long offset;
     char type;             /* type encoding first char */
     int flags;
+    int size;              /* ivar size in bytes (composite return slot) */
+    char *enc;             /* composite type encoding, NULL for basics */
 } mb_prop_synth_t;
 
 static mb_prop_synth_t g_synth[MB_PROP_SYNTH_MAX];
@@ -340,6 +342,111 @@ static int mb_prop_type_size(char t, int *is_obj) {
     case 'd': return 8;
     default: return 0;    /* struct/union/array/vector: not synthesized */
     }
+}
+
+/* Skip one complete type encoding (qualifiers, quotes, nested aggregates). */
+static const char *mb_prop_skip_enc(const char *p) {
+    while (*p && strchr("rnNoORV", *p)) p++;
+    if (!*p) return p;
+    if (*p == '^') { p++; return mb_prop_skip_enc(p); }
+    if (*p == '@') {
+        p++;
+        if (*p == '?') return p + 1;
+        if (*p == '"') { p++; while (*p && *p != '"') p++; if (*p) p++; }
+        return p;
+    }
+    if (*p == '{' || *p == '(' || *p == '[') {
+        char open = *p;
+        char close = open == '{' ? '}' : (open == '(' ? ')' : ']');
+        int depth = 0;
+        while (*p) {
+            if (*p == '"') {
+                p++;
+                while (*p && *p != '"') p++;
+                if (*p) p++;
+                continue;
+            }
+            if (*p == open) depth++;
+            else if (*p == close) {
+                depth--;
+                p++;
+                if (depth == 0) break;
+                continue;
+            }
+            p++;
+        }
+        return p;
+    }
+    if (*p == 'b') {
+        p++;
+        while (*p >= '0' && *p <= '9') p++;
+        return p;
+    }
+    return p + 1;
+}
+
+static int mb_prop_basic_enc(char t, int *size, int *align, int *fp) {
+    if (fp) *fp = 0;
+    switch (t) {
+    case '@': case '#': case ':': case '*': case '^':
+        *size = 8; *align = 8; return 1;
+    case 'c': case 'C': case 'B':
+        *size = 1; *align = 1; return 1;
+    case 's': case 'S':
+        *size = 2; *align = 2; return 1;
+    case 'i': case 'I':
+        *size = 4; *align = 4; return 1;
+    case 'l': case 'L': case 'q': case 'Q':
+        *size = 8; *align = 8; return 1;
+    case 'f': *size = 4; *align = 4; if (fp) *fp = 1; return 1;
+    case 'd': *size = 8; *align = 8; if (fp) *fp = 1; return 1;
+    default: return 0;
+    }
+}
+
+/* Layout of a {struct} or (union) type encoding: basic integer/pointer
+ * fields only (FP/HFA flagged; arrays/vectors fail). */
+static int mb_prop_composite_layout(const char *p, int *size, int *align,
+                                    int *fp) {
+    if (!p || (*p != '{' && *p != '(')) return 0;
+    char open = *p;
+    char close = open == '{' ? '}' : ')';
+    p++;
+    while (*p && *p != '=' && *p != close) p++;
+    if (*p == '=') p++;
+    int off = 0, maxsz = 0, maxal = 1, hasfp = 0;
+    while (*p && *p != close) {
+        if (*p == '"') {
+            p++;
+            while (*p && *p != '"') p++;
+            if (*p) p++;
+            continue;
+        }
+        const char *q = p;
+        while (*q && strchr("rnNoORV", *q)) q++;
+        int sz = 0, al = 1, f = 0, ok = 0;
+        if (*q == '{' || *q == '(')
+            ok = mb_prop_composite_layout(q, &sz, &al, &f);
+        else if (*q != '[')
+            ok = mb_prop_basic_enc(*q, &sz, &al, &f);
+        if (!ok) return 0;
+        p = mb_prop_skip_enc(p);
+        if (f) hasfp = 1;
+        if (open == '{') {
+            off = (off + al - 1) & ~(al - 1);
+            off += sz;
+        } else if (sz > maxsz) {
+            maxsz = sz;
+        }
+        if (al > maxal) maxal = al;
+    }
+    if (!*p) return 0;
+    p++;
+    while (*p >= '0' && *p <= '9') p++;
+    *size = (open == '{') ? off : maxsz;
+    *align = maxal;
+    *fp = hasfp;
+    return 1;
 }
 
 static const char *mb_prop_getter_types(char t) {
@@ -433,7 +540,7 @@ static uint64_t mb_prop_get_dispatch(uint64_t self_u, uint64_t sel_u,
 static uint64_t mb_prop_set_dispatch(uint64_t self_u, uint64_t sel_u,
                                      uint64_t value, uint64_t a3, uint64_t a4,
                                      uint64_t a5) {
-    (void)a3; (void)a4; (void)a5;
+    (void)a4; (void)a5;
     void *self = (void *)(uintptr_t)self_u;
     mb_prop_synth_t *e = mb_prop_synth_find(
         self, sel_u ? (const char *)(uintptr_t)sel_u : NULL, 1);
@@ -508,6 +615,13 @@ static uint64_t mb_prop_set_dispatch(uint64_t self_u, uint64_t sel_u,
         memcpy(p, &bits, 8);
         return 0;
     }
+    case '{': case '(': {
+        uint64_t words[2] = { value, a3 };
+        size_t n = (size_t)e->size;
+        if (n > 16) n = 16;
+        memcpy(p, words, n);
+        return 0;
+    }
     default:
         return 0;
     }
@@ -562,8 +676,22 @@ void mb_objc_property_synthesize(mb_class_info_t *info) {
         if (!attr || attr[0] != 'T') continue;
         char tch = attr[1];
         int is_obj = 0;
-        int size = mb_prop_type_size(tch, &is_obj);
-        if (size <= 0) continue;
+        int size = 0;
+        int composite = 0;
+        const char *cenc = NULL;
+        size_t cenc_len = 0;
+        if (tch == '{' || tch == '(') {
+            int sz = 0, al = 1, fp = 0;
+            if (!mb_prop_composite_layout(attr + 1, &sz, &al, &fp)) continue;
+            if (sz <= 0 || sz > 16 || fp) continue; /* HFA / >16 bytes: gap */
+            size = sz;
+            composite = 1;
+            cenc = attr + 1;
+            cenc_len = (size_t)(mb_prop_skip_enc(attr + 1) - (attr + 1));
+        } else {
+            size = mb_prop_type_size(tch, &is_obj);
+            if (size <= 0) continue;
+        }
 
         int readonly = 0, copy = 0, strong = 0, weak = 0, nonatomic = 0;
         char gbuf[256], sbuf[256], vbuf[256];
@@ -647,27 +775,83 @@ void mb_objc_property_synthesize(mb_class_info_t *info) {
         e->offset = off;
         e->type = tch;
         e->flags = pflags;
+        e->size = size;
+        e->enc = NULL;
+        if (composite && cenc && cenc_len) {
+            e->enc = (char *)malloc(cenc_len + 1);
+            if (e->enc) {
+                memcpy(e->enc, cenc, cenc_len);
+                e->enc[cenc_len] = '\0';
+            }
+        }
         g_nsynth++;
 
         if (!have_getter) {
-            const char *gtypes = mb_prop_getter_types(tch);
-            if (gtypes) {
-                int kind = tch == 'd' ? MB_IMP_HOST_DOUBLE
-                         : tch == 'f' ? MB_IMP_HOST_FLOAT
-                                      : MB_IMP_HOST_NORMAL;
-                mb_objc_info_add_method(info, e->getter, gtypes,
-                                        (void *)mb_prop_get_dispatch, kind,
-                                        0, 0);
+            if (composite) {
+                void *tramp = mb_objc_struct_get_trampoline();
+                if (tramp && e->enc) {
+                    size_t n = strlen(e->enc) + 32;
+                    char *gt = (char *)malloc(n);
+                    if (gt) {
+                        snprintf(gt, n, "%s24@0:8", e->enc);
+                        mb_objc_info_add_method(info, e->getter, gt, tramp,
+                                                MB_IMP_GUEST, 0, 0);
+                    }
+                }
+            } else {
+                const char *gtypes = mb_prop_getter_types(tch);
+                if (gtypes) {
+                    int kind = tch == 'd' ? MB_IMP_HOST_DOUBLE
+                             : tch == 'f' ? MB_IMP_HOST_FLOAT
+                                          : MB_IMP_HOST_NORMAL;
+                    mb_objc_info_add_method(info, e->getter, gtypes,
+                                            (void *)mb_prop_get_dispatch, kind,
+                                            0, 0);
+                }
             }
         }
         if (!have_setter) {
-            const char *stypes = mb_prop_setter_types(tch);
-            if (stypes && e->setter)
-                mb_objc_info_add_method(info, e->setter, stypes,
-                                        (void *)mb_prop_set_dispatch,
-                                        MB_IMP_HOST_NORMAL, 0, 0);
+            if (composite) {
+                if (e->setter && e->enc) {
+                    size_t n = strlen(e->enc) + 40;
+                    char *st = (char *)malloc(n);
+                    if (st) {
+                        snprintf(st, n, "v32@0:8%s16", e->enc);
+                        mb_objc_info_add_method(info, e->setter, st,
+                                                (void *)mb_prop_set_dispatch,
+                                                MB_IMP_HOST_NORMAL, 0, 0);
+                    }
+                }
+            } else {
+                const char *stypes = mb_prop_setter_types(tch);
+                if (stypes && e->setter)
+                    mb_objc_info_add_method(info, e->setter, stypes,
+                                            (void *)mb_prop_set_dispatch,
+                                            MB_IMP_HOST_NORMAL, 0, 0);
+            }
         }
     }
+}
+
+const char *mb_objc_ivar_type_encoding(void *ivar) {
+    mb_ivar_t *iv = (mb_ivar_t *)ivar;
+    return iv ? iv->type : NULL;
+}
+
+/* Host helper called by the struct getter trampoline (objc_guest_call.c):
+ * copy the composite ivar into a 16-byte guest-arena slot whose address is
+ * returned so the trampoline can return its two words in x0/x1. */
+void *mb_objc_prop_struct_get(void *self, void *sel) {
+    mb_prop_synth_t *e = mb_prop_synth_find(
+        self, sel ? (const char *)sel : NULL, 0);
+    if (!e || !e->size) return NULL;
+    unsigned char *slot = (unsigned char *)mb_objc_guest_alloc(16);
+    if (!slot) return NULL;
+    memset(slot, 0, 16);
+    size_t n = (size_t)e->size;
+    if (n > 16) n = 16;
+    memcpy(slot, (const unsigned char *)self + e->offset, n);
+    return slot;
 }
 
 void mb_objc_properties_init(void) { }
