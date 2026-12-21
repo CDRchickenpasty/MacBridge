@@ -361,6 +361,10 @@ typedef struct {
 } mb_ref_slot_t;
 static mb_ref_slot_t g_refs[MB_REF_CAP];
 static long g_live, g_allocs, g_frees, g_balance_errors;
+/* Guest bump arena range (stack window bottom); objects/buffers allocated
+ * there must not be passed to free() even after a guest thread moves the
+ * engine's global stack-bounds window. */
+static uint64_t g_arena_heap, g_arena_limit, g_arena_lo, g_arena_hi;
 
 static size_t mb_ptr_hash(void *p) {
     uintptr_t x = (uintptr_t)p >> 4;
@@ -458,7 +462,10 @@ static void mb_objc_free_raw(void *obj) {
     mb_objc_unlock();
     uint64_t lo = 0, hi = 0;
     mb_stack_bounds(&lo, &hi);
-    if (!(lo && (uintptr_t)raw >= lo && (uintptr_t)raw < hi))
+    int in_stack = lo && (uintptr_t)raw >= lo && (uintptr_t)raw < hi;
+    int in_arena = g_arena_lo && (uintptr_t)raw >= g_arena_lo &&
+                   (uintptr_t)raw < g_arena_hi;
+    if (!in_stack && !in_arena)
         free(raw);
 }
 
@@ -543,22 +550,23 @@ void *mb_objc_retain_locked(void *obj) {
  * mem_ok only accepts image and stack addresses, so C strings and NSData
  * bytes returned to guest code must live here rather than in host malloc. */
 void *mb_objc_guest_alloc(size_t n) {
-    static uint64_t heap, limit;
     n = (n + 15) & ~(size_t)15;
     if (!n) n = 16;
     mb_objc_lock();
-    if (!heap) {
+    if (!g_arena_heap) {
         uint64_t lo = 0, hi = 0;
         mb_stack_bounds(&lo, &hi);
         if (lo && hi > lo + 0x2000) {
-            heap = (lo + 0x400 + 15) & ~(uint64_t)15;
-            limit = hi - 0x1000;
+            g_arena_heap = (lo + 0x400 + 15) & ~(uint64_t)15;
+            g_arena_lo = g_arena_heap;
+            g_arena_limit = hi - 0x1000;
+            g_arena_hi = g_arena_limit;
         }
     }
     void *p = NULL;
-    if (heap && heap + n <= limit) {
-        p = (void *)(uintptr_t)heap;
-        heap += n;
+    if (g_arena_heap && g_arena_heap + n <= g_arena_limit) {
+        p = (void *)(uintptr_t)g_arena_heap;
+        g_arena_heap += n;
     }
     mb_objc_unlock();
     if (p) {

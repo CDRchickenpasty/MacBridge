@@ -68,9 +68,9 @@ int main(void) {
         p.atomicName = @"atom";
         if (![p.atomicName isEqualToString:@"atom"]) ok = 0;
         p.on = 1;
-        if (!(p.isOn == 1) || [p isOn] != 1) ok = 0;
+        if (!(p.on == 1) || [p isOn] != 1) ok = 0;
         p.renamed = @"rn";
-        if (![p.renamedGetter isEqualToString:@"rn"]) ok = 0;
+        if (![[p renamedGetter] isEqualToString:@"rn"]) ok = 0;
         p.ratio = 2.5;
         if (p.ratio != 2.5) ok = 0;
 

@@ -211,9 +211,9 @@ extern void objc_setProperty_nonatomic(void *self, void *sel, void *newValue,
                                        long offset);
 extern void objc_setProperty_nonatomic_copy(void *self, void *sel,
                                             void *newValue, long offset);
-extern void *class_getProperty(void *cls, const char *name);
-extern void *class_getClassProperty(void *cls, const char *name);
-extern void **class_copyPropertyList(void *cls, unsigned int *outCount);
+extern void *class_getProperty(Class cls, const char *name);
+extern void *class_getClassProperty(Class cls, const char *name);
+extern void **class_copyPropertyList(Class cls, unsigned int *outCount);
 extern const char *property_getName(void *prop);
 extern const char *property_getAttributes(void *prop);
 extern void free(void *ptr);
@@ -237,7 +237,7 @@ extern void *objc_getProtocol(const char *name);
 extern const char *protocol_getName(void *proto);
 extern int protocol_conformsToProtocol(void *proto, void *other);
 extern int protocol_isEqual(void *proto, void *other);
-extern int class_conformsToProtocol(void *cls, void *proto);
+extern int class_conformsToProtocol(Class cls, void *proto);
 extern int object_conformsToProtocol(void *obj, void *proto);
 typedef struct { void *name; const char *types; } MBMethodDesc;
 extern MBMethodDesc protocol_getMethodDescription(void *proto, void *sel,
