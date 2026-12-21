@@ -65,6 +65,11 @@ int mb_appkit_guest_imp_call(uint64_t fn, uint64_t self, uint64_t selector,
     if (!lctx_v) return 0;
     mb_link_ctx_t *ctx = (mb_link_ctx_t *)lctx_v;
     if (!ctx->img) return 0;
+    /* Prime the runtime's guest FP snapshot in the caller's (outer) stack
+     * before mb_a64_run() replaces the stack-bounds window; otherwise the
+     * first nested guest message caches it in an inner stack that a later
+     * re-entry no longer recognizes. */
+    (void)mb_objc_fp_snapshot();
 
     uint8_t *ret_page = (uint8_t *)mmap(NULL, MB_RET_PAGE,
                                         PROT_READ | PROT_WRITE,
