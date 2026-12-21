@@ -71,6 +71,31 @@ def replace_after_step(path, old, new, label):
     )
 
 
+def ensure_once(path, present, old, new, label):
+    """Idempotent edit for lines that later integrations may have extended
+    (the Makefile source lists, the tests/run.sh build line): if every
+    `present` marker is already in the file the edit counts as applied;
+    otherwise the anchored old -> new replacement must match exactly once."""
+    with open(path, "r", encoding="utf-8") as f:
+        text = f.read()
+    if all(marker in text for marker in present):
+        print(f"ok {path}: {label} (already applied)")
+        return
+    count = text.count(old)
+    if count != 1:
+        raise SystemExit(
+            f"{path}: anchor for {label} found {count} times "
+            "(neither old nor new state matches)"
+        )
+    if not CHECK:
+        text = text.replace(old, new, 1)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+    else:
+        PENDING.add(os.path.abspath(path))
+    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+
+
 def main():
     global CHECK
     root = None
@@ -87,16 +112,18 @@ def main():
     p = lambda *parts: os.path.join(root, *parts)
 
     # 1. Makefile: build and link the new sources.
-    replace_once(
+    ensure_once(
         p("Makefile"),
+        ("src/thread.c", "src/tls.c", "src/mach_ipc.c"),
         "SRCS := src/macho.c src/dyld.c src/shims.c src/darwin_syscall.c "
         "src/arm64.c src/main.c",
         "SRCS := src/macho.c src/dyld.c src/shims.c src/darwin_syscall.c "
         "src/arm64.c src/thread.c src/tls.c src/mach_ipc.c src/main.c",
         "Makefile SRCS",
     )
-    replace_once(
+    ensure_once(
         p("Makefile"),
+        ("src/mb_thread.h", "src/mb_tls.h", "src/mb_mach_ipc.h"),
         "HDRS := src/macho.h src/dyld.h src/shims.h src/darwin_syscall.h "
         "src/arm64.h",
         "HDRS := src/macho.h src/dyld.h src/shims.h src/darwin_syscall.h "
@@ -105,8 +132,9 @@ def main():
     )
 
     # 2. tests/run.sh: build the new sources and add the agent A checks.
-    replace_once(
+    ensure_once(
         p("tests", "run.sh"),
+        ('"$HERE/src/thread.c"', '"$HERE/src/tls.c"', '"$HERE/src/mach_ipc.c"'),
         '      "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" '
         '"$HERE/src/main.c" -lm \\\n',
         '      "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \\\n'
