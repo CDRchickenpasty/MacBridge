@@ -1,0 +1,248 @@
+=== agent e --check before ===
+would patch /home/runner/work/MacBridge/MacBridge/Makefile: Makefile SRCS libdispatch
+ok /home/runner/work/MacBridge/MacBridge/Makefile: Makefile subdirectory object rule (already applied)
+would patch /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh build sources libdispatch
+would patch /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh agent E hook
+would patch /home/runner/work/MacBridge/MacBridge/tests/programs.manifest: agent E manifest entries ['agent-e-dispatch-serial O2', 'agent-e-dispatch-concurrent O2', 'agent-e-dispatch-sync-after O2', 'agent-e-dispatch-once O2', 'agent-e-dispatch-apply O2', 'agent-e-dispatch-semaphore-group O2', 'agent-e-dispatch-timer O2', 'agent-e-dispatch-main O2', 'agent-e-operation-queue O2']
+would patch /home/runner/work/MacBridge/MacBridge/scripts/build-clang-programs.sh: build-clang-programs.sh agent E trampoline
+would patch /home/runner/work/MacBridge/MacBridge/scripts/build-clang-programs.sh: build-clang-programs.sh agent-e source lookup
+would patch /home/runner/work/MacBridge/MacBridge/scripts/build-clang-programs.sh: build-clang-programs.sh agent-e compile/link
+would patch /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c include mb_dispatch.h
+would patch /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c libdispatch lookup wiring
+would patch /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c libdispatch call dispatch
+would patch /home/runner/work/MacBridge/MacBridge/src/main.c: main.c include mb_dispatch.h
+would patch /home/runner/work/MacBridge/MacBridge/src/main.c: main.c send link context to libdispatch
+would patch /home/runner/work/MacBridge/MacBridge/ARCHITECTURE.md: ARCHITECTURE.md libdispatch section
+would patch /home/runner/work/MacBridge/MacBridge/ROADMAP.md: ROADMAP.md libdispatch section
+would patch /home/runner/work/MacBridge/MacBridge/CHANGELOG.md: CHANGELOG.md agent E entry
+would patch /home/runner/work/MacBridge/MacBridge/COMPATIBILITY.md: COMPATIBILITY.md libdispatch section (append)
+registration check passed (dry run)
+=== agent e apply ===
+patched /home/runner/work/MacBridge/MacBridge/Makefile: Makefile SRCS libdispatch
+ok /home/runner/work/MacBridge/MacBridge/Makefile: Makefile subdirectory object rule (already applied)
+patched /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh build sources libdispatch
+patched /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh agent E hook
+patched /home/runner/work/MacBridge/MacBridge/tests/programs.manifest: agent E manifest entries ['agent-e-dispatch-serial O2', 'agent-e-dispatch-concurrent O2', 'agent-e-dispatch-sync-after O2', 'agent-e-dispatch-once O2', 'agent-e-dispatch-apply O2', 'agent-e-dispatch-semaphore-group O2', 'agent-e-dispatch-timer O2', 'agent-e-dispatch-main O2', 'agent-e-operation-queue O2']
+patched /home/runner/work/MacBridge/MacBridge/scripts/build-clang-programs.sh: build-clang-programs.sh agent E trampoline
+patched /home/runner/work/MacBridge/MacBridge/scripts/build-clang-programs.sh: build-clang-programs.sh agent-e source lookup
+patched /home/runner/work/MacBridge/MacBridge/scripts/build-clang-programs.sh: build-clang-programs.sh agent-e compile/link
+patched /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c include mb_dispatch.h
+patched /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c libdispatch lookup wiring
+patched /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c libdispatch call dispatch
+patched /home/runner/work/MacBridge/MacBridge/src/main.c: main.c include mb_dispatch.h
+patched /home/runner/work/MacBridge/MacBridge/src/main.c: main.c send link context to libdispatch
+patched /home/runner/work/MacBridge/MacBridge/ARCHITECTURE.md: ARCHITECTURE.md libdispatch section
+patched /home/runner/work/MacBridge/MacBridge/ROADMAP.md: ROADMAP.md libdispatch section
+patched /home/runner/work/MacBridge/MacBridge/CHANGELOG.md: CHANGELOG.md agent E entry
+patched /home/runner/work/MacBridge/MacBridge/COMPATIBILITY.md: COMPATIBILITY.md libdispatch section (append)
+registration applied successfully
+=== agent e --check after ===
+ok /home/runner/work/MacBridge/MacBridge/Makefile: Makefile SRCS libdispatch (already applied)
+ok /home/runner/work/MacBridge/MacBridge/Makefile: Makefile subdirectory object rule (already applied)
+ok /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh build sources libdispatch (already applied)
+ok /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh agent E hook (already applied)
+ok /home/runner/work/MacBridge/MacBridge/tests/programs.manifest: agent E manifest entries (already applied)
+ok /home/runner/work/MacBridge/MacBridge/scripts/build-clang-programs.sh: build-clang-programs.sh agent E trampoline (already applied)
+ok /home/runner/work/MacBridge/MacBridge/scripts/build-clang-programs.sh: build-clang-programs.sh agent-e source lookup (already applied)
+ok /home/runner/work/MacBridge/MacBridge/scripts/build-clang-programs.sh: build-clang-programs.sh agent-e compile/link (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c include mb_dispatch.h (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c libdispatch lookup wiring (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c libdispatch call dispatch (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/main.c: main.c include mb_dispatch.h (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/main.c: main.c send link context to libdispatch (already applied)
+ok /home/runner/work/MacBridge/MacBridge/ARCHITECTURE.md: ARCHITECTURE.md libdispatch section (already applied)
+ok /home/runner/work/MacBridge/MacBridge/ROADMAP.md: ROADMAP.md libdispatch section (already applied)
+ok /home/runner/work/MacBridge/MacBridge/CHANGELOG.md: CHANGELOG.md agent E entry (already applied)
+ok /home/runner/work/MacBridge/MacBridge/COMPATIBILITY.md: COMPATIBILITY.md libdispatch section (already applied)
+registration check passed (dry run)
+=== agent e apply twice ===
+ok /home/runner/work/MacBridge/MacBridge/Makefile: Makefile SRCS libdispatch (already applied)
+ok /home/runner/work/MacBridge/MacBridge/Makefile: Makefile subdirectory object rule (already applied)
+ok /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh build sources libdispatch (already applied)
+ok /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh agent E hook (already applied)
+ok /home/runner/work/MacBridge/MacBridge/tests/programs.manifest: agent E manifest entries (already applied)
+ok /home/runner/work/MacBridge/MacBridge/scripts/build-clang-programs.sh: build-clang-programs.sh agent E trampoline (already applied)
+ok /home/runner/work/MacBridge/MacBridge/scripts/build-clang-programs.sh: build-clang-programs.sh agent-e source lookup (already applied)
+ok /home/runner/work/MacBridge/MacBridge/scripts/build-clang-programs.sh: build-clang-programs.sh agent-e compile/link (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c include mb_dispatch.h (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c libdispatch lookup wiring (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c libdispatch call dispatch (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/main.c: main.c include mb_dispatch.h (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/main.c: main.c send link context to libdispatch (already applied)
+ok /home/runner/work/MacBridge/MacBridge/ARCHITECTURE.md: ARCHITECTURE.md libdispatch section (already applied)
+ok /home/runner/work/MacBridge/MacBridge/ROADMAP.md: ROADMAP.md libdispatch section (already applied)
+ok /home/runner/work/MacBridge/MacBridge/CHANGELOG.md: CHANGELOG.md agent E entry (already applied)
+ok /home/runner/work/MacBridge/MacBridge/COMPATIBILITY.md: COMPATIBILITY.md libdispatch section (already applied)
+registration applied successfully
+=== agent g --check before ===
+would patch /home/runner/work/MacBridge/MacBridge/Makefile: Makefile SRCS src/unwind.c
+would patch /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh build sources
+would patch /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh objc-bridge-test sources
+would patch /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh agent-d imp-returns test sources
+would patch /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh agent G suite hook
+would patch /home/runner/work/MacBridge/MacBridge/src/arm64.c: src/arm64.c mb_unwind.h include
+would patch /home/runner/work/MacBridge/MacBridge/src/arm64.c: src/arm64.c do_branch unwinder anchors
+would patch /home/runner/work/MacBridge/MacBridge/src/shims.c: src/shims.c mb_unwind.h include
+would patch /home/runner/work/MacBridge/MacBridge/src/shims.c: src/shims.c unwinder/ObjC entries
+would patch /home/runner/work/MacBridge/MacBridge/src/objc_runtime_dylib_bootstrap.c: bootstrap NSException raise -> objc_exception_throw
+would patch /home/runner/work/MacBridge/MacBridge/ARCHITECTURE.md: ARCHITECTURE.md unwinder section
+would patch /home/runner/work/MacBridge/MacBridge/COMPATIBILITY.md: COMPATIBILITY.md NSException row
+would patch /home/runner/work/MacBridge/MacBridge/COMPATIBILITY.md: COMPATIBILITY.md exception unwinding row
+would patch /home/runner/work/MacBridge/MacBridge/ROADMAP.md: ROADMAP.md next work item 5
+would patch /home/runner/work/MacBridge/MacBridge/CHANGELOG.md: CHANGELOG.md unwinder entry
+registration check passed (dry run)
+=== agent g apply ===
+patched /home/runner/work/MacBridge/MacBridge/Makefile: Makefile SRCS src/unwind.c
+patched /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh build sources
+patched /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh objc-bridge-test sources
+patched /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh agent-d imp-returns test sources
+patched /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh agent G suite hook
+patched /home/runner/work/MacBridge/MacBridge/src/arm64.c: src/arm64.c mb_unwind.h include
+patched /home/runner/work/MacBridge/MacBridge/src/arm64.c: src/arm64.c do_branch unwinder anchors
+patched /home/runner/work/MacBridge/MacBridge/src/shims.c: src/shims.c mb_unwind.h include
+patched /home/runner/work/MacBridge/MacBridge/src/shims.c: src/shims.c unwinder/ObjC entries
+patched /home/runner/work/MacBridge/MacBridge/src/objc_runtime_dylib_bootstrap.c: bootstrap NSException raise -> objc_exception_throw
+patched /home/runner/work/MacBridge/MacBridge/ARCHITECTURE.md: ARCHITECTURE.md unwinder section
+patched /home/runner/work/MacBridge/MacBridge/COMPATIBILITY.md: COMPATIBILITY.md NSException row
+patched /home/runner/work/MacBridge/MacBridge/COMPATIBILITY.md: COMPATIBILITY.md exception unwinding row
+patched /home/runner/work/MacBridge/MacBridge/ROADMAP.md: ROADMAP.md next work item 5
+patched /home/runner/work/MacBridge/MacBridge/CHANGELOG.md: CHANGELOG.md unwinder entry
+registration applied successfully
+=== agent g --check after ===
+ok /home/runner/work/MacBridge/MacBridge/Makefile: Makefile SRCS src/unwind.c (already applied)
+ok /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh build sources (already applied)
+ok /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh objc-bridge-test sources (already applied)
+ok /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh agent-d imp-returns test sources (already applied)
+ok /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh agent G suite hook (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/arm64.c: src/arm64.c mb_unwind.h include (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/arm64.c: src/arm64.c do_branch unwinder anchors (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/shims.c: src/shims.c mb_unwind.h include (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/shims.c: src/shims.c unwinder/ObjC entries (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/objc_runtime_dylib_bootstrap.c: bootstrap NSException raise -> objc_exception_throw (already applied)
+ok /home/runner/work/MacBridge/MacBridge/ARCHITECTURE.md: ARCHITECTURE.md unwinder section (already applied)
+ok /home/runner/work/MacBridge/MacBridge/COMPATIBILITY.md: COMPATIBILITY.md NSException row (already applied)
+ok /home/runner/work/MacBridge/MacBridge/COMPATIBILITY.md: COMPATIBILITY.md exception unwinding row (already applied)
+ok /home/runner/work/MacBridge/MacBridge/ROADMAP.md: ROADMAP.md next work item 5 (already applied)
+ok /home/runner/work/MacBridge/MacBridge/CHANGELOG.md: CHANGELOG.md unwinder entry (already applied)
+registration check passed (dry run)
+=== agent g apply twice ===
+ok /home/runner/work/MacBridge/MacBridge/Makefile: Makefile SRCS src/unwind.c (already applied)
+ok /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh build sources (already applied)
+ok /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh objc-bridge-test sources (already applied)
+ok /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh agent-d imp-returns test sources (already applied)
+ok /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh agent G suite hook (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/arm64.c: src/arm64.c mb_unwind.h include (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/arm64.c: src/arm64.c do_branch unwinder anchors (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/shims.c: src/shims.c mb_unwind.h include (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/shims.c: src/shims.c unwinder/ObjC entries (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/objc_runtime_dylib_bootstrap.c: bootstrap NSException raise -> objc_exception_throw (already applied)
+ok /home/runner/work/MacBridge/MacBridge/ARCHITECTURE.md: ARCHITECTURE.md unwinder section (already applied)
+ok /home/runner/work/MacBridge/MacBridge/COMPATIBILITY.md: COMPATIBILITY.md NSException row (already applied)
+ok /home/runner/work/MacBridge/MacBridge/COMPATIBILITY.md: COMPATIBILITY.md exception unwinding row (already applied)
+ok /home/runner/work/MacBridge/MacBridge/ROADMAP.md: ROADMAP.md next work item 5 (already applied)
+ok /home/runner/work/MacBridge/MacBridge/CHANGELOG.md: CHANGELOG.md unwinder entry (already applied)
+registration applied successfully
+=== agent i --check before ===
+would patch /home/runner/work/MacBridge/MacBridge/Makefile: Makefile SRCS
+ok /home/runner/work/MacBridge/MacBridge/Makefile: Makefile subdirectory object mkdir (already applied)
+would patch /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh build sources
+skip /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh ObjC bridge host-test XPC sources (when present) (anchor not present)
+would patch /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh agent I suite hook
+would patch /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c include mb_xpc.h
+would patch /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c XPC lookup wiring
+would patch /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c XPC dispatch wiring
+would patch /home/runner/work/MacBridge/MacBridge/src/main.c: main.c include mb_xpc.h
+would patch /home/runner/work/MacBridge/MacBridge/src/main.c: main.c mb_xpc_set_link_ctx
+would patch /home/runner/work/MacBridge/MacBridge/src/main.c: main.c clear XPC link ctx after the guest run
+would patch /home/runner/work/MacBridge/MacBridge/scripts/build-clang-programs.sh: build-clang-programs.sh agent-i source lookup
+would patch /home/runner/work/MacBridge/MacBridge/tests/programs.manifest: agent I manifest entries ['agent-i-xpc-no-server O2']
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml fresh-tree agent I copies (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml fresh-tree registration loop (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml branch PASS gate (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml branch JIT differential count (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml fresh-tree PASS count (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml fresh-tree JIT differential count (anchor not present)
+would patch /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml ShellCheck list
+would patch /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml Shell syntax list
+would patch /home/runner/work/MacBridge/MacBridge/ARCHITECTURE.md: ARCHITECTURE.md agent I section
+would patch /home/runner/work/MacBridge/MacBridge/COMPATIBILITY.md: COMPATIBILITY.md agent I tables
+would patch /home/runner/work/MacBridge/MacBridge/CHANGELOG.md: CHANGELOG.md agent I entry
+registration check passed (dry run)
+=== agent i apply ===
+patched /home/runner/work/MacBridge/MacBridge/Makefile: Makefile SRCS
+ok /home/runner/work/MacBridge/MacBridge/Makefile: Makefile subdirectory object mkdir (already applied)
+patched /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh build sources
+skip /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh ObjC bridge host-test XPC sources (when present) (anchor not present)
+patched /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh agent I suite hook
+patched /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c include mb_xpc.h
+patched /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c XPC lookup wiring
+patched /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c XPC dispatch wiring
+patched /home/runner/work/MacBridge/MacBridge/src/main.c: main.c include mb_xpc.h
+patched /home/runner/work/MacBridge/MacBridge/src/main.c: main.c mb_xpc_set_link_ctx
+patched /home/runner/work/MacBridge/MacBridge/src/main.c: main.c clear XPC link ctx after the guest run
+patched /home/runner/work/MacBridge/MacBridge/scripts/build-clang-programs.sh: build-clang-programs.sh agent-i source lookup
+patched /home/runner/work/MacBridge/MacBridge/tests/programs.manifest: agent I manifest entries ['agent-i-xpc-no-server O2']
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml fresh-tree agent I copies (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml fresh-tree registration loop (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml branch PASS gate (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml branch JIT differential count (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml fresh-tree PASS count (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml fresh-tree JIT differential count (anchor not present)
+patched /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml ShellCheck list
+patched /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml Shell syntax list
+patched /home/runner/work/MacBridge/MacBridge/ARCHITECTURE.md: ARCHITECTURE.md agent I section
+patched /home/runner/work/MacBridge/MacBridge/COMPATIBILITY.md: COMPATIBILITY.md agent I tables
+patched /home/runner/work/MacBridge/MacBridge/CHANGELOG.md: CHANGELOG.md agent I entry
+registration applied successfully
+=== agent i --check after ===
+ok /home/runner/work/MacBridge/MacBridge/Makefile: Makefile SRCS (already applied)
+ok /home/runner/work/MacBridge/MacBridge/Makefile: Makefile subdirectory object mkdir (already applied)
+ok /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh build sources (already applied)
+skip /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh ObjC bridge host-test XPC sources (when present) (anchor not present)
+ok /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh agent I suite hook (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c include mb_xpc.h (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c XPC lookup wiring (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c XPC dispatch wiring (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/main.c: main.c include mb_xpc.h (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/main.c: main.c mb_xpc_set_link_ctx (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/main.c: main.c clear XPC link ctx after the guest run (already applied)
+ok /home/runner/work/MacBridge/MacBridge/scripts/build-clang-programs.sh: build-clang-programs.sh agent-i source lookup (already applied)
+ok /home/runner/work/MacBridge/MacBridge/tests/programs.manifest: agent I manifest entries (already applied)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml fresh-tree agent I copies (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml fresh-tree registration loop (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml branch PASS gate (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml branch JIT differential count (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml fresh-tree PASS count (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml fresh-tree JIT differential count (anchor not present)
+ok /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml ShellCheck list (already applied)
+ok /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml Shell syntax list (already applied)
+ok /home/runner/work/MacBridge/MacBridge/ARCHITECTURE.md: ARCHITECTURE.md agent I section (already applied)
+ok /home/runner/work/MacBridge/MacBridge/COMPATIBILITY.md: COMPATIBILITY.md agent I tables (already applied)
+ok /home/runner/work/MacBridge/MacBridge/CHANGELOG.md: CHANGELOG.md agent I entry (already applied)
+registration check passed (dry run)
+=== agent i apply twice ===
+ok /home/runner/work/MacBridge/MacBridge/Makefile: Makefile SRCS (already applied)
+ok /home/runner/work/MacBridge/MacBridge/Makefile: Makefile subdirectory object mkdir (already applied)
+ok /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh build sources (already applied)
+skip /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh ObjC bridge host-test XPC sources (when present) (anchor not present)
+ok /home/runner/work/MacBridge/MacBridge/tests/run.sh: tests/run.sh agent I suite hook (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c include mb_xpc.h (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c XPC lookup wiring (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/shims.c: shims.c XPC dispatch wiring (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/main.c: main.c include mb_xpc.h (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/main.c: main.c mb_xpc_set_link_ctx (already applied)
+ok /home/runner/work/MacBridge/MacBridge/src/main.c: main.c clear XPC link ctx after the guest run (already applied)
+ok /home/runner/work/MacBridge/MacBridge/scripts/build-clang-programs.sh: build-clang-programs.sh agent-i source lookup (already applied)
+ok /home/runner/work/MacBridge/MacBridge/tests/programs.manifest: agent I manifest entries (already applied)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml fresh-tree agent I copies (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml fresh-tree registration loop (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml branch PASS gate (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml branch JIT differential count (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml fresh-tree PASS count (anchor not present)
+skip /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml fresh-tree JIT differential count (anchor not present)
+ok /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml ShellCheck list (already applied)
+ok /home/runner/work/MacBridge/MacBridge/.github/workflows/ci.yml: ci.yml Shell syntax list (already applied)
+ok /home/runner/work/MacBridge/MacBridge/ARCHITECTURE.md: ARCHITECTURE.md agent I section (already applied)
+ok /home/runner/work/MacBridge/MacBridge/COMPATIBILITY.md: COMPATIBILITY.md agent I tables (already applied)
+ok /home/runner/work/MacBridge/MacBridge/CHANGELOG.md: CHANGELOG.md agent I entry (already applied)
+registration applied successfully

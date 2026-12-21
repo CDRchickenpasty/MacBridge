@@ -21,8 +21,10 @@ build() {
       -o "$BIN" \
       "$HERE/src/macho.c" "$HERE/src/dyld.c" "$HERE/src/shims.c" \
       "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \
+      "$HERE"/src/libdispatch/*.c \
+      "$HERE/src/unwind.c" \
       "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \
-      "$HERE/src/thread.c" "$HERE/src/tls.c" "$HERE/src/mach_ipc.c" "$HERE/src/cf/cf_string.c" "$HERE/src/cf/cf_array.c" "$HERE/src/cf/cf_dictionary.c" "$HERE/src/cf/cf_runloop.c" "$HERE/src/cf/cf_bundle.c" "$HERE/src/cf/cf_bplist.c" "$HERE/src/appkit/ns_application.c" "$HERE/src/appkit/ns_window.c" "$HERE/src/appkit/ns_view.c" "$HERE/src/appkit/ns_responder.c" "$HERE/src/appkit/ns_event.c" "$HERE/src/appkit/ns_object_stub.c" "$HERE/src/appkit/x11_backend.c" "$HERE/src/appkit/ns_objc_bridge.c" "$HERE/src/app_bundle.c" "$HERE/src/appkit/ns_appkit_classes.c" "$HERE/src/appkit/ns_objc_bridge_returns.c" "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" "$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" "$HERE/src/ct/ct_glyphs.c" "$HERE/src/main.c" -lm -lX11 \
+      "$HERE/src/thread.c" "$HERE/src/tls.c" "$HERE/src/mach_ipc.c" "$HERE/src/cf/cf_string.c" "$HERE/src/cf/cf_array.c" "$HERE/src/cf/cf_dictionary.c" "$HERE/src/cf/cf_runloop.c" "$HERE/src/cf/cf_bundle.c" "$HERE/src/cf/cf_bplist.c" "$HERE/src/appkit/ns_application.c" "$HERE/src/appkit/ns_window.c" "$HERE/src/appkit/ns_view.c" "$HERE/src/appkit/ns_responder.c" "$HERE/src/appkit/ns_event.c" "$HERE/src/appkit/ns_object_stub.c" "$HERE/src/appkit/x11_backend.c" "$HERE/src/appkit/ns_objc_bridge.c" "$HERE/src/app_bundle.c" "$HERE/src/appkit/ns_appkit_classes.c" "$HERE/src/appkit/ns_objc_bridge_returns.c" "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" "$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" "$HERE/src/ct/ct_glyphs.c" "$HERE/src/xpc/xpc_transport.c" "$HERE/src/xpc/xpc_message.c" "$HERE/src/xpc/xpc_connection.c" "$HERE/src/xpc/cf_message_port.c" "$HERE/src/main.c" -lm -lX11 \
       || return 1
   return 0
 }
@@ -226,6 +228,40 @@ if is_x86_64; then
     skip "agent H Foundation I/O tests (clang/ld64.lld not installed)"
   fi
 
+  # ---- agent G: DWARF/compact unwinder + Objective-C exception runtime
+  # run-agent-g.sh emits one RESULT line per check:
+  #   RESULT host <name> PASS|FAIL
+  #   RESULT guest <name> PASS|FAIL interp=<rc> jit=<rc> eq=yes|no marker=yes|no
+  # The hook counts one PASS per host check and two PASS (check plus
+  # "JIT differential <name> == interpreter") per passing guest check.
+  ALOG="$BUILD/agent-g.log"
+  bash "$HERE/tests/programs/agent-g/run-agent-g.sh" > "$ALOG" 2>&1
+  ag_seen=0
+  while read -r ag_tag ag_kind ag_name ag_status ag_rest; do
+    [[ "$ag_tag" == "RESULT" ]] || continue
+    ag_seen=$((ag_seen + 1))
+    if [[ "$ag_kind" == "host" ]]; then
+      if [[ "$ag_status" == "PASS" ]]; then
+        ok "agent G host: $ag_name"
+      else
+        bad "agent G host: $ag_name"
+      fi
+      continue
+    fi
+    if [[ "$ag_status" == "PASS" && "$ag_rest" == *"eq=yes"* &&
+          "$ag_rest" == *"marker=yes"* ]]; then
+      ok "agent G: $ag_name (interpreter == JIT, rc=0)"
+      ok "JIT differential $ag_name == interpreter"
+    else
+      bad "agent G: $ag_name ($ag_rest)"
+      bad "JIT differential $ag_name == interpreter"
+    fi
+  done < <(grep '^RESULT ' "$ALOG")
+  if [[ $ag_seen == 0 ]]; then
+    bad "agent G unwinder suite (no results; see build/agent-g.log)"
+    tail -40 "$ALOG"
+  fi
+
   # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)
   if command -v "${CLANG:-clang}" >/dev/null 2>&1 && command -v "${LD64_LLD:-ld64.lld}" >/dev/null 2>&1; then
     if bash "$HERE/scripts/build-clang-programs.sh" "$FIX/clang" >/dev/null 2>"$FIX/clang-build.log"; then
@@ -386,6 +422,7 @@ fi
          "$HERE/tests/programs/agent-d/objc_bridge_test.c" \
          "$HERE/src/macho.c" "$HERE/src/dyld.c" "$HERE/src/shims.c" \
          "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \
+         "$HERE/src/unwind.c" \
          "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \
          "$HERE/src/thread.c" "$HERE/src/tls.c" "$HERE/src/mach_ipc.c" \
          "$HERE/src/cf/cf_string.c" "$HERE/src/cf/cf_array.c" \
@@ -510,6 +547,7 @@ fi
            "$HERE/tests/programs/agent-d/imp_returns_test.c" \
            "$HERE/src/macho.c" "$HERE/src/dyld.c" "$HERE/src/shims.c" \
            "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \
+           "$HERE/src/unwind.c" \
            "$HERE/src/thread.c" "$HERE/src/tls.c" "$HERE/src/mach_ipc.c" \
            "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \
            "$HERE"/src/cf/*.c "$HERE"/src/appkit/*.c \
@@ -548,6 +586,60 @@ fi
     tail -30 "$BUILD/cg-host-build.log"
   fi
 
+  # ---- Agent E: libdispatch / GCD + NSOperationQueue guest tests
+  # run-agent-e.sh emits one RESULT line per guest test:
+  #   RESULT <name> PASS|FAIL interp=<rc> jit=<rc> eq=yes|no marker=yes|no
+  # Each PASS becomes one check plus one "JIT differential <name> ==
+  # interpreter" comparison (9 checks + 9 comparisons).  Blocks coverage is
+  # attributed in the log: blocks=present (libclosure, C-E merged) or
+  # blocks=absent (_f variants only).
+  if is_x86_64 && command -v clang >/dev/null 2>&1 &&
+     command -v ld64.lld >/dev/null 2>&1; then
+    ELOG="$BUILD/agent-e.log"
+    bash "$HERE/tests/programs/agent-e/run-agent-e.sh" > "$ELOG" 2>&1
+    ae_seen=0
+    while read -r ae_tag ae_name ae_status ae_rest; do
+      [[ "$ae_tag" == "RESULT" ]] || continue
+      ae_seen=$((ae_seen + 1))
+      if [[ "$ae_status" == "PASS" && "$ae_rest" == *"eq=yes"* ]]; then
+        ok "agent E: $ae_name (interpreter == JIT, rc=0)"
+        ok "JIT differential $ae_name == interpreter"
+      else
+        bad "agent E: $ae_name ($ae_rest)"
+        bad "JIT differential $ae_name == interpreter"
+      fi
+    done < <(grep '^RESULT ' "$ELOG")
+    if [[ $ae_seen == 0 ]]; then
+      bad "agent E libdispatch suite (no results; see build/agent-e.log)"
+      tail -30 "$ELOG"
+    elif ! grep -q '^agent-e: Passed: .*Failed: 0' "$ELOG"; then
+      tail -30 "$ELOG"
+    fi
+  elif is_x86_64; then
+    skip "agent E libdispatch tests (clang/ld64.lld not installed)"
+  fi
+
+  # ---- agent I: XPC and CFMessagePort over the cross-process transport
+  # run-xpc-test.sh emits one PASS line per check and a final
+  # "Agent I: Passed: N  Failed: M" line; the counters are folded into the
+  # standard summary and the PASS lines are surfaced in the log.
+  if is_x86_64 && command -v "${CLANG:-clang}" >/dev/null 2>&1 &&
+     command -v "${LD64_LLD:-ld64.lld}" >/dev/null 2>&1 &&
+     [[ -f "$HERE/tests/programs/agent-i/run-xpc-test.sh" ]]; then
+    ALOG="$BUILD/agent-i.log"
+    bash "$HERE/tests/programs/agent-i/run-xpc-test.sh" > "$ALOG" 2>&1
+    i_rc=$?
+    i_summary=$(sed -n 's/^Agent I: Passed: \([0-9][0-9]*\)  Failed: \([0-9][0-9]*\)$/\1 \2/p' "$ALOG" | tail -n 1)
+    if [[ $i_rc == 0 && $i_summary =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
+      PASS=$((PASS + BASH_REMATCH[1]))
+      FAIL=$((FAIL + BASH_REMATCH[2]))
+      grep '^PASS: ' "$ALOG"
+    else
+      FAIL=$((FAIL + 1))
+      echo "FAIL: agent I XPC/CFMessagePort suite (see build/agent-i.log)"
+      tail -40 "$ALOG"
+    fi
+  fi
 echo
 echo "Passed: $PASS  Failed: $FAIL  Skipped: $SKIP"
 [[ $FAIL -eq 0 ]]

@@ -78,6 +78,20 @@ Legend: **CI-tested** = executed by GitHub Actions on Ubuntu/Debian/Arch;
 | NSRegularExpression | CI-tested | POSIX ERE byte semantics; options 0/CaseInsensitive; numberOfMatchesInString:options:range: only |
 | JSON/plist options, streaming, ICU regex, nib loading, proxy/relative dates | missing | explicit errors or documented limits; not claimed |
 
+## XPC and CFMessagePort (agent I)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Transport | CI-tested | AF_UNIX SOCK_STREAM, `$MB_XPC_DIR` or `/tmp/mb-xpc-<uid>`, `<service>.sock`, handshake, length frames, 1 MiB limit |
+| xpc_connection_create/resume/set_event_handler/send_message | CI-tested | listener from `$MB_XPC_SERVICE`; named client; NULL event for connect/send failure; no target queue |
+| xpc_string/int64/data/array/dictionary + getters/setters | CI-tested | binary tags 0x01..0x05; nested values string/int64/data/array; arrays of strings tested |
+| xpc_retain/release/object_release | CI-tested | atomic refcounts; containers retain elements; getters borrow |
+| CFMessagePortCreateLocal/Remote, SendRequest, Invalidate | CI-tested | shared transport; local port serves immediately; no invalidation callback |
+| CFMessagePortSendRequest 7th arg / d0-d1 | works via trampoline | engine shim bridge passes x0..x5 only; cfport_stub.S forwards full AAPCS64 args |
+| XPC error objects, XPC_TYPE_*, null/bool/double/uuid | missing | NULL is the only failure event; documented, no silent no-op |
+| NSXPCConnection / ObjC XPC wrappers | missing | deferred (DI-E5) |
+| Authentication / entitlements | missing | filesystem permissions only (DI-E4) |
+
 ## AArch64 instruction engine (`src/arm64.c`)
 
 CI-tested via fixtures: MOVZ, MOVN, MOVK, ADR, ADRP, ADD/SUB (imm and shifted
@@ -143,10 +157,10 @@ CoreAudio, Metal.
 | NSArray / NSMutableArray / NSDictionary / NSMutableDictionary | CI-tested | literal constant collections + dynamic mutable collections |
 | NSNumber (+ constant int/float/double classes) | CI-tested | int/bool/double values, `getValue:` |
 | NSData | CI-tested | guest-arena bytes |
-| NSException / NSError | CI-tested | object API; `@throw` records and returns (no unwinding) |
+| NSException / NSError | CI-tested | object API and `@throw`/`@catch` through the agent G unwinder |
 | NSThread / NSRunLoop | implemented | single-threaded singletons and no-op run/runMode |
 | NSLog | CI-tested | stack-passed varargs (8-byte slots at the caller SP): `%d %@ %s %f` via the guest `_NSLog` trampoline and the `arm64.c` `mb_shim_enter` hook |
-| Exception unwinding / `@try`/`@catch` landing pads | missing | personality entries are stubs; `@throw` does not unwind (DC-E1 c deferred) |
+| Exception unwinding / `@try`/`@catch` landing pads | CI-tested | compact `__unwind_info` + DWARF `.eh_frame` unwinder, LSDA catch matching, cross-frame throw, cleanups/`_Unwind_Resume`, rethrow (`tests/programs/agent-g/`) |
 | Protocols (`protocol_t`, `conformsToProtocol`) | CI-tested | protocol registration (`Protocol` isa), adopted-protocol walk, class/object conformance, `protocol_getMethodDescription` (name in x0; types word is the single-x0 gap) |
 | Blocks (libclosure ABI) | CI-tested | `NSConcreteStackBlock`/`NSConcreteMallocBlock`/`NSConcreteGlobalBlock` classes, `_Block_copy`/`_Block_release`, `__block` byref move/forwarding, captured block/object retain; guest copy/dispose helpers are a documented gap |
 | Associated objects | CI-tested | retain/copy/assign policies, dropped on object destroy, mutex-serialised |
@@ -214,3 +228,19 @@ and call it later.
 | Anti-aliased coverage, CTM/transforms, clipping paths | missing | deferred; not claimed |
 | ICC/CMYK, compressed image formats, CoreAnimation, Metal | missing | deferred; not claimed |
 | Font faces/shaping, ligatures, bidi, IME, attributed strings | missing | every font name uses the single built-in bitmap face |
+
+## libdispatch / GCD core and NSOperationQueue (agent E)
+
+| Surface | Status | Notes |
+| --- | --- | --- |
+| Serial/concurrent/main/global queues | CI-tested | serial = per-queue FIFO host worker; concurrent/global = capped 4-worker pool |
+| `dispatch_async[_f]`, `dispatch_sync[_f]`, `dispatch_after[_f]` | CI-tested | guest blocks re-enter `mb_a64_run()` on host workers; sync/after timing checked |
+| `dispatch_once[_f]`, `dispatch_apply[_f]` | CI-tested | exactly-one across guest threads; parallel apply with peak concurrency check |
+| Semaphores / groups | CI-tested | counted waits, timeouts, group enter/leave/wait/notify[_f]/async[_f] |
+| Timer source | CI-tested | `dispatch_source_create` (timer), set_timer, handler[_f], cancel/testcancel, resume/suspend |
+| `dispatch_main`, main-queue pump | CI-tested | `dispatch_main()` drains; `mb_dispatch_main_queue_pump()` hook exported |
+| `dispatch_set_target_queue`, labels, retain/release, `dispatch_time` | implemented | target forwarding; process-lifetime objects (release only refcounts) |
+| Blocks (`dispatch_async`, `dispatch_after`, `dispatch_once`, `dispatch_apply`, groups, timer) | CI-tested when `src/mb_blocks.h` is present | behind `__has_include("mb_blocks.h")`; tests print `blocks=present`/`blocks=absent` attribution; absent means `_f` only and no block copy |
+| NSOperation / NSOperationQueue | CI-tested (no blocks: addOperation:/wait; with blocks: addOperationWithBlock:/blockOperationWithBlock:) | host ObjC classes; `maxConcurrentOperationCount`, suspend/resume, mainQueue, operationCount |
+| Barrier APIs, fd/read/write/memory-pressure sources, `dispatch_queue_create_with_target`, `dispatch_walltime` | missing | deferred, documented in `tests/programs/agent-e/DESIGN.md` |
+| NSOperation subclassing (`-main`/`-start`), dependencies, priorities, KVO | missing | deferred |

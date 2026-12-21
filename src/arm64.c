@@ -39,6 +39,7 @@
 #include <pthread.h>
 
 #include "arm64.h"
+#include "mb_unwind.h"
 #include "shims.h"
 #include "darwin_syscall.h"
 #include "mb_thread.h"
@@ -591,11 +592,17 @@ static int do_branch(a64_cpu_t *c, uint64_t target, int link, uint64_t lr) {
         extern void mb_shim_enter(uint64_t) __attribute__((weak));
         if (mb_shim_enter) mb_shim_enter(c->sp);
     }
-    if (!mb_shim_call((void *)(uintptr_t)target, args, &ret)) {
+    mb_unwind_set_current((mb_unwind_state_t *)c);
+    int shim_ok = mb_shim_call((void *)(uintptr_t)target, args, &ret);
+    int unwind_redirect = mb_unwind_take_redirect();
+    mb_unwind_set_current(NULL);
+    if (!shim_ok) {
         a64_error(c, "branch to unmapped address 0x%llx (not guest code or a libSystem shim)",
                   (unsigned long long)target);
         return -1;
     }
+    if (unwind_redirect)
+        return 0;
     c->x[0] = mask_sf(ret, 1);
     if (mb_guest_exit_requested) {
         c->exited = 1;

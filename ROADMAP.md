@@ -23,6 +23,18 @@ through native AppKit/Foundation ObjC classes (handwritten headers in
 termination under Xvfb; interpreter/JIT traces are identical. Scope and
 gaps: `tests/programs/agent-d/OBJC_COCOA_DESIGN.md`.
 
+## libdispatch / GCD and NSOperationQueue (agent E)
+
+In development: serial/concurrent/main/global queues, async/sync/after/once/
+apply, semaphores, groups, timer source, dispatch_main, target queues,
+dispatch_time; NSOperation/NSOperationQueue minimal (addOperationWithBlock:,
+addOperation:, waitUntilAllOperationsAreFinished, maxConcurrentOperationCount,
+suspend/resume, mainQueue, operationCount).  Blocks when `src/mb_blocks.h` is
+present; `_f` variants work without it.  Deferred: fd/read/write/memory-
+pressure source types, NSOperation subclassing/dependencies/KVO, barrier
+APIs.  Guest tests: `tests/programs/agent-e/run-agent-e.sh`; registration:
+`tests/programs/agent-e/apply_registration.py`.
+
 ## Next work items
 
 1. Expand AArch64 decoder: 64/32-bit immediate & register forms, load/store
@@ -34,4 +46,4 @@ gaps: `tests/programs/agent-d/OBJC_COCOA_DESIGN.md`.
 3. Syscall coverage: clock_gettime/gettimeofday, sigaction/sigprocmask,
    getdirentries64/opendir, fcntl, ioctl, poll/select, unlinkat/renameat.
 4. Threading: pthread shims mapped to host pthreads; TLS (TPIDRRO_EL0).
-5. ObjC runtime + minimal Foundation in-tree (from-scratch, no upstream): @property synthesis, blocks, protocols, associated objects, NSMutableString, stack-passed varargs and register_image landed; remaining: `@throw` unwinding, guest block copy/dispose helpers.
+5. ObjC runtime + minimal Foundation in-tree (from-scratch, no upstream): @property synthesis, blocks, protocols, associated objects, NSMutableString, stack-passed varargs and register_image landed; `@throw`/`@try`/`@catch` unwinding is implemented (agent G, `tests/programs/agent-g/`); remaining: guest block copy/dispose helpers.

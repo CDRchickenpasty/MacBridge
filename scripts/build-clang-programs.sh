@@ -44,6 +44,31 @@ fi
 
 record_fail() { echo "$1" >> "$FAILED"; echo "FAILED: $1" >&2; }
 
+# Agent E: guest tests use a .bss main-stack trampoline (see
+# tests/programs/agent-e/agent_e_main.c) and may use libclosure blocks.
+AE_MAIN_OBJ="$TMP/agent_e_main.o"
+HAVE_AE_MAIN=0
+if [ -f "$HERE/tests/programs/agent-e/agent_e_main.c" ]; then
+  if "$CC" "${TARGET[@]}" -O1 -ffreestanding -fno-builtin -fno-stack-protector \
+       -c "$HERE/tests/programs/agent-e/agent_e_main.c" -o "$AE_MAIN_OBJ" \
+       2>"$TMP/agent_e_main.log"; then
+    HAVE_AE_MAIN=1
+  else
+    record_fail "agent-e_main"
+  fi
+fi
+# Agent E ObjC tests use the guest objc_msgSend stub (agent C).
+AE_OBJC_STUB="$TMP/agent_e_objc_stub.o"
+HAVE_AE_OBJC_STUB=0
+if [ -f "$HERE/tests/programs/agent-c/objc_msgsend_stub.S" ]; then
+  if "$CC" "${TARGET[@]}" -c "$HERE/tests/programs/agent-c/objc_msgsend_stub.S" \
+       -o "$AE_OBJC_STUB" 2>"$TMP/agent_e_stub.log"; then
+    HAVE_AE_OBJC_STUB=1
+  else
+    record_fail "agent-e_objc_stub"
+  fi
+fi
+
 manifest_entries() {
   grep -vE '^[[:space:]]*(#|$)' "$MANIFEST" 2>/dev/null || true
 }
@@ -54,18 +79,40 @@ while read -r base opts; do
   if [ ! -f "$src" ] && [ -f "$HERE/tests/programs/agent-a/$base.c" ]; then
     src="$HERE/tests/programs/agent-a/$base.c"
   fi
+  if [ ! -f "$src" ] && [ -f "$HERE/tests/programs/agent-e/$base.c" ]; then
+    src="$HERE/tests/programs/agent-e/$base.c"
+  fi
+  if [ ! -f "$src" ] && [ -f "$HERE/tests/programs/agent-e/$base.m" ]; then
+    src="$HERE/tests/programs/agent-e/$base.m"
+  fi
   if [ ! -f "$src" ] && [ -f "$HERE/tests/programs/agent-f/$base.c" ]; then
     src="$HERE/tests/programs/agent-f/$base.c"
+  fi
+  if [ ! -f "$src" ] && [ -f "$HERE/tests/programs/agent-i/$base.c" ]; then
+    src="$HERE/tests/programs/agent-i/$base.c"
   fi
   if [ ! -f "$src" ]; then
     record_fail "$base (no source $src)"
     continue
   fi
+  extra=()
+  extra_objs=("$TMP/support.o")
+  case "$src" in
+    */tests/programs/agent-e/*)
+      extra+=(-fblocks -I "$HERE/src")
+      if [ "$HAVE_AE_MAIN" = 1 ]; then extra_objs+=("$AE_MAIN_OBJ"); fi
+      ;;
+  esac
+  case "$src" in
+    *.m) extra+=(-fobjc-arc -fobjc-exceptions -fno-constant-cfstrings \
+                 -fobjc-runtime=macosx-11.0)
+         if [ "$HAVE_AE_OBJC_STUB" = 1 ]; then extra_objs+=("$AE_OBJC_STUB"); fi ;;
+  esac
   for opt in $opts; do
-    if "$CC" "${TARGET[@]}" "-$opt" "${BASE_CFLAGS[@]}" -c "$src" \
-         -o "$TMP/$base-$opt.o" 2>"$TMP/$base-$opt.log" &&
+    if "$CC" "${TARGET[@]}" "-$opt" "${BASE_CFLAGS[@]}" "${extra[@]}" \
+         -c "$src" -o "$TMP/$base-$opt.o" 2>"$TMP/$base-$opt.log" &&
        "$LD" "${LD64_FLAGS[@]}" -o "$OUT/$base-$opt" \
-         "$TMP/$base-$opt.o" "$TMP/support.o" 2>>"$TMP/$base-$opt.log"; then
+         "$TMP/$base-$opt.o" "${extra_objs[@]}" 2>>"$TMP/$base-$opt.log"; then
       echo "built $OUT/$base-$opt"
     else
       record_fail "$base-$opt"
