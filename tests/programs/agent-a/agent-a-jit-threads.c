@@ -35,10 +35,12 @@ static void *w_jit_sum(void *arg) {
     return (void *)(unsigned long)a;
 }
 
-/* Worker 1: per-worker ring memory traffic. */
+/* Worker 1: per-worker ring memory traffic.  The worker's own ring row is
+ * reset first so every round computes the same result. */
 static void *w_jit_mem(void *arg) {
     long id = (long)arg;
     aa_u32 acc = 0x1234567u + (aa_u32)id;
+    for (int j = 0; j < 64; j++) g_ring[id][j] = 0;
     for (int i = 0; i < TT_ITERS; i++) {
         aa_u32 k = ((aa_u32)i + (aa_u32)id) & 63u;
         g_ring[id][k] = acc;
