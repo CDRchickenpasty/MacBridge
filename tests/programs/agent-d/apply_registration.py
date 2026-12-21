@@ -47,7 +47,10 @@ Anchors checked against the A, B and C registration scripts:
 - Docs: ARCHITECTURE/COMPATIBILITY/CHANGELOG insert before anchors that
   agent B's own blocks precede (`## Design rules`, the AArch64 heading, the
   0.3.6 JIT line), so B must run before D; agent A/B/C ROADMAP rows are
-  disjoint.
+  disjoint.  The T8 ObjC Cocoa docs blocks are marker-checked inserts:
+  ARCHITECTURE before `## Design rules`, COMPATIBILITY appended at EOF,
+  CHANGELOG before `## 0.3.5 (in development)`, and ROADMAP before
+  `## Next work items`; no duplicate old D block is reinserted on reruns.
 """
 import os
 import sys
@@ -102,6 +105,27 @@ def edit_line(path, predicate, transform, label, already):
     print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
 
 
+def edit_line_merge(path, predicate, transform, label):
+    """Line edit that runs transform even when old D registration exists;
+    transform returns the line unchanged when everything is already present."""
+    lines = read_text(path).splitlines(keepends=True)
+    hits = [i for i, line in enumerate(lines) if predicate(line)]
+    if len(hits) != 1:
+        raise SystemExit(
+            f"{path}: line anchor for {label} found {len(hits)} times "
+            "(neither old nor new state matches)"
+        )
+    i = hits[0]
+    old = lines[i]
+    new = transform(old)
+    if new == old:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    lines[i] = new
+    write_text(path, "".join(lines))
+    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+
+
 def ensure_manifest(path, header, entries):
     text = read_text(path)
     present = set()
@@ -146,35 +170,46 @@ def main():
         "src/appkit/ns_application.c src/appkit/ns_window.c "
         "src/appkit/ns_view.c src/appkit/ns_responder.c "
         "src/appkit/ns_event.c src/appkit/ns_object_stub.c "
-        "src/appkit/x11_backend.c src/app_bundle.c"
+        "src/appkit/x11_backend.c src/appkit/ns_objc_bridge.c "
+        "src/appkit/ns_appkit_classes.c "
+        "src/appkit/ns_objc_bridge_returns.c src/app_bundle.c"
     )
     d_hdrs = (
         "src/mb_cf.h src/mb_appkit.h src/mb_app_bundle.h "
-        "src/appkit/ns_appkit_internal.h src/appkit/x11_backend.h"
+        "src/appkit/ns_appkit_internal.h src/appkit/x11_backend.h "
+        "src/mb_objc_class_bridge.h "
+        "src/appkit/ns_objc_bridge_returns.h"
     )
     def add_srcs(line):
-        return line.replace("src/main.c", d_srcs + " src/main.c", 1)
-    edit_line(
+        missing = [t for t in d_srcs.split() if t not in line]
+        if not missing:
+            return line
+        idx = line.find("src/main.c")
+        if idx < 0:
+            return line
+        return line[:idx] + " ".join(missing) + " " + line[idx:]
+    edit_line_merge(
         p("Makefile"),
         lambda l: l.startswith("SRCS :="),
         add_srcs,
         "Makefile SRCS",
-        "src/cf/cf_string.c",
     )
     def add_hdrs(line):
         body = line.rstrip("\n")
-        if body.endswith("\\"):
+        cont = body.endswith("\\")
+        if cont:
             # Agent C's HDRS edit makes this a Make continuation line; keep
             # the backslash last so the continuation stays valid.
             body = body[:-1].rstrip()
-            return body + " " + d_hdrs + " \\\n"
-        return body + " " + d_hdrs + "\n"
-    edit_line(
+        missing = [t for t in d_hdrs.split() if t not in body]
+        if missing:
+            body = body + " " + " ".join(missing)
+        return body + (" \\" if cont else "") + "\n"
+    edit_line_merge(
         p("Makefile"),
         lambda l: l.startswith("HDRS :="),
         add_hdrs,
         "Makefile HDRS",
-        "src/mb_cf.h",
     )
     def add_ldlibs(line):
         return line.rstrip("\n") + " -lX11\n"
@@ -200,13 +235,46 @@ def main():
         '"$HERE/src/appkit/ns_application.c" "$HERE/src/appkit/ns_window.c" '
         '"$HERE/src/appkit/ns_view.c" "$HERE/src/appkit/ns_responder.c" '
         '"$HERE/src/appkit/ns_event.c" "$HERE/src/appkit/ns_object_stub.c" '
-        '"$HERE/src/appkit/x11_backend.c" "$HERE/src/app_bundle.c"'
+        '"$HERE/src/appkit/x11_backend.c" "$HERE/src/appkit/ns_objc_bridge.c" '
+        '"$HERE/src/appkit/ns_appkit_classes.c" '
+        '"$HERE/src/appkit/ns_objc_bridge_returns.c" "$HERE/src/app_bundle.c"'
     )
-    replace_once(
+    def fix_run_sources(line):
+        missing = [t for t in run_srcs.split() if t not in line]
+        idx = line.find('"$HERE/src/main.c"')
+        if idx < 0:
+            return line
+        if missing:
+            line = line[:idx] + " ".join(missing) + " " + line[idx:]
+        if "-lX11" not in line:
+            line = line.replace('"$HERE/src/main.c" -lm',
+                                '"$HERE/src/main.c" -lm -lX11', 1)
+        return line
+    edit_line_merge(
         p("tests", "run.sh"),
-        '"$HERE/src/main.c" -lm \\\n',
-        run_srcs + ' "$HERE/src/main.c" -lm -lX11 \\\n',
+        lambda l: '"$HERE/src/main.c" -lm' in l and "gcc " not in l,
+        fix_run_sources,
         "tests/run.sh build sources + -lX11",
+    )
+    def fix_objc_bridge_host_sources(line):
+        missing = []
+        for tok in ('"$HERE/src/appkit/ns_appkit_classes.c"',
+                    '"$HERE/src/appkit/ns_objc_bridge_returns.c"'):
+            if tok not in line:
+                missing.append(tok)
+        if not missing:
+            return line
+        idx = line.find('"$HERE/src/app_bundle.c"')
+        if idx < 0:
+            return line
+        return line[:idx] + " ".join(missing) + " " + line[idx:]
+    edit_line_merge(
+        p("tests", "run.sh"),
+        lambda l: '"$HERE/src/appkit/ns_objc_bridge.c"' in l and
+                  '"$HERE/src/app_bundle.c"' in l and
+                  '"$HERE/src/main.c"' not in l,
+        fix_objc_bridge_host_sources,
+        "tests/run.sh ObjC bridge host sources",
     )
 
     appkit_block = """  # ---- AppKit GUI app bundle (X11 + Xvfb; MB_APPKIT_TESTS=1 in CI)
@@ -268,11 +336,151 @@ def main():
         'echo\n'
         'echo "Passed: $PASS  Failed: $FAIL  Skipped: $SKIP"\n'
     )
-    replace_once(
+    def insert_once(path, marker, anchor, block, label):
+        text = read_text(path)
+        if marker in text:
+            print(f"ok {path}: {label} (already applied)")
+            return
+        count = text.count(anchor)
+        if count != 1:
+            raise SystemExit(
+                f"{path}: anchor for {label} found {count} times "
+                "(neither old nor new state matches)"
+            )
+        write_text(path, text.replace(anchor, block + anchor, 1))
+        print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+    def append_once(path, marker, block, label):
+        text = read_text(path)
+        if marker in text:
+            print(f"ok {path}: {label} (already applied)")
+            return
+        if not text.endswith("\n"):
+            text += "\n"
+        write_text(path, text + "\n" + block)
+        print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+    insert_once(
         p("tests", "run.sh"),
+        "# ---- AppKit GUI app bundle (X11 + Xvfb; MB_APPKIT_TESTS=1 in CI)",
         run_summary_anchor,
-        appkit_block + run_summary_anchor,
+        appkit_block,
         "tests/run.sh AppKit/Xvfb block",
+    )
+
+    objc_block = """  # ---- agent D ObjC dispatch tests + ObjCApp (X11 + Xvfb)
+  if [[ ${MB_APPKIT_TESTS:-0} == 1 && ${MB_OBJC_TESTS:-1} != 0 ]]; then
+    if ! is_x86_64; then
+      bad "agent-d ObjC tests require an x86_64 host"
+    elif ! command -v clang >/dev/null 2>&1 || ! command -v ld64.lld >/dev/null 2>&1; then
+      skip "agent-d ObjC tests (clang/ld64.lld not installed)"
+    else
+      if bash "$HERE/tests/programs/agent-d/build-objc-tests.sh" \\
+           >"$BUILD/agent-d-objc-tests-build.log" 2>&1; then
+        ok "build agent-d ObjC dispatch tests"
+      else
+        bad "build agent-d ObjC dispatch tests (see build/agent-d-objc-tests-build.log)"
+        tail -20 "$BUILD/agent-d-objc-tests-build.log"
+      fi
+      if bash "$HERE/tests/programs/agent-d/build-objc-app.sh" \\
+           >"$BUILD/agent-d-objc-app-build.log" 2>&1; then
+        ok "build ObjCApp.app"
+      else
+        bad "build ObjCApp.app (see build/agent-d-objc-app-build.log)"
+        tail -20 "$BUILD/agent-d-objc-app-build.log"
+      fi
+      for t in agent-d-foundation-dispatch agent-d-appkit-dispatch \\
+               agent-d-super-init; do
+        BIN_T="$FIX/agent-d/objc/$t"
+        if [[ ! -x "$BIN_T" ]]; then
+          bad "agent-d ObjC test missing: $BIN_T"
+          continue
+        fi
+        out0=$(MB_JIT=0 "$BIN" "$BIN_T" 2>&1); rc0=$?
+        out1=$(env -u MB_NO_JIT MB_JIT=1 "$BIN" "$BIN_T" 2>&1); rc1=$?
+        if [[ $rc0 == 0 && $out0 == *"OK $t"* ]]; then
+          ok "$t interpreter"
+        else
+          bad "$t interpreter (rc=$rc0): $out0"
+        fi
+        if [[ $rc1 == 0 && $out0 == "$out1" ]]; then
+          ok "JIT differential $t == interpreter"
+        else
+          bad "JIT differential $t: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
+        fi
+      done
+      started_xvfb=0
+      XVFB_PID=
+      if [[ -z ${DISPLAY:-} ]] || ! xdpyinfo >/dev/null 2>&1; then
+        if command -v Xvfb >/dev/null 2>&1; then
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >"$BUILD/xvfb.log" 2>&1 &
+          XVFB_PID=$!
+          started_xvfb=1
+          export DISPLAY=:99
+          for _ in $(seq 1 50); do
+            xdpyinfo >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+        fi
+      fi
+      if [[ -z ${DISPLAY:-} ]] || ! xdpyinfo >/dev/null 2>&1; then
+        bad "agent-d ObjCApp: X11 display unavailable (Xvfb guard)"
+      else
+        APP="$HERE/tests/programs/agent-d/ObjCApp.app"
+        if [[ ! -x "$APP/Contents/MacOS/ObjCApp" ]]; then
+          bad "ObjCApp.app missing: $APP"
+        else
+          out0=$(timeout 5 env MB_APPKIT_REQUIRE_X11=1 \\
+                   MB_APPKIT_AUTOTERMINATE_MS=500 MB_APPKIT_TRACE=1 \\
+                   "$BIN" "$APP" 2>&1); rc0=$?
+          out1=$(timeout 5 env MB_APPKIT_REQUIRE_X11=1 \\
+                   MB_APPKIT_AUTOTERMINATE_MS=500 MB_APPKIT_TRACE=1 MB_JIT=1 \\
+                   "$BIN" "$APP" 2>&1); rc1=$?
+          if [[ $rc0 == 0 && $out0 == *"title=ObjCApp"* && \\
+                $out0 == *"Hello World"* && $out0 == *"terminate source=timer"* ]]; then
+            ok "ObjCApp shows Hello World and exits 0 (interp)"
+          else
+            bad "ObjCApp interp (rc=$rc0): $out0"
+          fi
+          if [[ $rc1 == 0 && $out0 == "$out1" ]]; then
+            ok "JIT differential ObjCApp.app == interpreter"
+          else
+            bad "JIT differential ObjCApp.app: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
+          fi
+        fi
+      fi
+      if [[ $started_xvfb == 1 ]]; then
+        kill "$XVFB_PID" 2>/dev/null || true
+        wait "$XVFB_PID" 2>/dev/null || true
+      fi
+      if gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \\
+           -I "$HERE/src" -o "$BUILD/agent-d-imp-returns-test" \\
+           "$HERE/tests/programs/agent-d/imp_returns_test.c" \\
+           "$HERE/src/macho.c" "$HERE/src/dyld.c" "$HERE/src/shims.c" \\
+           "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \\
+           "$HERE/src/thread.c" "$HERE/src/tls.c" "$HERE/src/mach_ipc.c" \\
+           "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \\
+           "$HERE"/src/cf/*.c "$HERE"/src/appkit/*.c \\
+           "$HERE/src/app_bundle.c" -lm -lX11 \\
+           >"$BUILD/agent-d-imp-returns-build.log" 2>&1; then
+        if timeout 10 "$BUILD/agent-d-imp-returns-test" >"$BUILD/agent-d-imp-returns.log" 2>&1; then
+          ok "agent D full IMP returns (int/pointer/double/struct2)"
+        else
+          bad "agent D full IMP returns (see build/agent-d-imp-returns.log)"
+          cat "$BUILD/agent-d-imp-returns.log"
+        fi
+      else
+        bad "agent D full IMP returns build (see build/agent-d-imp-returns-build.log)"
+        tail -20 "$BUILD/agent-d-imp-returns-build.log"
+      fi
+    fi
+  fi
+
+"""
+    insert_once(
+        p("tests", "run.sh"),
+        "# ---- agent D ObjC dispatch tests + ObjCApp (X11 + Xvfb)",
+        run_summary_anchor,
+        objc_block,
+        "tests/run.sh agent-d ObjC block",
     )
 
     # 3. tests/programs.manifest: one deterministic O2 entry.
@@ -374,11 +582,17 @@ def main():
         "            apt-get install -y --no-install-recommends make python3 gcc libc6-dev libx11-dev ca-certificates >/dev/null\n",
         "ci.yml sanitizers libx11-dev",
     )
-    replace_once(
+    def fix_clang_packages(line):
+        body = line.rstrip("\n")
+        for tok in ("libx11-dev", "xvfb", "x11-utils", "python3"):
+            if tok not in body:
+                body += " " + tok
+        return body + "\n"
+    edit_line_merge(
         ci,
-        "          sudo apt-get install -y clang lld llvm\n",
-        "          sudo apt-get install -y clang lld llvm libx11-dev xvfb x11-utils\n",
-        "ci.yml clang-arm64 X11/Xvfb packages",
+        lambda l: l.startswith("          sudo apt-get install -y clang lld llvm"),
+        fix_clang_packages,
+        "ci.yml clang-arm64 X11/Xvfb/python3 packages",
     )
     ci_steps = """      - name: Build AppKit TestApp.app bundle
         run: bash tests/programs/agent-d/build-test-app.sh
@@ -408,26 +622,42 @@ def main():
         "ci.yml failure log xvfb.log",
     )
     def add_shellcheck(line):
-        return line.rstrip("\n") + " tests/programs/agent-d/build-test-app.sh\n"
-    edit_line(
+        body = line.rstrip("\n")
+        for extra in ("tests/programs/agent-d/build-test-app.sh",
+                      "tests/programs/agent-d/build-objc-app.sh",
+                      "tests/programs/agent-d/build-objc-tests.sh"):
+            if extra not in body:
+                body += " " + extra
+        return body + "\n"
+    edit_line_merge(
         ci,
         lambda l: l.startswith("        run: shellcheck -x "),
         add_shellcheck,
         "ci.yml ShellCheck list",
-        "tests/programs/agent-d/build-test-app.sh",
     )
     def add_shell_syntax(line):
-        return line.replace(
-            "; do",
-            " tests/programs/agent-d/build-test-app.sh; do",
-            1,
-        )
-    edit_line(
+        body = line
+        for extra in ("tests/programs/agent-d/build-test-app.sh",
+                      "tests/programs/agent-d/build-objc-app.sh",
+                      "tests/programs/agent-d/build-objc-tests.sh"):
+            if extra not in body:
+                body = body.replace("; do", " " + extra + "; do", 1)
+        return body
+    edit_line_merge(
         ci,
         lambda l: l.startswith("        run: for f in "),
         add_shell_syntax,
         "ci.yml Shell syntax list",
-        "tests/programs/agent-d/build-test-app.sh",
+    )
+    replace_once(
+        ci,
+        "      - name: Build AppKit TestApp.app bundle\n",
+        "      - name: Build ObjCApp.app and agent-d ObjC tests\n"
+        "        run: |\n"
+        "          bash tests/programs/agent-d/build-objc-app.sh\n"
+        "          bash tests/programs/agent-d/build-objc-tests.sh\n"
+        "      - name: Build AppKit TestApp.app bundle\n",
+        "ci.yml ObjCApp/ObjC test build step",
     )
 
     # 7. Package-build workflows need libX11 because the Makefile links -lX11.
@@ -453,9 +683,7 @@ def main():
     )
 
     # 8. Docs blocks.
-    replace_once(
-        p("ARCHITECTURE.md"),
-        "## Design rules\n",
+    arch_d_block = (
         "## CoreFoundation, AppKit and .app bundles (agent D)\n"
         "\n"
         "`src/cf/*` implements the CFString/CFArray/CFDictionary/CFNumber/\n"
@@ -474,14 +702,74 @@ def main():
         "See tests/programs/agent-d/DESIGN.md for the ABI, stub registry and\n"
         "registration blocks.\n"
         "\n"
+    )
+    insert_once(
+        p("ARCHITECTURE.md"),
+        "## CoreFoundation, AppKit and .app bundles (agent D)",
         "## Design rules\n",
+        arch_d_block,
         "ARCHITECTURE.md agent D section",
+    )
+    arch_objc_block = (
+        "## Objective-C Cocoa classes, IMP returns and ObjCApp (agent D)\n"
+        "\n"
+        "`src/objc_headers/` carries handwritten minimal `@interface` headers for\n"
+        "the Foundation and AppKit subset (no Apple SDK header text); guest ObjC\n"
+        "sources compile with `-I src/objc_headers`. `src/objc_class_bridge.c`\n"
+        "registers the AppKit classes through the runtime class-pair API\n"
+        "(`objc_allocateClassPair` + per-method add + `objc_registerClassPair`,\n"
+        "DD-E1 a) and re-registers the Foundation classes idempotently via the\n"
+        "runtime's existing registry hook; no duplicate class pairs and no C runtime\n"
+        "file edited. ObjC AppKit objects are thin wrappers with `isa` at offset 0\n"
+        "and the existing C object pointer behind it (`{void *isa; struct\n"
+        "mb_nswindow *window;}` etc.), so the C-shim TestApp stays byte-for-byte\n"
+        "unchanged; wrapper size is checked against `class_getInstanceSize(super)`\n"
+        "at class creation. `src/appkit/ns_objc_bridge_returns.c` replaces the\n"
+        "low-byte guest IMP capture with full 64-bit return capture (x0, x1, v0;\n"
+        "typed helpers; synthetic guest RX stub + RW result slot) and keeps the\n"
+        "original outer guest stack bounds across nested re-entry. Guest ObjC\n"
+        "`ObjCApp.app` (`tests/programs/agent-d/ObjCApp.app`) runs\n"
+        "`NSApplicationDelegate` + `NSWindow` + `NSTextField` with\n"
+        "`[NSString stringWithFormat:]`, timer/Cmd-Q termination under Xvfb; its\n"
+        "trace is identical in interpreter and JIT. Gaps (not claimed): `@property`\n"
+        "accessor synthesis (manual `_window`/`@dynamic`), NSEvent ObjC dispatch\n"
+        "(C accessors remain), multi-level `[super init]` `super2` recursion in\n"
+        "agent C's `objc_msgSendSuper2`, >16-byte struct returns (x8), HFA returns\n"
+        "beyond v0 and `long double`; see\n"
+        "`tests/programs/agent-d/OBJC_COCOA_DESIGN.md`.\n"
+        "\n"
+    )
+    insert_once(
+        p("ARCHITECTURE.md"),
+        "## Objective-C Cocoa classes, IMP returns and ObjCApp (agent D)",
+        "## Design rules\n",
+        arch_objc_block,
+        "ARCHITECTURE.md agent D ObjC Cocoa section",
     )
     replace_once(
         p("ROADMAP.md"),
         "| 6 | First GUI app in a native Linux window | planned | AppKit/CoreGraphics/CoreAnimation + Wayland/X11 |\n",
         "| 6 | First GUI app in a native Linux window | in development | AppKit subset + X11/Xvfb + .app loader (agent D); CoreGraphics/CoreAnimation deferred |\n",
         "ROADMAP.md milestone 6 note",
+    )
+    roadmap_objc_block = (
+        "## Objective-C Cocoa app (agent D)\n"
+        "\n"
+        "`tests/programs/agent-d/ObjCApp.app` runs an Objective-C\n"
+        "`NSApplicationDelegate` (`MyDelegate : NSObject <NSApplicationDelegate>`)\n"
+        "with `NSWindow` + `NSTextField` label via `[NSString stringWithFormat:]`\n"
+        "through native AppKit/Foundation ObjC classes (handwritten headers in\n"
+        "`src/objc_headers/`, class bridge, full guest IMP returns) and timer/Cmd-Q\n"
+        "termination under Xvfb; interpreter/JIT traces are identical. Scope and\n"
+        "gaps: `tests/programs/agent-d/OBJC_COCOA_DESIGN.md`.\n"
+        "\n"
+    )
+    insert_once(
+        p("ROADMAP.md"),
+        "## Objective-C Cocoa app (agent D)",
+        "## Next work items\n",
+        roadmap_objc_block,
+        "ROADMAP.md agent D ObjC Cocoa section",
     )
     replace_once(
         p("COMPATIBILITY.md"),
@@ -512,6 +800,28 @@ def main():
         "## AArch64 instruction engine (`src/arm64.c`)\n",
         "COMPATIBILITY.md agent D tables",
     )
+    compat_objc_block = (
+        "## Objective-C Cocoa classes and ObjCApp (agent D)\n"
+        "\n"
+        "| Surface | Status | Notes |\n"
+        "| --- | --- | --- |\n"
+        "| Handwritten Foundation/AppKit ObjC headers (`src/objc_headers/`) | implemented | minimal flat `@interface` subset; compiled `-I src/objc_headers -fobjc-arc -fobjc-runtime=macosx-11.0` |\n"
+        "| Native ObjC class registration for AppKit classes | implemented | `objc_allocateClassPair` + per-method add + `objc_registerClassPair`; Foundation classes re-registered idempotently; no C runtime edit |\n"
+        "| ObjC wrapper object layout | implemented | thin wrapper `{void *isa; C object *}` at offset 0; size checked against `class_getInstanceSize(super)`; C-shim TestApp unchanged; wrapper identity cached |\n"
+        "| Full guest IMP returns | implemented | x0/x1/v0 capture through synthetic guest RX stub + RW result slot; nested re-entry keeps original outer stack bounds |\n"
+        "| ObjC Cocoa `ObjCApp.app` | implemented | `NSApplicationDelegate` + NSWindow + NSTextField; `stringWithFormat:` label `Hello World`; timer/Cmd-Q terminate under Xvfb; interp/JIT trace identical |\n"
+        "| `@property` accessor synthesis | missing | `MyDelegate` uses explicit `_window` ivar, `@dynamic window`, manual accessors; no synthesis claimed |\n"
+        "| NSEvent ObjC message dispatch | missing | NSEvent is a registered ObjC shell; existing C accessors (`NSEvent_getType` etc.) remain the interface |\n"
+        "| Multi-level `[super init]` | missing | agent C `objc_msgSendSuper2` `super2` recursion; single-level `DSuper : NSObject` passes |\n"
+        "| Struct returns >16 bytes / HFA beyond v0 / long double | missing | x8 hidden return pointer and wider FP returns not captured |\n"
+        "\n"
+    )
+    append_once(
+        p("COMPATIBILITY.md"),
+        "## Objective-C Cocoa classes and ObjCApp (agent D)",
+        compat_objc_block,
+        "COMPATIBILITY.md agent D ObjC Cocoa table",
+    )
     replace_once(
         p("CHANGELOG.md"),
         "## 0.3.6 (in development)\n\n",
@@ -523,6 +833,32 @@ def main():
         "  on the PR #7 verified base; registration is an idempotent script in\n"
         "  `tests/programs/agent-d/apply_registration.py`.\n",
         "CHANGELOG.md agent D entry",
+    )
+    changelog_objc_block = (
+        "- objc-cocoa: handwritten minimal Foundation/AppKit `@interface` headers\n"
+        "  (`src/objc_headers/`), native ObjC class registration for AppKit classes\n"
+        "  (`objc_allocateClassPair` + per-method add + `objc_registerClassPair`)\n"
+        "  and idempotent Foundation re-registration; thin wrapper layout with isa\n"
+        "  at offset 0 + C object pointer; wrapper identity cache; full 64-bit\n"
+        "  guest IMP returns (x0/x1/v0) via a synthetic guest RX stub + RW result\n"
+        "  slot with nested re-entry stack-bounds preservation; `ObjCApp.app`\n"
+        "  (`NSApplicationDelegate` + `NSWindow` + `NSTextField` via\n"
+        "  `[NSString stringWithFormat:]`, timer/Cmd-Q) validated under Xvfb\n"
+        "  (168 passed / 0 failed / 0 skipped; 57 comparisons); interp/JIT traces\n"
+        "  identical. Known gaps: `@property` synthesis (manual `_window`/\n"
+        "  `@dynamic`), NSEvent ObjC dispatch (C accessors remain), multi-level\n"
+        "  `[super init]` `super2` recursion (agent C), >16-byte struct/x8, HFA\n"
+        "  beyond v0, long double returns. Registration in\n"
+        "  `tests/programs/agent-d/apply_registration.py`; design in\n"
+        "  `tests/programs/agent-d/OBJC_COCOA_DESIGN.md`.\n"
+        "\n"
+    )
+    insert_once(
+        p("CHANGELOG.md"),
+        "- objc-cocoa: handwritten minimal Foundation/AppKit",
+        "## 0.3.5 (in development)\n",
+        changelog_objc_block,
+        "CHANGELOG.md agent D ObjC Cocoa entry",
     )
 
     # No darwin_syscall.c edit: no g_sysmap keys added by agent D (disjoint

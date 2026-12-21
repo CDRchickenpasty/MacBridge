@@ -39,6 +39,10 @@ void mb_appkit_set_link_ctx(void *link_ctx) {
     g_link_ctx = link_ctx;
 }
 
+void *mb_appkit_get_link_ctx(void) {
+    return g_link_ctx;
+}
+
 struct mb_nsapplication *mb_appkit_app_internal(void) {
     if (g_app) return g_app;
     struct mb_nsapplication *a =
@@ -458,6 +462,12 @@ int NSApplicationMain(int argc, const char **argv) {
                           sizeof(delegate_name));
     }
 #if defined(MB_OBJC_AVAILABLE)
+    {
+        extern int mb_objc_register_foundation_classes(void);
+        extern int mb_objc_register_appkit_classes(void);
+        (void)mb_objc_register_foundation_classes();
+        (void)mb_objc_register_appkit_classes();
+    }
     void *delegate = NULL;
     void *principal = NULL;
     if (principal_name[0] && strcmp(principal_name, "NSApplication") != 0) {

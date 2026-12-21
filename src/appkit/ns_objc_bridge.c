@@ -14,6 +14,7 @@
 #include "../mb_objc.h"
 #include "../mb_foundation.h"
 #include "../objc_internal.h"
+#include "ns_objc_bridge_returns.h"
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -46,13 +47,13 @@ static void *bridge_send(void *obj, const char *selector,
     void *imp = bridge_lookup(obj, selector, &sel, &kind);
     if (!imp) return NULL;
     if (kind == MB_IMP_GUEST) {
-        uint64_t ret = 0;
-        if (!mb_appkit_call_guest_fn((uint64_t)(uintptr_t)imp,
+        mb_appkit_imp_result_t res;
+        if (!mb_appkit_guest_imp_call((uint64_t)(uintptr_t)imp,
                                       (uint64_t)(uintptr_t)obj,
                                       (uint64_t)(uintptr_t)sel,
-                                      arg1, arg2, &ret))
+                                      arg1, arg2, 0, 0, &res))
             return NULL;
-        return (void *)(uintptr_t)ret;
+        return (void *)(uintptr_t)res.x0;
     }
     uint64_t ret = mb_objc_host_call_u64(imp, obj, sel, arg1, arg2, 0);
     return (void *)(uintptr_t)ret;
@@ -115,6 +116,10 @@ static const mb_appkit_objc_bridge_t g_bridge = {
 
 void mb_appkit_objc_bridge_install(void) {
     if (g_installed == &g_bridge) return;
+    extern int mb_objc_register_foundation_classes(void);
+    extern int mb_objc_register_appkit_classes(void);
+    (void)mb_objc_register_foundation_classes();
+    (void)mb_objc_register_appkit_classes();
     mb_appkit_set_objc_bridge(&g_bridge);
     g_installed = &g_bridge;
 }
