@@ -45,7 +45,7 @@ int sy_main(void) {
         g_counter = c;
         @synchronized (c) {
             @synchronized (c) {
-                c.value;
+                [c value];
             }
         }
         if ([c value] != 0) FAIL(1);
@@ -60,7 +60,7 @@ int sy_main(void) {
             if (pthread_join(t[i], &rv) != 0) FAIL(3);
         }
         if ([c value] != 2000) FAIL(4);
-        if (c.value != 2000) FAIL(5);
+        if ([c value] != 2000) FAIL(5);
         g_counter = nil;
     }
     if (ok)
