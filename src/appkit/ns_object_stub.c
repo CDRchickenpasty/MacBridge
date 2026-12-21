@@ -5,6 +5,7 @@
  */
 #define _GNU_SOURCE
 #include "ns_appkit_internal.h"
+#include "../mb_objc_class_bridge.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -188,6 +189,10 @@ static const appkit_shim_entry_t g_appkit_shims[] = {
 
 void *mb_appkit_shim_lookup(const char *name) {
     if (!name) return NULL;
+    {
+        void *cls = mb_objc_class_bridge_lookup_symbol(name);
+        if (cls) return cls;
+    }
     for (size_t i = 0; i < sizeof(g_appkit_shims) / sizeof(g_appkit_shims[0]); i++)
         if (strcmp(g_appkit_shims[i].name, name) == 0) return g_appkit_shims[i].ptr;
     return NULL;

@@ -102,6 +102,27 @@ def edit_line(path, predicate, transform, label, already):
     print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
 
 
+def edit_line_merge(path, predicate, transform, label):
+    """Line edit that runs transform even when old D registration exists;
+    transform returns the line unchanged when everything is already present."""
+    lines = read_text(path).splitlines(keepends=True)
+    hits = [i for i, line in enumerate(lines) if predicate(line)]
+    if len(hits) != 1:
+        raise SystemExit(
+            f"{path}: line anchor for {label} found {len(hits)} times "
+            "(neither old nor new state matches)"
+        )
+    i = hits[0]
+    old = lines[i]
+    new = transform(old)
+    if new == old:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    lines[i] = new
+    write_text(path, "".join(lines))
+    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+
+
 def ensure_manifest(path, header, entries):
     text = read_text(path)
     present = set()
@@ -146,35 +167,47 @@ def main():
         "src/appkit/ns_application.c src/appkit/ns_window.c "
         "src/appkit/ns_view.c src/appkit/ns_responder.c "
         "src/appkit/ns_event.c src/appkit/ns_object_stub.c "
-        "src/appkit/x11_backend.c src/app_bundle.c"
+        "src/appkit/x11_backend.c src/appkit/ns_objc_bridge.c "
+        "src/objc_class_bridge.c src/foundation/ns_foundation_classes.c "
+        "src/appkit/ns_appkit_classes.c "
+        "src/appkit/ns_objc_bridge_returns.c src/app_bundle.c"
     )
     d_hdrs = (
         "src/mb_cf.h src/mb_appkit.h src/mb_app_bundle.h "
-        "src/appkit/ns_appkit_internal.h src/appkit/x11_backend.h"
+        "src/appkit/ns_appkit_internal.h src/appkit/x11_backend.h "
+        "src/mb_objc_class_bridge.h "
+        "src/appkit/ns_objc_bridge_returns.h"
     )
     def add_srcs(line):
-        return line.replace("src/main.c", d_srcs + " src/main.c", 1)
-    edit_line(
+        missing = [t for t in d_srcs.split() if t not in line]
+        if not missing:
+            return line
+        idx = line.find("src/main.c")
+        if idx < 0:
+            return line
+        return line[:idx] + " ".join(missing) + " " + line[idx:]
+    edit_line_merge(
         p("Makefile"),
         lambda l: l.startswith("SRCS :="),
         add_srcs,
         "Makefile SRCS",
-        "src/cf/cf_string.c",
     )
     def add_hdrs(line):
         body = line.rstrip("\n")
-        if body.endswith("\\"):
+        cont = body.endswith("\\")
+        if cont:
             # Agent C's HDRS edit makes this a Make continuation line; keep
             # the backslash last so the continuation stays valid.
             body = body[:-1].rstrip()
-            return body + " " + d_hdrs + " \\\n"
-        return body + " " + d_hdrs + "\n"
-    edit_line(
+        missing = [t for t in d_hdrs.split() if t not in body]
+        if missing:
+            body = body + " " + " ".join(missing)
+        return body + (" \\" if cont else "") + "\n"
+    edit_line_merge(
         p("Makefile"),
         lambda l: l.startswith("HDRS :="),
         add_hdrs,
         "Makefile HDRS",
-        "src/mb_cf.h",
     )
     def add_ldlibs(line):
         return line.rstrip("\n") + " -lX11\n"
@@ -200,12 +233,27 @@ def main():
         '"$HERE/src/appkit/ns_application.c" "$HERE/src/appkit/ns_window.c" '
         '"$HERE/src/appkit/ns_view.c" "$HERE/src/appkit/ns_responder.c" '
         '"$HERE/src/appkit/ns_event.c" "$HERE/src/appkit/ns_object_stub.c" '
-        '"$HERE/src/appkit/x11_backend.c" "$HERE/src/app_bundle.c"'
+        '"$HERE/src/appkit/x11_backend.c" "$HERE/src/appkit/ns_objc_bridge.c" '
+        '"$HERE/src/objc_class_bridge.c" '
+        '"$HERE/src/foundation/ns_foundation_classes.c" '
+        '"$HERE/src/appkit/ns_appkit_classes.c" '
+        '"$HERE/src/appkit/ns_objc_bridge_returns.c" "$HERE/src/app_bundle.c"'
     )
-    replace_once(
+    def fix_run_sources(line):
+        missing = [t for t in run_srcs.split() if t not in line]
+        idx = line.find('"$HERE/src/main.c"')
+        if idx < 0:
+            return line
+        if missing:
+            line = line[:idx] + " ".join(missing) + " " + line[idx:]
+        if "-lX11" not in line:
+            line = line.replace('"$HERE/src/main.c" -lm',
+                                '"$HERE/src/main.c" -lm -lX11', 1)
+        return line
+    edit_line_merge(
         p("tests", "run.sh"),
-        '"$HERE/src/main.c" -lm \\\n',
-        run_srcs + ' "$HERE/src/main.c" -lm -lX11 \\\n',
+        lambda l: '"$HERE/src/main.c" -lm' in l and "gcc " not in l,
+        fix_run_sources,
         "tests/run.sh build sources + -lX11",
     )
 
@@ -273,6 +321,122 @@ def main():
         run_summary_anchor,
         appkit_block + run_summary_anchor,
         "tests/run.sh AppKit/Xvfb block",
+    )
+
+    objc_block = """  # ---- agent D ObjC dispatch tests + ObjCApp (X11 + Xvfb)
+  if [[ ${MB_APPKIT_TESTS:-0} == 1 && ${MB_OBJC_TESTS:-1} != 0 ]]; then
+    if ! is_x86_64; then
+      bad "agent-d ObjC tests require an x86_64 host"
+    elif ! command -v clang >/dev/null 2>&1 || ! command -v ld64.lld >/dev/null 2>&1; then
+      skip "agent-d ObjC tests (clang/ld64.lld not installed)"
+    else
+      if bash "$HERE/tests/programs/agent-d/build-objc-tests.sh" \\
+           >"$BUILD/agent-d-objc-tests-build.log" 2>&1; then
+        ok "build agent-d ObjC dispatch tests"
+      else
+        bad "build agent-d ObjC dispatch tests (see build/agent-d-objc-tests-build.log)"
+        tail -20 "$BUILD/agent-d-objc-tests-build.log"
+      fi
+      if bash "$HERE/tests/programs/agent-d/build-objc-app.sh" \\
+           >"$BUILD/agent-d-objc-app-build.log" 2>&1; then
+        ok "build ObjCApp.app"
+      else
+        bad "build ObjCApp.app (see build/agent-d-objc-app-build.log)"
+        tail -20 "$BUILD/agent-d-objc-app-build.log"
+      fi
+      for t in agent-d-foundation-dispatch agent-d-appkit-dispatch \\
+               agent-d-super-init; do
+        BIN_T="$FIX/agent-d/objc/$t"
+        if [[ ! -x "$BIN_T" ]]; then
+          bad "agent-d ObjC test missing: $BIN_T"
+          continue
+        fi
+        out0=$(MB_JIT=0 "$BIN" "$BIN_T" 2>&1); rc0=$?
+        out1=$(env -u MB_NO_JIT MB_JIT=1 "$BIN" "$BIN_T" 2>&1); rc1=$?
+        if [[ $rc0 == 0 && $out0 == *"OK $t"* ]]; then
+          ok "$t interpreter"
+        else
+          bad "$t interpreter (rc=$rc0): $out0"
+        fi
+        if [[ $rc1 == 0 && $out0 == "$out1" ]]; then
+          ok "JIT differential $t == interpreter"
+        else
+          bad "JIT differential $t: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
+        fi
+      done
+      started_xvfb=0
+      XVFB_PID=
+      if [[ -z ${DISPLAY:-} ]] || ! xdpyinfo >/dev/null 2>&1; then
+        if command -v Xvfb >/dev/null 2>&1; then
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >"$BUILD/xvfb.log" 2>&1 &
+          XVFB_PID=$!
+          started_xvfb=1
+          export DISPLAY=:99
+          for _ in $(seq 1 50); do
+            xdpyinfo >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+        fi
+      fi
+      if [[ -z ${DISPLAY:-} ]] || ! xdpyinfo >/dev/null 2>&1; then
+        bad "agent-d ObjCApp: X11 display unavailable (Xvfb guard)"
+      else
+        APP="$HERE/tests/programs/agent-d/ObjCApp.app"
+        if [[ ! -x "$APP/Contents/MacOS/ObjCApp" ]]; then
+          bad "ObjCApp.app missing: $APP"
+        else
+          out0=$(timeout 5 env MB_APPKIT_REQUIRE_X11=1 \\
+                   MB_APPKIT_AUTOTERMINATE_MS=500 MB_APPKIT_TRACE=1 \\
+                   "$BIN" "$APP" 2>&1); rc0=$?
+          out1=$(timeout 5 env MB_APPKIT_REQUIRE_X11=1 \\
+                   MB_APPKIT_AUTOTERMINATE_MS=500 MB_APPKIT_TRACE=1 MB_JIT=1 \\
+                   "$BIN" "$APP" 2>&1); rc1=$?
+          if [[ $rc0 == 0 && $out0 == *"title=ObjCApp"* && \\
+                $out0 == *"Hello World"* && $out0 == *"terminate source=timer"* ]]; then
+            ok "ObjCApp shows Hello World and exits 0 (interp)"
+          else
+            bad "ObjCApp interp (rc=$rc0): $out0"
+          fi
+          if [[ $rc1 == 0 && $out0 == "$out1" ]]; then
+            ok "JIT differential ObjCApp.app == interpreter"
+          else
+            bad "JIT differential ObjCApp.app: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
+          fi
+        fi
+      fi
+      if [[ $started_xvfb == 1 ]]; then
+        kill "$XVFB_PID" 2>/dev/null || true
+        wait "$XVFB_PID" 2>/dev/null || true
+      fi
+      if gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \\
+           -I "$HERE/src" -o "$BUILD/agent-d-imp-returns-test" \\
+           "$HERE/tests/programs/agent-d/imp_returns_test.c" \\
+           "$HERE/src/macho.c" "$HERE/src/dyld.c" "$HERE/src/shims.c" \\
+           "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \\
+           "$HERE/src/thread.c" "$HERE/src/tls.c" "$HERE/src/mach_ipc.c" \\
+           "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \\
+           "$HERE"/src/cf/*.c "$HERE"/src/appkit/*.c \\
+           "$HERE/src/app_bundle.c" -lm -lX11 \\
+           >"$BUILD/agent-d-imp-returns-build.log" 2>&1; then
+        if timeout 10 "$BUILD/agent-d-imp-returns-test" >"$BUILD/agent-d-imp-returns.log" 2>&1; then
+          ok "agent D full IMP returns (int/pointer/double/struct2)"
+        else
+          bad "agent D full IMP returns (see build/agent-d-imp-returns.log)"
+          cat "$BUILD/agent-d-imp-returns.log"
+        fi
+      else
+        bad "agent D full IMP returns build (see build/agent-d-imp-returns-build.log)"
+        tail -20 "$BUILD/agent-d-imp-returns-build.log"
+      fi
+    fi
+  fi
+
+"""
+    replace_once(
+        p("tests", "run.sh"),
+        run_summary_anchor,
+        objc_block + run_summary_anchor,
+        "tests/run.sh agent-d ObjC block",
     )
 
     # 3. tests/programs.manifest: one deterministic O2 entry.
@@ -408,26 +572,38 @@ def main():
         "ci.yml failure log xvfb.log",
     )
     def add_shellcheck(line):
-        return line.rstrip("\n") + " tests/programs/agent-d/build-test-app.sh\n"
-    edit_line(
+        body = line.rstrip("\n")
+        for extra in ("tests/programs/agent-d/build-test-app.sh",
+                      "tests/programs/agent-d/build-objc-app.sh",
+                      "tests/programs/agent-d/build-objc-tests.sh"):
+            if extra not in body:
+                body += " " + extra
+        return body + "\n"
+    edit_line_merge(
         ci,
         lambda l: l.startswith("        run: shellcheck -x "),
         add_shellcheck,
         "ci.yml ShellCheck list",
-        "tests/programs/agent-d/build-test-app.sh",
     )
     def add_shell_syntax(line):
-        return line.replace(
-            "; do",
-            " tests/programs/agent-d/build-test-app.sh; do",
-            1,
-        )
-    edit_line(
+        body = line
+        for extra in ("tests/programs/agent-d/build-test-app.sh",
+                      "tests/programs/agent-d/build-objc-app.sh",
+                      "tests/programs/agent-d/build-objc-tests.sh"):
+            if extra not in body:
+                body = body.replace("; do", " " + extra + "; do", 1)
+        return body
+    edit_line_merge(
         ci,
         lambda l: l.startswith("        run: for f in "),
         add_shell_syntax,
         "ci.yml Shell syntax list",
-        "tests/programs/agent-d/build-test-app.sh",
+    )
+    replace_once(
+        ci,
+        "          sudo apt-get install -y clang lld llvm libx11-dev xvfb x11-utils\n",
+        "          sudo apt-get install -y clang lld llvm libx11-dev xvfb x11-utils python3\n",
+        "ci.yml clang-arm64 python3",
     )
 
     # 7. Package-build workflows need libX11 because the Makefile links -lX11.
