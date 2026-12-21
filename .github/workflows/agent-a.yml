@@ -139,12 +139,30 @@ jobs:
           grep -nE '^agent-a-(mach-rights|jit-threads) +O2$' tests/programs.manifest
           grep -n -A4 'for t in agent-a-pthread-basic' tests/run.sh
           grep -n 'F("_mach_port_mod_refs"' src/shims.c
+          bash tests/programs/agent-d/build-test-app.sh
           make
           bash tests/run.sh > "$GITHUB_WORKSPACE/main-reg-run.log" 2>&1 || true
           grep '^FAIL' "$GITHUB_WORKSPACE/main-reg-run.log" | head -20 || true
-          tail -n 25 "$GITHUB_WORKSPACE/main-reg-run.log"
-          awk '/^Passed:/ { complete = ($2 >= 165 && $4 == 0 && $6 == 0) } END { exit !complete }' "$GITHUB_WORKSPACE/main-reg-run.log"
+          tail -n 8 "$GITHUB_WORKSPACE/main-reg-run.log"
           test "$(grep -c 'PASS.*JIT differential' "$GITHUB_WORKSPACE/main-reg-run.log")" -eq 55
+          awk '/^Passed:/ { complete = ($2 >= 165 && $4 == 0 && $6 == 0) } END { exit !complete }' "$GITHUB_WORKSPACE/main-reg-run.log"
+          echo "=== REGISTRATION SUMMARY on 045fc0d ==="
+          echo "--- check1 (before apply) ---"
+          cat "$GITHUB_WORKSPACE/reg-main-check1.log"
+          echo "--- check2 (after apply) ---"
+          cat "$GITHUB_WORKSPACE/reg-main-check2.log"
+          echo "--- apply2 (second apply) ---"
+          cat "$GITHUB_WORKSPACE/reg-main-apply2.log"
+          echo "--- exact deltas: tests/programs.manifest ---"
+          diff -u /tmp/mb-main.orig/tests/programs.manifest tests/programs.manifest || true
+          echo "--- exact deltas: tests/run.sh ---"
+          diff -u /tmp/mb-main.orig/tests/run.sh tests/run.sh || true
+          echo "--- exact deltas: src/shims.c ---"
+          diff -u /tmp/mb-main.orig/src/shims.c src/shims.c || true
+          echo "--- manifest lines / loop / shim entry ---"
+          grep -nE '^agent-a-(mach-rights|jit-threads) +O2$' tests/programs.manifest
+          grep -n -A4 'for t in agent-a-pthread-basic' tests/run.sh
+          grep -n 'F("_mach_port_mod_refs"' src/shims.c
       - name: Fresh base 1f30019 + registration scripts (164 checks / 55 comparisons, 6 agent-a)
         run: |
           set -euo pipefail
