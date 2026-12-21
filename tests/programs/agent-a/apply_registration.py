@@ -159,8 +159,11 @@ def main():
   done
 
 """
-    replace_once(
+    ensure_once(
         p("tests", "run.sh"),
+        ("# ---- Agent A: threading, TLS and local Mach IPC guest binaries.",
+         'run_expect "$t-O2 interpreter exits 0"',
+         '"$t-O2 JIT alone prints OK $t"'),
         "  # ---- syscall translation: hello writes 14 bytes; check exact stdout only\n",
         agent_a_block
         + "  # ---- syscall translation: hello writes 14 bytes; check exact stdout only\n",

@@ -75,7 +75,8 @@ jobs:
           test "$(grep -c 'F("_mach_port_mod_refs", mb_darwin_mach_port_mod_refs)' src/shims.c)" -eq 1
           make
           bash tests/run.sh > "$GITHUB_WORKSPACE/reg-scratch-run.log" 2>&1 || true
-          tail -n 12 "$GITHUB_WORKSPACE/reg-scratch-run.log"
+          grep '^FAIL' "$GITHUB_WORKSPACE/reg-scratch-run.log" | head -20 || true
+          tail -n 40 "$GITHUB_WORKSPACE/reg-scratch-run.log"
           awk '/^Passed:/ { complete = ($2 >= 165 && $4 == 0 && $6 == 0) } END { exit !complete }' "$GITHUB_WORKSPACE/reg-scratch-run.log"
           test "$(grep -c 'PASS.*JIT differential' "$GITHUB_WORKSPACE/reg-scratch-run.log")" -eq 55
       - name: Fresh base 1f30019 + registration scripts (164 checks / 55 comparisons, 6 agent-a)
@@ -113,7 +114,8 @@ jobs:
           bash tests/programs/agent-d/build-test-app.sh
           make
           bash tests/run.sh > "$GITHUB_WORKSPACE/fresh.log" 2>&1 || true
-          tail -n 12 "$GITHUB_WORKSPACE/fresh.log"
+          grep '^FAIL' "$GITHUB_WORKSPACE/fresh.log" | head -20 || true
+          tail -n 40 "$GITHUB_WORKSPACE/fresh.log"
           awk '/^Passed:/ { complete = ($2 >= 164 && $4 == 0 && $6 == 0) } END { exit !complete }' "$GITHUB_WORKSPACE/fresh.log"
           test "$(grep -c 'PASS.*JIT differential' "$GITHUB_WORKSPACE/fresh.log")" -eq 55
       - name: Upload logs
