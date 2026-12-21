@@ -148,4 +148,11 @@ int  mb_unwind_test_add_unwind_info(const void *data, size_t size,
 int  mb_unwind_test_add_memory(const void *data, size_t size);
 int  mb_unwind_step_state(mb_unwind_state_t *state);
 
+/* Low-level readers shared with src/objc_exception.c (safe: addresses are
+ * checked against loaded images, the guest stack and host test spans). */
+int mb_unwind_mem_read(uintptr_t addr, void *dst, size_t len);
+int mb_unwind_uleb_read(uintptr_t *p, uint64_t *out);
+int mb_unwind_sleb_read(uintptr_t *p, int64_t *out);
+int mb_unwind_encoded_read(uintptr_t *p, uint8_t enc, uintptr_t *out);
+
 #endif /* MB_UNWIND_H */

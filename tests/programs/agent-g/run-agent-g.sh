@@ -18,24 +18,24 @@ trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$OUT" "$BUILD"
 
 # ---- host unwinder unit tests (no clang required) -------------------------
+# Link every host engine/runtime source (except main.c) so the test keeps
+# building when later agents add sources in other subdirectories.
+HOST_SRCS=()
+for f in "$ROOT"/src/*.c; do
+  [[ "$(basename "$f")" == "main.c" ]] && continue
+  [[ -f "$f" ]] && HOST_SRCS+=("$f")
+done
+for d in cf foundation appkit libdispatch; do
+  for f in "$ROOT/src/$d"/*.c; do
+    [[ -f "$f" ]] && HOST_SRCS+=("$f")
+  done
+done
 HOST_BIN="$BUILD/agent-g-host-unwind"
 HOST_LOG="$BUILD/agent-g-host-build.log"
 if "$CC" -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
       -o "$HOST_BIN" \
       "$HERE/agent-g-host-unwind.c" \
-      "$ROOT/src/macho.c" "$ROOT/src/dyld.c" "$ROOT/src/shims.c" \
-      "$ROOT"/src/objc_*.c "$ROOT"/src/foundation/*.c \
-      "$ROOT/src/unwind.c" \
-      "$ROOT/src/darwin_syscall.c" "$ROOT/src/arm64.c" \
-      "$ROOT/src/thread.c" "$ROOT/src/tls.c" "$ROOT/src/mach_ipc.c" \
-      "$ROOT/src/cf/cf_string.c" "$ROOT/src/cf/cf_array.c" \
-      "$ROOT/src/cf/cf_dictionary.c" "$ROOT/src/cf/cf_runloop.c" \
-      "$ROOT/src/cf/cf_bundle.c" "$ROOT/src/cf/cf_bplist.c" \
-      "$ROOT/src/appkit/ns_application.c" "$ROOT/src/appkit/ns_window.c" \
-      "$ROOT/src/appkit/ns_view.c" "$ROOT/src/appkit/ns_responder.c" \
-      "$ROOT/src/appkit/ns_event.c" "$ROOT/src/appkit/ns_object_stub.c" \
-      "$ROOT/src/appkit/x11_backend.c" "$ROOT/src/appkit/ns_objc_bridge.c" \
-      "$ROOT/src/app_bundle.c" \
+      "${HOST_SRCS[@]}" \
       -lm -lX11 2>"$HOST_LOG"; then
   HOUT="$TMP/host.out"
   if "$HOST_BIN" >"$HOUT" 2>"$TMP/host.err"; then
