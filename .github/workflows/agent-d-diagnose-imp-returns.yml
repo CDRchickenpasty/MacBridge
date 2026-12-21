@@ -1,0 +1,150 @@
+name: Agent D diagnose IMP returns overlay (temporary)
+
+on:
+  push:
+    branches: [diag/agent-d-imp-returns-f]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y make python3 gcc clang lld llvm libx11-dev xvfb x11-utils >/dev/null
+      - name: Start Xvfb
+        run: |
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp > xvfb.log 2>&1 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          echo "MB_APPKIT_TESTS=1" >> "$GITHUB_ENV"
+          for i in $(seq 1 50); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 0.1; done
+          xdpyinfo -display :99 >/dev/null
+      - name: Integrated A/B/C/D/F and A/B/C/D-only overlays
+        run: |
+          set -uo pipefail
+          base=045fc0d3d086505faef8bf8e0d392fcbae0868bc
+          git fetch --no-tags --depth=1 origin "$base"
+          git archive FETCH_HEAD > /tmp/base.tar
+          git fetch --no-tags --depth=1 origin feat/agent-a-jit-threads
+          git archive FETCH_HEAD > /tmp/a.tar
+          git fetch --no-tags --depth=1 origin feat/agent-b-objc-loader
+          git archive FETCH_HEAD > /tmp/b.tar
+          git fetch --no-tags --depth=1 origin feat/agent-c-objc-lang
+          git archive FETCH_HEAD > /tmp/c.tar
+          git fetch --no-tags --depth=1 origin feat/agent-d-objc-cocoa
+          git archive FETCH_HEAD > /tmp/d.tar
+          git fetch --no-tags --depth=1 origin feat/agent-f-cg-ct
+          git archive FETCH_HEAD > /tmp/f.tar
+
+          make_overlay() {
+            dest=$1
+            with_f=$2
+            rm -rf "$dest" /tmp/ov-a /tmp/ov-b /tmp/ov-c /tmp/ov-d /tmp/ov-f
+            mkdir -p "$dest" /tmp/ov-a /tmp/ov-b /tmp/ov-c /tmp/ov-d
+            tar -xf /tmp/base.tar -C "$dest"
+            tar -xf /tmp/a.tar -C /tmp/ov-a
+            tar -xf /tmp/b.tar -C /tmp/ov-b
+            tar -xf /tmp/c.tar -C /tmp/ov-c
+            tar -xf /tmp/d.tar -C /tmp/ov-d
+            cp /tmp/ov-a/src/arm64.c /tmp/ov-a/src/mach_ipc.c /tmp/ov-a/src/mb_mach_ipc.h /tmp/ov-a/src/thread.c "$dest/src/"
+            rm -rf "$dest/tests/programs/agent-a" && cp -R /tmp/ov-a/tests/programs/agent-a "$dest/tests/programs/"
+            cp /tmp/ov-b/src/dyld.c /tmp/ov-b/src/dyld_bind.c "$dest/src/"
+            [ -f /tmp/ov-b/src/mb_dyld.h ] && cp /tmp/ov-b/src/mb_dyld.h "$dest/src/"
+            rm -rf "$dest/tests/programs/agent-b" && cp -R /tmp/ov-b/tests/programs/agent-b "$dest/tests/programs/"
+            cp /tmp/ov-c/src/objc_*.c /tmp/ov-c/src/objc_*.h "$dest/src/" 2>/dev/null || true
+            [ -f /tmp/ov-c/src/mb_objc.h ] && cp /tmp/ov-c/src/mb_objc.h "$dest/src/"
+            cp -R /tmp/ov-c/src/foundation/. "$dest/src/foundation/"
+            rm -rf "$dest/tests/programs/agent-c" && cp -R /tmp/ov-c/tests/programs/agent-c "$dest/tests/programs/"
+            cp -R /tmp/ov-d/src/appkit/. "$dest/src/appkit/"
+            [ -f /tmp/ov-d/src/foundation/ns_foundation_classes.c ] && cp /tmp/ov-d/src/foundation/ns_foundation_classes.c "$dest/src/foundation/"
+            [ -f /tmp/ov-d/src/mb_objc_class_bridge.h ] && cp /tmp/ov-d/src/mb_objc_class_bridge.h "$dest/src/"
+            [ -f /tmp/ov-d/src/objc_class_bridge.c ] && cp /tmp/ov-d/src/objc_class_bridge.c "$dest/src/"
+            rm -rf "$dest/src/objc_headers" && cp -R /tmp/ov-d/src/objc_headers "$dest/src/"
+            rm -rf "$dest/tests/programs/agent-d" && cp -R /tmp/ov-d/tests/programs/agent-d "$dest/tests/programs/"
+            if [ "$with_f" = 1 ]; then
+              mkdir -p /tmp/ov-f
+              tar -xf /tmp/f.tar -C /tmp/ov-f
+              rm -rf "$dest/tests/programs/agent-f"
+              cp -R /tmp/ov-f/tests/programs/agent-f "$dest/tests/programs/"
+              mkdir -p "$dest/src/cg" "$dest/src/ct"
+              cp /tmp/ov-f/src/cg/* "$dest/src/cg/"
+              cp /tmp/ov-f/src/ct/* "$dest/src/ct/"
+              cp /tmp/ov-f/src/mb_cg.h /tmp/ov-f/src/mb_ct.h "$dest/src/"
+            fi
+          }
+
+          # --- 1. Integrated A/B/C/D/F ---
+          make_overlay /tmp/integ-f 1
+          cd /tmp/integ-f
+          for a in a b c d; do python3 "tests/programs/agent-$a/apply_registration.py" . > /tmp/apply-$a.log 2>&1 || { echo "APPLY $a failed"; cat /tmp/apply-$a.log; }; done
+          python3 tests/programs/agent-f/apply_registration.py . > /tmp/apply-f.log 2>&1 || { echo "APPLY f failed"; cat /tmp/apply-f.log; }
+          bash tests/programs/agent-d/build-test-app.sh >/dev/null 2>&1
+          make >/dev/null 2>&1
+          bash tests/run.sh > /tmp/integ-f.log 2>&1 || true
+          echo "=== INTEGRATED A/B/C/D/F ==="
+          grep -E '^Passed:|^FAIL:' /tmp/integ-f.log || true
+          echo "=== imp-returns build log ==="
+          cat build/agent-d-imp-returns-build.log 2>/dev/null || true
+          echo "=== imp-returns command in generated tests/run.sh ==="
+          grep -n -B4 -A8 'imp_returns_test.c' tests/run.sh || true
+
+          # --- 2. A/B/C/D only (no F) ---
+          make_overlay /tmp/integ-nof 0
+          cd /tmp/integ-nof
+          for a in a b c d; do python3 "tests/programs/agent-$a/apply_registration.py" . > /tmp/apply-nof-$a.log 2>&1 || { echo "APPLY nof $a failed"; cat /tmp/apply-nof-$a.log; }; done
+          bash tests/programs/agent-d/build-test-app.sh >/dev/null 2>&1
+          make >/dev/null 2>&1
+          bash tests/run.sh > /tmp/integ-nof.log 2>&1 || true
+          echo "=== A/B/C/D ONLY (NO F) ==="
+          grep -E '^Passed:|^FAIL:' /tmp/integ-nof.log || true
+          grep -E 'agent D full IMP returns' /tmp/integ-nof.log || true
+          cat build/agent-d-imp-returns.log 2>/dev/null || true
+
+          # --- 3. Integrated with proposed D-script fix ---
+          make_overlay /tmp/integ-fix 1
+          python3 - <<'PY'
+          path = "/tmp/integ-fix/tests/programs/agent-d/apply_registration.py"
+          s = open(path, encoding="utf-8").read()
+          old = """      if gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \\\\
+           -I "$HERE/src" -o "$BUILD/agent-d-imp-returns-test" \\\\
+           "$HERE/tests/programs/agent-d/imp_returns_test.c" \\\\
+           "$HERE/src/macho.c" "$HERE/src/dyld.c" "$HERE/src/shims.c" \\\\
+           "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \\\\
+           "$HERE/src/thread.c" "$HERE/src/tls.c" "$HERE/src/mach_ipc.c" \\\\
+           "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \\\\
+           "$HERE"/src/cf/*.c "$HERE"/src/appkit/*.c \\\\
+           "$HERE/src/app_bundle.c" -lm -lX11 \\\\
+"""
+          new = """      extra_srcs=()
+      if compgen -G "$HERE/src/cg/*.c" >/dev/null; then
+        extra_srcs+=("$HERE"/src/cg/*.c "$HERE"/src/ct/*.c)
+      fi
+      if gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \\\\
+           -I "$HERE/src" -o "$BUILD/agent-d-imp-returns-test" \\\\
+           "$HERE/tests/programs/agent-d/imp_returns_test.c" \\\\
+           "$HERE/src/macho.c" "$HERE/src/dyld.c" "$HERE/src/shims.c" \\\\
+           "$HERE/src/darwin_syscall.c" "$HERE/src/arm64.c" \\\\
+           "$HERE/src/thread.c" "$HERE/src/tls.c" "$HERE/src/mach_ipc.c" \\\\
+           "$HERE"/src/objc_*.c "$HERE"/src/foundation/*.c \\\\
+           "$HERE"/src/cf/*.c "$HERE"/src/appkit/*.c \\\\
+           "${extra_srcs[@]}" \\\\
+           "$HERE/src/app_bundle.c" -lm -lX11 \\\\
+"""
+          assert s.count(old) == 1, s.count(old)
+          open(path, "w", encoding="utf-8").write(s.replace(old, new, 1))
+          PY
+          cd /tmp/integ-fix
+          for a in a b c d; do python3 "tests/programs/agent-$a/apply_registration.py" . > /tmp/apply-fix-$a.log 2>&1 || { echo "APPLY fix $a failed"; cat /tmp/apply-fix-$a.log; }; done
+          python3 tests/programs/agent-f/apply_registration.py . > /tmp/apply-fix-f.log 2>&1 || { echo "APPLY fix f failed"; cat /tmp/apply-fix-f.log; }
+          bash tests/programs/agent-d/build-test-app.sh >/dev/null 2>&1
+          make >/dev/null 2>&1
+          bash tests/run.sh > /tmp/integ-fix.log 2>&1 || true
+          echo "=== INTEGRATED WITH PROPOSED D FIX ==="
+          grep -E '^Passed:|^FAIL:' /tmp/integ-fix.log || true
+          grep -E 'agent D full IMP returns|imp-returns' /tmp/integ-fix.log || true
+          echo "=== END DIAGNOSE ==="
