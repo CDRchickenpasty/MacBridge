@@ -186,16 +186,6 @@ jobs:
       - name: Compact validation report
         if: always()
         run: |
-          echo '=== 045fc0d CHECK 1 ==='
-          cat /tmp/mb-i-reg/check1.log 2>/dev/null || true
-          echo '=== 045fc0d CHECK 2 ==='
-          cat /tmp/mb-i-reg/check2.log 2>/dev/null || true
-          echo '=== 045fc0d APPLY 2 ==='
-          cat /tmp/mb-i-reg/apply2.log 2>/dev/null || true
-          echo '=== 045fc0d summary ==='
-          grep '^Passed:' /tmp/mb-i-reg/tests.log 2>/dev/null | tail -n 1 || true
-          echo '=== 045fc0d ci.yml diff ==='
-          git -C /tmp/mb-i-reg diff -- .github/workflows/ci.yml 2>/dev/null || true
           echo '=== fresh CHECK 1 ==='
           cat /tmp/mb-i-fresh/i-check1.log 2>/dev/null || true
           echo '=== fresh CHECK 2 ==='
@@ -204,3 +194,11 @@ jobs:
           cat /tmp/mb-i-fresh/i-apply2.log 2>/dev/null || true
           echo '=== fresh summary ==='
           grep '^Passed:' /tmp/mb-i-fresh/fresh-tests.log 2>/dev/null | tail -n 1 || true
+          echo '=== 045fc0d CHECK 1 ==='
+          cat /tmp/mb-i-reg/check1.log 2>/dev/null || true
+          echo '=== 045fc0d CHECK 2 ==='
+          cat /tmp/mb-i-reg/check2.log 2>/dev/null || true
+          echo '=== 045fc0d APPLY 2 ==='
+          cat /tmp/mb-i-reg/apply2.log 2>/dev/null || true
+          echo '=== 045fc0d summary ==='
+          grep '^Passed:' /tmp/mb-i-reg/tests.log 2>/dev/null | tail -n 1 || true
