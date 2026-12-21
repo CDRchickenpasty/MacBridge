@@ -161,49 +161,7 @@ PASS: clang-compiled agent-e-dispatch-apply-O2 prints OK
 PASS: clang-compiled agent-e-dispatch-semaphore-group-O2 prints OK
 PASS: clang-compiled agent-e-dispatch-timer-O2 prints OK
 PASS: clang-compiled agent-e-dispatch-main-O2 prints OK
-FAIL: clang-compiled agent-e-operation-queue-O2 prints OK: rc=126, wanted output containing 'OK agent-e-operation-queue', got: mb-loader: arm64 engine: faulting pair load/store 0x6d000520 at pc 0x100000d7c
---- trace tail for clang-compiled agent-e-operation-queue-O2 prints OK (/home/runner/work/MacBridge/MacBridge/tests/fixtures/clang/agent-e-operation-queue-O2) ---
-  pc=100000ce4 insn=a9010fe2 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
-  pc=100000ce8 insn=a90217e4 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
-  pc=100000cec insn=a9031fe6 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
-  pc=100000cf0 insn=f90023e8 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
-  pc=100000cf4 insn=f90027fe x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
-  pc=100000cf8 insn=6d0507e0 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
-  pc=100000cfc insn=6d060fe2 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
-  pc=100000d00 insn=6d0717e4 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
-  pc=100000d04 insn=6d081fe6 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
-  pc=100000d08 insn=910303e9 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
-  pc=100000d0c insn=f9005fe9 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
-  pc=100000d10 insn=f94003e0 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
-  pc=100000d14 insn=f94007e1 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
-  pc=100000d18 insn=910243e2 x0=55e654ea8430 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=6
-  pc=100000d1c insn=90000030 x0=55e654ea8430 x1=55e654ea87a0 x2=100028000 x8=3 nzcv=6
-  pc=100000d20 insn=f9401210 x0=55e654ea8430 x1=55e654ea87a0 x2=100028000 x8=3 nzcv=6
-  pc=100000d24 insn=d63f0200 x0=55e654ea8430 x1=55e654ea87a0 x2=100028000 x8=3 nzcv=6
-  pc=100000d28 insn=f9404bf0 x0=1 x1=55e654ea87a0 x2=100028000 x8=3 nzcv=6
-  pc=100000d2c insn=b4000590 x0=1 x1=55e654ea87a0 x2=100028000 x8=3 nzcv=6
-  pc=100000d30 insn=f9404fe9 x0=1 x1=55e654ea87a0 x2=100028000 x8=3 nzcv=6
-  pc=100000d34 insn=f100113f x0=1 x1=55e654ea87a0 x2=100028000 x8=3 nzcv=6
-  pc=100000d38 insn=54000440 x0=1 x1=55e654ea87a0 x2=100028000 x8=3 nzcv=8
-  pc=100000d3c insn=f9400be2 x0=1 x1=55e654ea87a0 x2=100028000 x8=3 nzcv=8
-  pc=100000d40 insn=f9400fe3 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d44 insn=f94013e4 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d48 insn=f94017e5 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d4c insn=f9401be6 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d50 insn=f9401fe7 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d54 insn=f94023e8 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d58 insn=6d4507e0 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d5c insn=6d460fe2 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d60 insn=6d4717e4 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d64 insn=6d481fe6 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d68 insn=f9404fe9 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d6c insn=f1000d3f x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d70 insn=540000e0 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d74 insn=f94053e9 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d78 insn=b40000a9 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
-  pc=100000d7c insn=6d000520 x0=1 x1=55e654ea87a0 x2=100004090 x8=3 nzcv=8
-mb-loader: arm64 engine: faulting pair load/store 0x6d000520 at pc 0x100000d7c
---- end trace ---
+PASS: clang-compiled agent-e-operation-queue-O2 prints OK
 PASS: clang-compiled agent-i-xpc-no-server-O2 prints OK
 PASS: benchmark matmul-O2 passes
 PASS: benchmark matmul-O3 passes
@@ -264,7 +222,7 @@ PASS: JIT differential agent-e-dispatch-apply-O2 == interpreter
 PASS: JIT differential agent-e-dispatch-semaphore-group-O2 == interpreter
 PASS: JIT differential agent-e-dispatch-timer-O2 == interpreter
 PASS: JIT differential agent-e-dispatch-main-O2 == interpreter
-FAIL: JIT differential agent-e-operation-queue-O2 == interpreter: interp(rc=126,out=mb-loader: arm64 engine: faulting pair load/store 0x6d000520 at pc 0x100000d7c) jit(rc=126,out=mb-loader: arm64 engine: faulting pair load/store 0x6d000520 at pc 0x100000d7c)
+PASS: JIT differential agent-e-operation-queue-O2 == interpreter
 PASS: JIT differential agent-i-xpc-no-server-O2 == interpreter
 PASS: JIT differential bench-matmul-O2 == interpreter
 PASS: JIT differential bench-sort-O2 == interpreter
@@ -458,29 +416,8 @@ PASS: agent E: agent-e-dispatch-timer (interpreter == JIT, rc=0)
 PASS: JIT differential agent-e-dispatch-timer == interpreter
 PASS: agent E: agent-e-dispatch-main (interpreter == JIT, rc=0)
 PASS: JIT differential agent-e-dispatch-main == interpreter
-FAIL: agent E: agent-e-operation-queue (interp=126 jit=126 eq=yes marker=no)
-FAIL: JIT differential agent-e-operation-queue == interpreter
-
-===== agent-e results =====
-RESULT agent-e-dispatch-serial PASS interp=0 jit=0 eq=yes marker=yes
-RESULT agent-e-dispatch-concurrent PASS interp=0 jit=0 eq=yes marker=yes
-RESULT agent-e-dispatch-sync-after PASS interp=0 jit=0 eq=yes marker=yes
-RESULT agent-e-dispatch-once PASS interp=0 jit=0 eq=yes marker=yes
-RESULT agent-e-dispatch-apply PASS interp=0 jit=0 eq=yes marker=yes
-RESULT agent-e-dispatch-semaphore-group PASS interp=0 jit=0 eq=yes marker=yes
-RESULT agent-e-dispatch-timer PASS interp=0 jit=0 eq=yes marker=yes
-RESULT agent-e-dispatch-main PASS interp=0 jit=0 eq=yes marker=yes
-RESULT agent-e-operation-queue FAIL interp=126 jit=126 eq=yes marker=no
-===== end results =====
-===== agent-e failure summary =====
---- agent-e-operation-queue failed (interp=126 jit=126 eq=yes marker=no) ---
-interp output tail:
-mb-loader: arm64 engine: faulting pair load/store 0x6d000520 at pc 0x100000f64
-jit output tail:
-mb-loader: arm64 engine: faulting pair load/store 0x6d000520 at pc 0x100000f64
-===== end summary =====
-
-agent-e: Passed: 8  Failed: 1  Skipped: 0  Blocks: present
+PASS: agent E: agent-e-operation-queue (interpreter == JIT, rc=0)
+PASS: JIT differential agent-e-operation-queue == interpreter
 PASS: agent I: in-process XPC object/serialization unit tests
 PASS: agent I: build ARM64 guest XPC/CFMessagePort tests
 PASS: agent I: agent-i-xpc-ping exchange (0)
@@ -492,4 +429,4 @@ PASS: agent I: agent-i-cfport exchange (1)
 PASS: agent I: no-server error event (0)
 PASS: agent I: no-server error event (1)
 
-Passed: 298  Failed: 4  Skipped: 0
+Passed: 302  Failed: 0  Skipped: 0
