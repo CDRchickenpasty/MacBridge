@@ -1,0 +1,259 @@
+/tmp/cg/agent-g-nested-rethrow.s:8:	.cfi_personality 155, ___objc_personality_v0
+/tmp/cg/agent-g-nested-rethrow.s:9:	.cfi_lsda 16, Lexception0
+/tmp/cg/agent-g-nested-rethrow.s:27:	adrp	x8, _objc_msgSend@GOTPAGE
+/tmp/cg/agent-g-nested-rethrow.s:28:	ldr	x8, [x8, _objc_msgSend@GOTPAGEOFF]
+/tmp/cg/agent-g-nested-rethrow.s:31:	mov	x29, x29	; marker for objc_retainAutoreleaseReturnValue
+/tmp/cg/agent-g-nested-rethrow.s:33:	bl	_objc_retainAutoreleasedReturnValue
+/tmp/cg/agent-g-nested-rethrow.s:64:	bl	_objc_begin_catch
+/tmp/cg/agent-g-nested-rethrow.s:66:	adrp	x8, _objc_retain@GOTPAGE
+/tmp/cg/agent-g-nested-rethrow.s:67:	ldr	x8, [x8, _objc_retain@GOTPAGEOFF]
+/tmp/cg/agent-g-nested-rethrow.s:87:	adrp	x8, _objc_msgSend@GOTPAGE
+/tmp/cg/agent-g-nested-rethrow.s:88:	ldr	x8, [x8, _objc_msgSend@GOTPAGEOFF]
+/tmp/cg/agent-g-nested-rethrow.s:96:	mov	x29, x29	; marker for objc_retainAutoreleaseReturnValue
+/tmp/cg/agent-g-nested-rethrow.s:98:	bl	_objc_retainAutoreleasedReturnValue
+/tmp/cg/agent-g-nested-rethrow.s:108:	adrp	x8, _objc_msgSend@GOTPAGE
+/tmp/cg/agent-g-nested-rethrow.s:109:	ldr	x8, [x8, _objc_msgSend@GOTPAGEOFF]
+/tmp/cg/agent-g-nested-rethrow.s:131:	adrp	x8, _objc_release@GOTPAGE
+/tmp/cg/agent-g-nested-rethrow.s:132:	ldr	x8, [x8, _objc_release@GOTPAGEOFF]
+/tmp/cg/agent-g-nested-rethrow.s:138:	bl	_objc_storeStrong
+/tmp/cg/agent-g-nested-rethrow.s:139:	bl	_objc_end_catch
+/tmp/cg/agent-g-nested-rethrow.s:146:	bl	_objc_end_catch
+/tmp/cg/agent-g-nested-rethrow.s:157:	bl	_objc_storeStrong
+/tmp/cg/agent-g-nested-rethrow.s:164:	bl	__Unwind_Resume
+/tmp/cg/agent-g-nested-rethrow.s:222:	.cfi_personality 155, ___objc_personality_v0
+/tmp/cg/agent-g-nested-rethrow.s:223:	.cfi_lsda 16, Lexception1
+/tmp/cg/agent-g-nested-rethrow.s:235:	bl	_objc_storeStrong
+/tmp/cg/agent-g-nested-rethrow.s:238:	bl	_objc_retainAutorelease
+/tmp/cg/agent-g-nested-rethrow.s:241:	bl	_objc_exception_throw
+/tmp/cg/agent-g-nested-rethrow.s:259:	bl	_objc_begin_catch
+/tmp/cg/agent-g-nested-rethrow.s:261:	adrp	x8, _objc_retain@GOTPAGE
+/tmp/cg/agent-g-nested-rethrow.s:262:	ldr	x8, [x8, _objc_retain@GOTPAGEOFF]
+/tmp/cg/agent-g-nested-rethrow.s:277:	bl	_objc_storeStrong
+/tmp/cg/agent-g-nested-rethrow.s:278:	bl	_objc_end_catch
+/tmp/cg/agent-g-nested-rethrow.s:282:	bl	_objc_exception_rethrow
+/tmp/cg/agent-g-nested-rethrow.s:292:	bl	_objc_end_catch
+/tmp/cg/agent-g-nested-rethrow.s:297:	bl	_objc_storeStrong
+/tmp/cg/agent-g-nested-rethrow.s:304:	bl	__Unwind_Resume
+/tmp/cg/agent-g-nested-rethrow.s:519:	.section	__DATA,__objc_classrefs,regular,no_dead_strip
+/tmp/cg/agent-g-nested-rethrow.s:528:	.section	__DATA,__objc_stringobj,regular,no_dead_strip
+/tmp/cg/agent-g-nested-rethrow.s:540:	.section	__DATA,__objc_stringobj,regular,no_dead_strip
+/tmp/cg/agent-g-nested-rethrow.s:548:	.section	__TEXT,__objc_methname,cstring_literals
+/tmp/cg/agent-g-nested-rethrow.s:552:	.section	__DATA,__objc_selrefs,literal_pointers,no_dead_strip
+/tmp/cg/agent-g-nested-rethrow.s:557:	.section	__TEXT,__objc_classname,cstring_literals
+/tmp/cg/agent-g-nested-rethrow.s:566:	.quad	_objc_ehtype_vtable+16
+/tmp/cg/agent-g-nested-rethrow.s:570:	.section	__TEXT,__objc_methname,cstring_literals
+/tmp/cg/agent-g-nested-rethrow.s:574:	.section	__DATA,__objc_selrefs,literal_pointers,no_dead_strip
+/tmp/cg/agent-g-nested-rethrow.s:579:	.section	__TEXT,__objc_methname,cstring_literals
+/tmp/cg/agent-g-nested-rethrow.s:583:	.section	__DATA,__objc_selrefs,literal_pointers,no_dead_strip
+/tmp/cg/agent-g-nested-rethrow.s:601:	.section	__DATA,__objc_imageinfo,regular,no_dead_strip
+/tmp/cg/agent-g-nsexception-catch.s:8:	.cfi_personality 155, ___objc_personality_v0
+/tmp/cg/agent-g-nsexception-catch.s:9:	.cfi_lsda 16, Lexception0
+/tmp/cg/agent-g-nsexception-catch.s:27:	adrp	x8, _objc_msgSend@GOTPAGE
+/tmp/cg/agent-g-nsexception-catch.s:28:	ldr	x8, [x8, _objc_msgSend@GOTPAGEOFF]
+/tmp/cg/agent-g-nsexception-catch.s:31:	mov	x29, x29	; marker for objc_retainAutoreleaseReturnValue
+/tmp/cg/agent-g-nsexception-catch.s:33:	bl	_objc_retainAutoreleasedReturnValue
+/tmp/cg/agent-g-nsexception-catch.s:38:	bl	_objc_retainAutorelease
+/tmp/cg/agent-g-nsexception-catch.s:41:	bl	_objc_exception_throw
+/tmp/cg/agent-g-nsexception-catch.s:59:	bl	_objc_begin_catch
+/tmp/cg/agent-g-nsexception-catch.s:61:	adrp	x8, _objc_retain@GOTPAGE
+/tmp/cg/agent-g-nsexception-catch.s:62:	ldr	x8, [x8, _objc_retain@GOTPAGEOFF]
+/tmp/cg/agent-g-nsexception-catch.s:70:	adrp	x8, _objc_msgSend@GOTPAGE
+/tmp/cg/agent-g-nsexception-catch.s:71:	ldr	x8, [x8, _objc_msgSend@GOTPAGEOFF]
+/tmp/cg/agent-g-nsexception-catch.s:79:	mov	x29, x29	; marker for objc_retainAutoreleaseReturnValue
+/tmp/cg/agent-g-nsexception-catch.s:81:	bl	_objc_retainAutoreleasedReturnValue
+/tmp/cg/agent-g-nsexception-catch.s:85:	adrp	x8, _objc_release@GOTPAGE
+/tmp/cg/agent-g-nsexception-catch.s:86:	ldr	x8, [x8, _objc_release@GOTPAGEOFF]
+/tmp/cg/agent-g-nsexception-catch.s:104:	adrp	x8, _objc_msgSend@GOTPAGE
+/tmp/cg/agent-g-nsexception-catch.s:105:	ldr	x8, [x8, _objc_msgSend@GOTPAGEOFF]
+/tmp/cg/agent-g-nsexception-catch.s:113:	mov	x29, x29	; marker for objc_retainAutoreleaseReturnValue
+/tmp/cg/agent-g-nsexception-catch.s:115:	bl	_objc_retainAutoreleasedReturnValue
+/tmp/cg/agent-g-nsexception-catch.s:125:	adrp	x8, _objc_msgSend@GOTPAGE
+/tmp/cg/agent-g-nsexception-catch.s:126:	ldr	x8, [x8, _objc_msgSend@GOTPAGEOFF]
+/tmp/cg/agent-g-nsexception-catch.s:148:	adrp	x8, _objc_release@GOTPAGE
+/tmp/cg/agent-g-nsexception-catch.s:149:	ldr	x8, [x8, _objc_release@GOTPAGEOFF]
+/tmp/cg/agent-g-nsexception-catch.s:155:	bl	_objc_storeStrong
+/tmp/cg/agent-g-nsexception-catch.s:156:	bl	_objc_end_catch
+/tmp/cg/agent-g-nsexception-catch.s:163:	bl	_objc_end_catch
+/tmp/cg/agent-g-nsexception-catch.s:175:	adrp	x8, _objc_msgSend@GOTPAGE
+/tmp/cg/agent-g-nsexception-catch.s:176:	ldr	x8, [x8, _objc_msgSend@GOTPAGEOFF]
+/tmp/cg/agent-g-nsexception-catch.s:193:	adrp	x8, _objc_msgSend@GOTPAGE
+/tmp/cg/agent-g-nsexception-catch.s:194:	ldr	x8, [x8, _objc_msgSend@GOTPAGEOFF]
+/tmp/cg/agent-g-nsexception-catch.s:202:	mov	x29, x29	; marker for objc_retainAutoreleaseReturnValue
+/tmp/cg/agent-g-nsexception-catch.s:204:	bl	_objc_retainAutoreleasedReturnValue
+/tmp/cg/agent-g-nsexception-catch.s:210:	adrp	x8, _objc_msgSend@GOTPAGE
+/tmp/cg/agent-g-nsexception-catch.s:211:	ldr	x8, [x8, _objc_msgSend@GOTPAGEOFF]
+/tmp/cg/agent-g-nsexception-catch.s:249:	bl	_objc_begin_catch
+/tmp/cg/agent-g-nsexception-catch.s:251:	adrp	x8, _objc_retain@GOTPAGE
+/tmp/cg/agent-g-nsexception-catch.s:252:	ldr	x8, [x8, _objc_retain@GOTPAGEOFF]
+/tmp/cg/agent-g-nsexception-catch.s:272:	adrp	x8, _objc_msgSend@GOTPAGE
+/tmp/cg/agent-g-nsexception-catch.s:273:	ldr	x8, [x8, _objc_msgSend@GOTPAGEOFF]
+/tmp/cg/agent-g-nsexception-catch.s:281:	mov	x29, x29	; marker for objc_retainAutoreleaseReturnValue
+/tmp/cg/agent-g-nsexception-catch.s:283:	bl	_objc_retainAutoreleasedReturnValue
+/tmp/cg/agent-g-nsexception-catch.s:293:	adrp	x8, _objc_msgSend@GOTPAGE
+/tmp/cg/agent-g-nsexception-catch.s:294:	ldr	x8, [x8, _objc_msgSend@GOTPAGEOFF]
+/tmp/cg/agent-g-nsexception-catch.s:316:	adrp	x8, _objc_release@GOTPAGE
+/tmp/cg/agent-g-nsexception-catch.s:317:	ldr	x8, [x8, _objc_release@GOTPAGEOFF]
+/tmp/cg/agent-g-nsexception-catch.s:323:	bl	_objc_storeStrong
+/tmp/cg/agent-g-nsexception-catch.s:324:	bl	_objc_end_catch
+/tmp/cg/agent-g-nsexception-catch.s:331:	bl	_objc_end_catch
+/tmp/cg/agent-g-nsexception-catch.s:343:	bl	_objc_storeStrong
+/tmp/cg/agent-g-nsexception-catch.s:346:	bl	_objc_storeStrong
+/tmp/cg/agent-g-nsexception-catch.s:349:	bl	_objc_storeStrong
+/tmp/cg/agent-g-nsexception-catch.s:356:	bl	__Unwind_Resume
+/tmp/cg/agent-g-nsexception-catch.s:611:	.section	__DATA,__objc_classrefs,regular,no_dead_strip
+/tmp/cg/agent-g-nsexception-catch.s:620:	.section	__DATA,__objc_stringobj,regular,no_dead_strip
+/tmp/cg/agent-g-nsexception-catch.s:632:	.section	__DATA,__objc_stringobj,regular,no_dead_strip
+/tmp/cg/agent-g-nsexception-catch.s:640:	.section	__TEXT,__objc_methname,cstring_literals
+/tmp/cg/agent-g-nsexception-catch.s:644:	.section	__DATA,__objc_selrefs,literal_pointers,no_dead_strip
+/tmp/cg/agent-g-nsexception-catch.s:649:	.section	__TEXT,__objc_classname,cstring_literals
+/tmp/cg/agent-g-nsexception-catch.s:658:	.quad	_objc_ehtype_vtable+16
+/tmp/cg/agent-g-nsexception-catch.s:662:	.section	__TEXT,__objc_methname,cstring_literals
+/tmp/cg/agent-g-nsexception-catch.s:666:	.section	__DATA,__objc_selrefs,literal_pointers,no_dead_strip
+/tmp/cg/agent-g-nsexception-catch.s:671:	.section	__TEXT,__objc_methname,cstring_literals
+/tmp/cg/agent-g-nsexception-catch.s:675:	.section	__DATA,__objc_selrefs,literal_pointers,no_dead_strip
+/tmp/cg/agent-g-nsexception-catch.s:680:	.section	__TEXT,__objc_methname,cstring_literals
+/tmp/cg/agent-g-nsexception-catch.s:684:	.section	__DATA,__objc_selrefs,literal_pointers,no_dead_strip
+/tmp/cg/agent-g-nsexception-catch.s:693:	.section	__DATA,__objc_stringobj,regular,no_dead_strip
+/tmp/cg/agent-g-nsexception-catch.s:705:	.section	__DATA,__objc_stringobj,regular,no_dead_strip
+/tmp/cg/agent-g-nsexception-catch.s:713:	.section	__TEXT,__objc_methname,cstring_literals
+/tmp/cg/agent-g-nsexception-catch.s:717:	.section	__DATA,__objc_selrefs,literal_pointers,no_dead_strip
+/tmp/cg/agent-g-nsexception-catch.s:735:	.section	__DATA,__objc_imageinfo,regular,no_dead_strip
+/tmp/cg/agent-g-throw-across-frames.s:8:	.cfi_personality 155, ___objc_personality_v0
+/tmp/cg/agent-g-throw-across-frames.s:9:	.cfi_lsda 16, Lexception0
+/tmp/cg/agent-g-throw-across-frames.s:27:	adrp	x8, _objc_msgSend@GOTPAGE
+/tmp/cg/agent-g-throw-across-frames.s:28:	ldr	x8, [x8, _objc_msgSend@GOTPAGEOFF]
+/tmp/cg/agent-g-throw-across-frames.s:31:	mov	x29, x29	; marker for objc_retainAutoreleaseReturnValue
+/tmp/cg/agent-g-throw-across-frames.s:33:	bl	_objc_retainAutoreleasedReturnValue
+/tmp/cg/agent-g-throw-across-frames.s:64:	bl	_objc_begin_catch
+/tmp/cg/agent-g-throw-across-frames.s:66:	adrp	x8, _objc_retain@GOTPAGE
+/tmp/cg/agent-g-throw-across-frames.s:67:	ldr	x8, [x8, _objc_retain@GOTPAGEOFF]
+/tmp/cg/agent-g-throw-across-frames.s:87:	adrp	x8, _objc_msgSend@GOTPAGE
+/tmp/cg/agent-g-throw-across-frames.s:88:	ldr	x8, [x8, _objc_msgSend@GOTPAGEOFF]
+/tmp/cg/agent-g-throw-across-frames.s:96:	mov	x29, x29	; marker for objc_retainAutoreleaseReturnValue
+/tmp/cg/agent-g-throw-across-frames.s:98:	bl	_objc_retainAutoreleasedReturnValue
+/tmp/cg/agent-g-throw-across-frames.s:108:	adrp	x8, _objc_msgSend@GOTPAGE
+/tmp/cg/agent-g-throw-across-frames.s:109:	ldr	x8, [x8, _objc_msgSend@GOTPAGEOFF]
+/tmp/cg/agent-g-throw-across-frames.s:131:	adrp	x8, _objc_release@GOTPAGE
+/tmp/cg/agent-g-throw-across-frames.s:132:	ldr	x8, [x8, _objc_release@GOTPAGEOFF]
+/tmp/cg/agent-g-throw-across-frames.s:138:	bl	_objc_storeStrong
+/tmp/cg/agent-g-throw-across-frames.s:139:	bl	_objc_end_catch
+/tmp/cg/agent-g-throw-across-frames.s:146:	bl	_objc_end_catch
+/tmp/cg/agent-g-throw-across-frames.s:157:	bl	_objc_storeStrong
+/tmp/cg/agent-g-throw-across-frames.s:164:	bl	__Unwind_Resume
+/tmp/cg/agent-g-throw-across-frames.s:234:	bl	_objc_storeStrong
+/tmp/cg/agent-g-throw-across-frames.s:235:	bl	_objc_autoreleasePoolPush
+/tmp/cg/agent-g-throw-across-frames.s:240:	bl	_objc_autoreleasePoolPop
+/tmp/cg/agent-g-throw-across-frames.s:243:	bl	_objc_storeStrong
+/tmp/cg/agent-g-throw-across-frames.s:342:	bl	_objc_storeStrong
+/tmp/cg/agent-g-throw-across-frames.s:343:	bl	_objc_autoreleasePoolPush
+/tmp/cg/agent-g-throw-across-frames.s:348:	bl	_objc_autoreleasePoolPop
+/tmp/cg/agent-g-throw-across-frames.s:351:	bl	_objc_storeStrong
+/tmp/cg/agent-g-throw-across-frames.s:371:	bl	_objc_storeStrong
+/tmp/cg/agent-g-throw-across-frames.s:374:	bl	_objc_retainAutorelease
+/tmp/cg/agent-g-throw-across-frames.s:376:	bl	_objc_exception_throw
+/tmp/cg/agent-g-throw-across-frames.s:471:	.section	__DATA,__objc_classrefs,regular,no_dead_strip
+/tmp/cg/agent-g-throw-across-frames.s:480:	.section	__DATA,__objc_stringobj,regular,no_dead_strip
+/tmp/cg/agent-g-throw-across-frames.s:492:	.section	__DATA,__objc_stringobj,regular,no_dead_strip
+/tmp/cg/agent-g-throw-across-frames.s:500:	.section	__TEXT,__objc_methname,cstring_literals
+/tmp/cg/agent-g-throw-across-frames.s:504:	.section	__DATA,__objc_selrefs,literal_pointers,no_dead_strip
+/tmp/cg/agent-g-throw-across-frames.s:509:	.section	__TEXT,__objc_classname,cstring_literals
+/tmp/cg/agent-g-throw-across-frames.s:518:	.quad	_objc_ehtype_vtable+16
+/tmp/cg/agent-g-throw-across-frames.s:522:	.section	__TEXT,__objc_methname,cstring_literals
+/tmp/cg/agent-g-throw-across-frames.s:526:	.section	__DATA,__objc_selrefs,literal_pointers,no_dead_strip
+/tmp/cg/agent-g-throw-across-frames.s:531:	.section	__TEXT,__objc_methname,cstring_literals
+/tmp/cg/agent-g-throw-across-frames.s:535:	.section	__DATA,__objc_selrefs,literal_pointers,no_dead_strip
+/tmp/cg/agent-g-throw-across-frames.s:553:	.section	__DATA,__objc_imageinfo,regular,no_dead_strip
+/tmp/cg/agent-g-throw-single.s:8:	.cfi_personality 155, ___objc_personality_v0
+/tmp/cg/agent-g-throw-single.s:9:	.cfi_lsda 16, Lexception0
+/tmp/cg/agent-g-throw-single.s:27:	adrp	x8, _objc_msgSend@GOTPAGE
+/tmp/cg/agent-g-throw-single.s:28:	ldr	x8, [x8, _objc_msgSend@GOTPAGEOFF]
+/tmp/cg/agent-g-throw-single.s:31:	mov	x29, x29	; marker for objc_retainAutoreleaseReturnValue
+/tmp/cg/agent-g-throw-single.s:33:	bl	_objc_retainAutoreleasedReturnValue
+/tmp/cg/agent-g-throw-single.s:37:	bl	_objc_retainAutorelease
+/tmp/cg/agent-g-throw-single.s:40:	bl	_objc_exception_throw
+/tmp/cg/agent-g-throw-single.s:58:	bl	_objc_begin_catch
+/tmp/cg/agent-g-throw-single.s:60:	adrp	x8, _objc_retain@GOTPAGE
+/tmp/cg/agent-g-throw-single.s:61:	ldr	x8, [x8, _objc_retain@GOTPAGEOFF]
+/tmp/cg/agent-g-throw-single.s:72:	bl	_objc_storeStrong
+/tmp/cg/agent-g-throw-single.s:73:	bl	_objc_end_catch
+/tmp/cg/agent-g-throw-single.s:93:	bl	_objc_storeStrong
+/tmp/cg/agent-g-throw-single.s:100:	bl	__Unwind_Resume
+/tmp/cg/agent-g-throw-single.s:307:	.section	__DATA,__objc_classrefs,regular,no_dead_strip
+/tmp/cg/agent-g-throw-single.s:316:	.section	__DATA,__objc_stringobj,regular,no_dead_strip
+/tmp/cg/agent-g-throw-single.s:328:	.section	__DATA,__objc_stringobj,regular,no_dead_strip
+/tmp/cg/agent-g-throw-single.s:336:	.section	__TEXT,__objc_methname,cstring_literals
+/tmp/cg/agent-g-throw-single.s:340:	.section	__DATA,__objc_selrefs,literal_pointers,no_dead_strip
+/tmp/cg/agent-g-throw-single.s:358:	.section	__DATA,__objc_imageinfo,regular,no_dead_strip
+/tmp/cg/agent-g-try-catch.s:24:	adrp	x8, _objc_msgSend@GOTPAGE
+/tmp/cg/agent-g-try-catch.s:25:	ldr	x8, [x8, _objc_msgSend@GOTPAGEOFF]
+/tmp/cg/agent-g-try-catch.s:28:	mov	x29, x29	; marker for objc_retainAutoreleaseReturnValue
+/tmp/cg/agent-g-try-catch.s:30:	bl	_objc_retainAutoreleasedReturnValue
+/tmp/cg/agent-g-try-catch.s:40:	adrp	x8, _objc_msgSend@GOTPAGE
+/tmp/cg/agent-g-try-catch.s:41:	ldr	x8, [x8, _objc_msgSend@GOTPAGEOFF]
+/tmp/cg/agent-g-try-catch.s:44:	mov	x29, x29	; marker for objc_retainAutoreleaseReturnValue
+/tmp/cg/agent-g-try-catch.s:46:	bl	_objc_retainAutoreleasedReturnValue
+/tmp/cg/agent-g-try-catch.s:129:	bl	_objc_storeStrong
+/tmp/cg/agent-g-try-catch.s:132:	bl	_objc_storeStrong
+/tmp/cg/agent-g-try-catch.s:156:	.cfi_personality 155, ___objc_personality_v0
+/tmp/cg/agent-g-try-catch.s:157:	.cfi_lsda 16, Lexception0
+/tmp/cg/agent-g-try-catch.s:169:	bl	_objc_storeStrong
+/tmp/cg/agent-g-try-catch.s:173:	bl	_objc_retainAutorelease
+/tmp/cg/agent-g-try-catch.s:176:	bl	_objc_exception_throw
+/tmp/cg/agent-g-try-catch.s:200:	bl	_objc_begin_catch
+/tmp/cg/agent-g-try-catch.s:202:	adrp	x8, _objc_retain@GOTPAGE
+/tmp/cg/agent-g-try-catch.s:203:	ldr	x8, [x8, _objc_retain@GOTPAGEOFF]
+/tmp/cg/agent-g-try-catch.s:215:	bl	_objc_storeStrong
+/tmp/cg/agent-g-try-catch.s:216:	bl	_objc_end_catch
+/tmp/cg/agent-g-try-catch.s:220:	bl	_objc_begin_catch
+/tmp/cg/agent-g-try-catch.s:222:	adrp	x8, _objc_retain@GOTPAGE
+/tmp/cg/agent-g-try-catch.s:223:	ldr	x8, [x8, _objc_retain@GOTPAGEOFF]
+/tmp/cg/agent-g-try-catch.s:231:	bl	_objc_storeStrong
+/tmp/cg/agent-g-try-catch.s:232:	bl	_objc_end_catch
+/tmp/cg/agent-g-try-catch.s:239:	bl	_objc_storeStrong
+/tmp/cg/agent-g-try-catch.s:246:	bl	__Unwind_Resume
+/tmp/cg/agent-g-try-catch.s:293:	.cfi_personality 155, ___objc_personality_v0
+/tmp/cg/agent-g-try-catch.s:294:	.cfi_lsda 16, Lexception1
+/tmp/cg/agent-g-try-catch.s:306:	bl	_objc_storeStrong
+/tmp/cg/agent-g-try-catch.s:310:	bl	_objc_retainAutorelease
+/tmp/cg/agent-g-try-catch.s:313:	bl	_objc_exception_throw
+/tmp/cg/agent-g-try-catch.s:337:	bl	_objc_begin_catch
+/tmp/cg/agent-g-try-catch.s:339:	adrp	x8, _objc_retain@GOTPAGE
+/tmp/cg/agent-g-try-catch.s:340:	ldr	x8, [x8, _objc_retain@GOTPAGEOFF]
+/tmp/cg/agent-g-try-catch.s:353:	bl	_objc_storeStrong
+/tmp/cg/agent-g-try-catch.s:354:	bl	_objc_end_catch
+/tmp/cg/agent-g-try-catch.s:358:	bl	_objc_begin_catch
+/tmp/cg/agent-g-try-catch.s:360:	adrp	x8, _objc_retain@GOTPAGE
+/tmp/cg/agent-g-try-catch.s:361:	ldr	x8, [x8, _objc_retain@GOTPAGEOFF]
+/tmp/cg/agent-g-try-catch.s:369:	bl	_objc_storeStrong
+/tmp/cg/agent-g-try-catch.s:370:	bl	_objc_end_catch
+/tmp/cg/agent-g-try-catch.s:377:	bl	_objc_storeStrong
+/tmp/cg/agent-g-try-catch.s:384:	bl	__Unwind_Resume
+/tmp/cg/agent-g-try-catch.s:431:	.cfi_personality 155, ___objc_personality_v0
+/tmp/cg/agent-g-try-catch.s:432:	.cfi_lsda 16, Lexception2
+/tmp/cg/agent-g-try-catch.s:444:	bl	_objc_storeStrong
+/tmp/cg/agent-g-try-catch.s:448:	bl	_objc_retainAutorelease
+/tmp/cg/agent-g-try-catch.s:451:	bl	_objc_exception_throw
+/tmp/cg/agent-g-try-catch.s:475:	bl	_objc_begin_catch
+/tmp/cg/agent-g-try-catch.s:477:	adrp	x8, _objc_retain@GOTPAGE
+/tmp/cg/agent-g-try-catch.s:478:	ldr	x8, [x8, _objc_retain@GOTPAGEOFF]
+/tmp/cg/agent-g-try-catch.s:486:	bl	_objc_storeStrong
+/tmp/cg/agent-g-try-catch.s:487:	bl	_objc_end_catch
+/tmp/cg/agent-g-try-catch.s:491:	bl	_objc_begin_catch
+/tmp/cg/agent-g-try-catch.s:493:	adrp	x8, _objc_retain@GOTPAGE
+/tmp/cg/agent-g-try-catch.s:494:	ldr	x8, [x8, _objc_retain@GOTPAGEOFF]
+/tmp/cg/agent-g-try-catch.s:507:	bl	_objc_storeStrong
+/tmp/cg/agent-g-try-catch.s:508:	bl	_objc_end_catch
+/tmp/cg/agent-g-try-catch.s:515:	bl	_objc_storeStrong
+/tmp/cg/agent-g-try-catch.s:522:	bl	__Unwind_Resume
+/tmp/cg/agent-g-try-catch.s:680:	.section	__DATA,__objc_classrefs,regular,no_dead_strip
+/tmp/cg/agent-g-try-catch.s:689:	.section	__DATA,__objc_stringobj,regular,no_dead_strip
+/tmp/cg/agent-g-try-catch.s:701:	.section	__DATA,__objc_stringobj,regular,no_dead_strip
+/tmp/cg/agent-g-try-catch.s:709:	.section	__TEXT,__objc_methname,cstring_literals
+/tmp/cg/agent-g-try-catch.s:713:	.section	__DATA,__objc_selrefs,literal_pointers,no_dead_strip
+/tmp/cg/agent-g-try-catch.s:718:	.section	__DATA,__objc_classrefs,regular,no_dead_strip
+/tmp/cg/agent-g-try-catch.s:727:	.section	__DATA,__objc_stringobj,regular,no_dead_strip
+/tmp/cg/agent-g-try-catch.s:735:	.section	__TEXT,__objc_methname,cstring_literals
+/tmp/cg/agent-g-try-catch.s:739:	.section	__DATA,__objc_selrefs,literal_pointers,no_dead_strip
+/tmp/cg/agent-g-try-catch.s:760:	.section	__TEXT,__objc_classname,cstring_literals
+/tmp/cg/agent-g-try-catch.s:769:	.quad	_objc_ehtype_vtable+16
+/tmp/cg/agent-g-try-catch.s:773:	.section	__DATA,__objc_imageinfo,regular,no_dead_strip
