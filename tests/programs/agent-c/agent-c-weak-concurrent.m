@@ -20,12 +20,11 @@ static volatile int g_hits;
 static volatile int g_nulls;
 static void *g_wslot;
 
-static void wc_one_round(void) {
+/* One load/store/load/destroy/release round; returns 1 on a non-nil weak
+ * load and 0 when the weak slot is already nil (after the release). */
+static int wc_one_round(void) {
     void *p = objc_loadWeakRetained(&g_wslot);
-    if (!p) {
-        g_errors = g_errors + 1;
-        return;
-    }
+    if (!p) return 0;
     g_hits = g_hits + 1;
     void *slot = 0;
     objc_storeWeak(&slot, p);
@@ -34,6 +33,7 @@ static void wc_one_round(void) {
     if (q) objc_release(q);
     objc_destroyWeak(&slot);
     objc_release(p);
+    return 1;
 }
 
 static void *wc_worker(void *arg) {
@@ -45,7 +45,8 @@ static void *wc_worker(void *arg) {
     pthread_mutex_unlock(&g_mutex);
 
     /* phase 1: the main thread keeps the object alive */
-    for (int i = 0; i < 100; i++) wc_one_round();
+    for (int i = 0; i < 100; i++)
+        if (!wc_one_round()) g_errors = g_errors + 1;
 
     pthread_mutex_lock(&g_mutex);
     g_phase1_done = g_phase1_done + 1;
@@ -54,7 +55,8 @@ static void *wc_worker(void *arg) {
     pthread_mutex_unlock(&g_mutex);
 
     /* phase 2: runs concurrently with the main thread's release */
-    for (int i = 0; i < 2000; i++) wc_one_round();
+    for (int i = 0; i < 2000; i++)
+        if (!wc_one_round()) g_nulls = g_nulls + 1;
 
     pthread_mutex_lock(&g_mutex);
     while (g_phase < 3) pthread_cond_wait(&g_cond, &g_mutex);

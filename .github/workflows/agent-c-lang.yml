@@ -77,6 +77,14 @@ jobs:
           tail -n 60 inventory.log
           echo "===== inventory head ====="
           head -n 170 inventory.log
+      - name: ObjC suite build diagnostics
+        if: always()
+        shell: bash
+        run: |
+          echo "===== build errors ====="
+          grep -n -E "error:|FAIL: build|fatal error" objc-tests.log 2>/dev/null | head -80
+          echo "===== failure tails ====="
+          grep -n -E "FAIL: |tail: |guest thread|abort|Assertion|faulting|unimplemented" objc-tests.log 2>/dev/null | head -40
       - name: Upload logs
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

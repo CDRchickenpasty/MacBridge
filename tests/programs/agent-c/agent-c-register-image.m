@@ -41,10 +41,10 @@ int main(void) {
         synthetic[0] = cls;
         if (mb_objc_register_sections(
                 (unsigned long)synthetic, 1,
-                0, 0, 0, 0, 0, 0) != 0)
+                0, 0, 0, 0) != 0)
             ok = 0;
         if (mb_objc_class_count() != classes0) ok = 0;
-        if (mb_objc_register_sections(0, 0, 0, 0, 0, 0, 0, 0) != 0) ok = 0;
+        if (mb_objc_register_sections(0, 0, 0, 0, 0, 0) != 0) ok = 0;
 
         if ([RegObj ping] != 5) ok = 0;
     }

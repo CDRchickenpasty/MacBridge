@@ -251,9 +251,7 @@ extern int mb_objc_register_sections(unsigned long classlist,
                                      unsigned long selrefs,
                                      unsigned long selrefs_count,
                                      unsigned long protolist,
-                                     unsigned long protolist_count,
-                                     unsigned long catlist,
-                                     unsigned long catlist_count);
+                                     unsigned long protolist_count);
 extern long mb_objc_class_count(void);
 extern long mb_objc_protocol_count(void);
 

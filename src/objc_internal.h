@@ -295,8 +295,13 @@ void *mb_objc_bootstrap_image(void);
 /* Image registration helpers (objc_class_register.c). */
 int mb_objc_register_sections(uint64_t classlist, uint64_t classlist_count,
                               uint64_t selrefs, uint64_t selrefs_count,
-                              uint64_t protolist, uint64_t protolist_count,
-                              uint64_t catlist, uint64_t catlist_count);
+                              uint64_t protolist, uint64_t protolist_count);
+int mb_objc_register_sections_full(uint64_t classlist,
+                                   uint64_t classlist_count,
+                                   uint64_t selrefs, uint64_t selrefs_count,
+                                   uint64_t protolist,
+                                   uint64_t protolist_count,
+                                   uint64_t catlist, uint64_t catlist_count);
 long mb_objc_class_count(void);
 int mb_objc_collect_loads_for(void *img);
 

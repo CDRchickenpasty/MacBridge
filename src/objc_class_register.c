@@ -487,10 +487,12 @@ typedef struct {
 static mb_objc_img_reg_t g_img_regs[32];
 static int g_nimg_regs;
 
-int mb_objc_register_sections(uint64_t classlist, uint64_t classlist_count,
-                              uint64_t selrefs, uint64_t selrefs_count,
-                              uint64_t protolist, uint64_t protolist_count,
-                              uint64_t catlist, uint64_t catlist_count) {
+int mb_objc_register_sections_full(uint64_t classlist,
+                                   uint64_t classlist_count,
+                                   uint64_t selrefs, uint64_t selrefs_count,
+                                   uint64_t protolist,
+                                   uint64_t protolist_count,
+                                   uint64_t catlist, uint64_t catlist_count) {
     mb_objc_runtime_init();
     if (classlist_count > 65536 || selrefs_count > 65536 ||
         protolist_count > 65536 || catlist_count > 65536)
@@ -515,6 +517,17 @@ int mb_objc_register_sections(uint64_t classlist, uint64_t classlist_count,
     return MB_OK;
 }
 
+/* Test hook (6 guest arguments fit the shim-call register path; the
+ * category list is read by mb_objc_register_image). */
+int mb_objc_register_sections(uint64_t classlist, uint64_t classlist_count,
+                              uint64_t selrefs, uint64_t selrefs_count,
+                              uint64_t protolist, uint64_t protolist_count) {
+    return mb_objc_register_sections_full(classlist, classlist_count,
+                                          selrefs, selrefs_count,
+                                          protolist, protolist_count,
+                                          0, 0);
+}
+
 int mb_objc_register_image(void *handle_or_img) {
     mb_objc_runtime_init();
     void *resolved = mb_objc_resolve_handle(handle_or_img);
@@ -532,7 +545,8 @@ int mb_objc_register_image(void *handle_or_img) {
     uint64_t cat = 0, catc = 0;
     if (mb_objc_catlist(handle_or_img, resolved, &cat, &catc) != 0)
         return MB_ERR_FORMAT;
-    int rc = mb_objc_register_sections(cl, clc, sr, src, pl, plc, cat, catc);
+    int rc = mb_objc_register_sections_full(cl, clc, sr, src, pl, plc,
+                                            cat, catc);
     if (rc != MB_OK) return rc;
     if (g_nimg_regs < 32) {
         g_img_regs[g_nimg_regs].handle = handle_or_img;

@@ -137,6 +137,8 @@ check_test() {
   [[ $rc0 == 0 && $rc1 != 0 ]] && want_jit=1
   if [[ $rc0 != 0 || $rc1 != 0 ]]; then
     echo "FAIL: $name rc interp=$rc0 jit=$rc1" >&2
+    printf 'interp tail: %s\n' "$(printf '%s\n' "$out0" | tail -8)" >&2
+    printf 'jit tail: %s\n' "$(printf '%s\n' "$out1" | tail -8)" >&2
     debug_dump "$name" "$bin" "$show" "$want_jit"
     fail=$((fail + 1))
     return
