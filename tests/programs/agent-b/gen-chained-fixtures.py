@@ -66,7 +66,7 @@ def chained_cmd(off, size):
 
 
 def emit(path, base, filetype, *, deps=(), id_name=None, main=False,
-         chained_payload=None, objc_classlist=False):
+         chained_payload=None, objc_classlist=False, data_words=None):
     text_vm = base
     data_vm = base + 0x2000
     text_sections = []
@@ -103,6 +103,9 @@ def emit(path, base, filetype, *, deps=(), id_name=None, main=False,
     buf.extend(b"\0" * DATA_SIZE)
     if objc_classlist:
         struct.pack_into("<Q", buf, 0x2000, 0x1111)
+    for off, word in (data_words or {}).items():
+        assert 0 <= off <= DATA_SIZE - 8 and (off % 8) == 0, off
+        struct.pack_into("<Q", buf, 0x2000 + off, word)
     if chained_payload is not None:
         buf.extend(chained_payload)
     assert len(buf) == file_end, (len(buf), file_end)
@@ -220,7 +223,7 @@ def make_chain_fixture(outdir, name, base, ptr_format, page_start,
         deps.insert(0, "/usr/lib/libSystem.B.dylib")
     path = os.path.join(outdir, name)
     emit(path, base, MH_EXECUTE, deps=deps, main=True,
-         chained_payload=payload)
+         chained_payload=payload, data_words=words)
     return path
 
 

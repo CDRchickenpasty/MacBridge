@@ -180,8 +180,9 @@ static void check_chained_positive(const char *dir, const char *name,
             uint64_t got = 0;
             memcpy(&got, (const void *)(uintptr_t)slots[i].addr, 8);
             snprintf(what, sizeof(what),
-                     "%s: slot 0x%llx holds 0x%llx", name,
+                     "%s: slot 0x%llx got 0x%llx want 0x%llx", name,
                      (unsigned long long)slots[i].addr,
+                     (unsigned long long)got,
                      (unsigned long long)slots[i].value);
             check(got == slots[i].value, what);
             matched++;
