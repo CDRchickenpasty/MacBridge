@@ -13,6 +13,19 @@
 
 /* ------------------------------------------------------------- autorelease */
 
+/* ARC return-value handshake: objc_autoreleaseReturnValue defers the
+ * autorelease of a +1 return value in a thread-local slot; the caller's
+ * objc_retainAutoreleasedReturnValue (or unsafeClaim) claims that +1
+ * without a retain.  An unclaimed slot is flushed to the current pool on
+ * the next handshake or pool pop, so the retain balance is unchanged when
+ * a caller does not claim. */
+#if defined(__GNUC__) || defined(__clang__)
+static __thread void *g_arc_retval;
+#else
+static void *g_arc_retval;
+#endif
+static void mb_arc_flush_pending(void);
+
 #define MB_POOL_MAX_OBJS 1024
 #define MB_POOL_DEPTH 64
 typedef struct {
@@ -34,6 +47,7 @@ void *objc_autoreleasePoolPush(void) {
 
 void objc_autoreleasePoolPop(void *pool) {
     if (!pool) return;
+    mb_arc_flush_pending();
     for (;;) {
         void *objs[MB_POOL_MAX_OBJS];
         int n = 0, done = 0;
@@ -74,16 +88,45 @@ void *objc_autorelease(void *obj) {
 
 /* ------------------------------------------------------------- ARC entries */
 
+static void mb_arc_flush_pending(void) {
+    if (g_arc_retval) {
+        void *v = g_arc_retval;
+        g_arc_retval = NULL;
+        objc_autorelease(v);
+    }
+}
+
 void *objc_retain(void *obj) { return mb_objc_retain_internal(obj); }
 void objc_release(void *obj) { mb_objc_release_internal(obj); }
-void *objc_autoreleaseReturnValue(void *obj) { return objc_autorelease(obj); }
-void *objc_retainAutoreleasedReturnValue(void *obj) { return objc_retain(obj); }
+void *objc_autoreleaseReturnValue(void *obj) {
+    if (!obj) return NULL;
+    mb_arc_flush_pending();
+    g_arc_retval = obj;
+    return obj;
+}
+void *objc_retainAutoreleasedReturnValue(void *obj) {
+    if (!obj) return NULL;
+    if (g_arc_retval == obj) {
+        g_arc_retval = NULL;
+        return obj;     /* claim the callee's +1 without retaining */
+    }
+    mb_arc_flush_pending();
+    return objc_retain(obj);
+}
 void *objc_retainAutorelease(void *obj) {
     objc_retain(obj);
     return objc_autorelease(obj);
 }
-void *objc_retainBlock(void *block) { return objc_retain(block); }
-void *objc_unsafeClaimAutoreleasedReturnValue(void *obj) { return obj; }
+void *objc_retainBlock(void *block) { return mb_blocks_retain(block); }
+void *objc_unsafeClaimAutoreleasedReturnValue(void *obj) {
+    if (!obj) return NULL;
+    if (g_arc_retval == obj) {
+        g_arc_retval = NULL;
+        return obj;
+    }
+    mb_arc_flush_pending();
+    return obj;
+}
 
 void objc_storeStrong(void **location, void *obj) {
     if (!location) return;
@@ -159,22 +202,26 @@ void objc_destroyWeak(void **location) {
 
 void *objc_loadWeakRetained(void **location) {
     if (!location) return NULL;
-    void *obj = NULL;
+    void *retained = NULL;
     mb_objc_lock();
-    if (*location) {
-        int found = 0;
-        for (int i = 0; i < g_nweaks; i++) {
-            if (g_weaks[i].location == location) {
-                found = 1;
-                obj = g_weaks[i].obj;
-                break;
-            }
+    void *obj = NULL;
+    int found = 0;
+    for (int i = 0; i < g_nweaks; i++) {
+        if (g_weaks[i].location == location) {
+            found = 1;
+            obj = g_weaks[i].obj;
+            break;
         }
-        if (!found) obj = *location;
-        else if (!obj) *location = NULL;
+    }
+    if (!found) obj = *location;
+    if (obj) {
+        /* Retain while holding the runtime lock so a concurrent last
+         * release (which zeroes weak slots) cannot free it first. */
+        retained = mb_objc_retain_locked(obj);
+        if (!retained) *location = NULL;
     }
     mb_objc_unlock();
-    return obj ? objc_retain(obj) : NULL;
+    return retained;
 }
 
 void *objc_storeWeak(void **location, void *obj) {

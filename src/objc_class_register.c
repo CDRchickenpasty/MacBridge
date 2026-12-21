@@ -1,7 +1,8 @@
 /*
  * objc_class_register.c — Mach-O section discovery, __objc_classlist
- * registration, +load collection and the lazy hook protocol (+load,
- * +initialize, dealloc).
+ * registration, +load collection, per-image registration
+ * (mb_objc_register_image) and the lazy hook protocol
+ * (+load, +initialize, dealloc).
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -41,9 +42,12 @@ typedef struct {
  *     returns MB_OK (0) on success; missing sections give NULL/0.
  * handle_or_img == NULL means the main image.  List counts are pointer-entry
  * counts; the cstring count is a byte count (__TEXT,__objc_methname).  Every
- * returned pointer is the slid/mapped section address.  When mb_dyld.h is
- * present (post-merge main) the contract is used; otherwise the local
- * Mach-O scan below is the branch-local fallback.
+ * returned pointer is the slid/mapped section address.
+ *
+ * Reads are strict per handle: a non-NULL image/handle is read through the
+ * contract and never falls back to the main image (an invalid handle is
+ * reported as MB_ERR_FORMAT).  The local Mach-O scan below is the fallback
+ * only for a tree without mb_dyld.h.
  * ---------------------------------------------------------------------- */
 #if defined(__has_include)
 #  if __has_include("mb_dyld.h")
@@ -53,9 +57,6 @@ typedef struct {
 #    endif
 #  endif
 #endif
-/* Agent B's mb_dyld_objc_sections contract is the primary readout; the local
- * Mach-O scan below remains as the documented fallback for a tree without
- * mb_dyld.h. */
 
 #if !defined(MB_DYLD_OBJC_SECTIONS_AVAILABLE)
 static int mb_name16_eq(const char *a, const char *b) {
@@ -69,14 +70,8 @@ int mb_objc_find_macho_section(void *img_v, const char *seg, const char *sect,
     void *data = NULL;
     size_t bytes = 0;
     if (!seg || !sect) return -1;
-    /* The runtime only reads the main image: try the passed handle first,
-     * then the contract's NULL = main image form. */
-    int r = img_v ? mb_dyld_get_section(img_v, seg, sect, &data, &bytes)
-                  : mb_dyld_get_section(NULL, seg, sect, &data, &bytes);
-    if (r != 1 && img_v)
-        r = mb_dyld_get_section(NULL, seg, sect, &data, &bytes);
-    if (r != 1) return -1;
-    if (!data || bytes == 0) return -1;
+    int r = mb_dyld_get_section(img_v, seg, sect, &data, &bytes);
+    if (r != 1 || !data || bytes == 0) return -1;
     if (addr) *addr = (uint64_t)(uintptr_t)data;
     if (size) *size = (uint64_t)bytes;
     return 0;
@@ -134,13 +129,8 @@ int mb_objc_objc_sections(void *img,
 #if defined(MB_DYLD_OBJC_SECTIONS_AVAILABLE)
     void *cl = NULL, *sr = NULL, *pl = NULL, *cs = NULL;
     size_t clc = 0, src = 0, plc = 0, csc = 0;
-    int rc = img ? mb_dyld_objc_sections(img, &cl, &clc, &sr, &src,
-                                         &pl, &plc, &cs, &csc)
-                 : mb_dyld_objc_sections(NULL, &cl, &clc, &sr, &src,
-                                         &pl, &plc, &cs, &csc);
-    if (rc != 0 && img)
-        rc = mb_dyld_objc_sections(NULL, &cl, &clc, &sr, &src,
-                                   &pl, &plc, &cs, &csc);
+    int rc = mb_dyld_objc_sections(img, &cl, &clc, &sr, &src,
+                                    &pl, &plc, &cs, &csc);
     if (rc != 0) return -1;
     if (classlist) *classlist = (uint64_t)(uintptr_t)cl;
     if (classlist_count) *classlist_count = (uint64_t)clc;
@@ -177,6 +167,50 @@ int mb_objc_objc_sections(void *img,
 #endif
 }
 
+/* __objc_catlist is not part of the ObjC section bundle; read it through
+ * mb_dyld_get_section (contract) or the local Mach-O scan fallback. */
+int mb_objc_catlist(void *handle_or_img, void *local_img, uint64_t *addr,
+                    uint64_t *count) {
+    if (addr) *addr = 0;
+    if (count) *count = 0;
+#if defined(MB_DYLD_OBJC_SECTIONS_AVAILABLE)
+    (void)local_img;
+    void *data = NULL;
+    size_t bytes = 0;
+    int r = mb_dyld_get_section(handle_or_img, "__DATA", "__objc_catlist",
+                                &data, &bytes);
+    if (r < 0) return -1;
+    if (r == 1 && data && bytes) {
+        if (addr) *addr = (uint64_t)(uintptr_t)data;
+        if (count) *count = (uint64_t)(bytes / 8);
+        return 0;
+    }
+    data = NULL;
+    bytes = 0;
+    r = mb_dyld_get_section(handle_or_img, "__DATA_CONST", "__objc_catlist",
+                            &data, &bytes);
+    if (r < 0) return -1;
+    if (r == 1 && data && bytes) {
+        if (addr) *addr = (uint64_t)(uintptr_t)data;
+        if (count) *count = (uint64_t)(bytes / 8);
+    }
+    return 0;
+#else
+    uint64_t a = 0, sz = 0;
+    if (!local_img) return -1;
+    if (mb_objc_find_macho_section(local_img, "__DATA", "__objc_catlist",
+                                   &a, &sz) == 0 ||
+        mb_objc_find_macho_section(local_img, "__DATA_CONST", "__objc_catlist",
+                                   &a, &sz) == 0) {
+        if (a && sz) {
+            if (addr) *addr = a;
+            if (count) *count = sz / 8;
+        }
+    }
+    return 0;
+#endif
+}
+
 /* ---------------------------------------------------------- hook protocol */
 
 typedef struct {
@@ -192,31 +226,28 @@ static mb_hook_t g_dealloc_q[512];
 static int g_ndealloc, g_dealloc_pos;
 static mb_hook_t g_init_q[512];
 static int g_ninit, g_init_pos;
+static mb_hook_t g_cxx_q[512];
+static int g_ncxx, g_cxx_pos;
 static int g_hook_active;
 static void *g_dealloc_active_obj;
+static void *g_cxx_active_obj;
 
 static int mb_sel_eq(const char *a, const char *b) {
     return a && b && strcmp(a, b) == 0;
 }
 
-void mb_objc_collect_loads(void) {
-    g_nloads = g_load_pos = 0;
+static void mb_objc_queue_loads_for(uint64_t cl_addr, uint64_t count) {
+    if (!cl_addr && count) return;
     /* Sort non-meta, non-host classes by superclass depth so superclass
-     * +load runs before subclass +load. */
+     * +load runs before subclass +load (stable by name within a depth). */
     size_t n = 0;
     mb_class_info_t **classes = NULL;
-    /* Walk __objc_classlist for class objects, then order them. */
-    uint64_t cl_addr = 0, count = 0;
-    extern void *mb_objc_bootstrap_image(void);
-    void *img = mb_objc_bootstrap_image();
-    if (mb_objc_objc_sections(img, &cl_addr, &count, NULL, NULL,
-                              NULL, NULL, NULL, NULL) != 0 ||
-        !cl_addr || !count)
-        return;
-    classes = (mb_class_info_t **)calloc(count, sizeof(*classes));
+    if (!count) return;
+    if (count > 65536) count = 65536;
+    classes = (mb_class_info_t **)calloc((size_t)count, sizeof(*classes));
     if (!classes) return;
     for (uint64_t i = 0; i < count; i++) {
-        mb_class_t *cls = *(mb_class_t **)(uintptr_t)(cl_addr + i * 8);
+        mb_class_t *cls = *(mb_class_t *const *)(uintptr_t)(cl_addr + i * 8);
         if (!cls) continue;
         mb_class_info_t *info = mb_objc_register_info(cls);
         if (!info || info->is_meta || info->host) continue;
@@ -270,9 +301,23 @@ void mb_objc_collect_loads(void) {
     free(classes);
 }
 
+void mb_objc_collect_loads(void) {
+    g_nloads = g_load_pos = 0;
+    (void)mb_objc_collect_loads_for(mb_objc_bootstrap_image());
+}
+
+int mb_objc_collect_loads_for(void *img) {
+    uint64_t addr = 0, count = 0;
+    if (mb_objc_objc_sections(img, &addr, &count, NULL, NULL,
+                              NULL, NULL, NULL, NULL) != 0)
+        return -1;
+    if (addr && count) mb_objc_queue_loads_for(addr, count);
+    return 0;
+}
+
 void mb_objc_set_dealloc_hook(void *obj, mb_class_t *cls, const mb_method_entry_t *m) {
     if (g_ndealloc >= 512) {
-        mb_objc_destroy_object(obj);
+        mb_objc_schedule_destruct(obj);
         return;
     }
     g_dealloc_q[g_ndealloc].dealloc_obj = obj;
@@ -280,6 +325,21 @@ void mb_objc_set_dealloc_hook(void *obj, mb_class_t *cls, const mb_method_entry_
     g_dealloc_q[g_ndealloc].m = (mb_method_entry_t *)m;
     g_dealloc_q[g_ndealloc].is_dealloc = 1;
     g_ndealloc++;
+}
+
+/* ARC ivar destruction runs after the (optional) guest -dealloc; clang
+ * emits it as the hidden `.cxx_destruct` method, which releases the
+ * object's strong ivars (objc_storeStrong) and weak/retained captures. */
+void mb_objc_set_destruct_hook(void *obj, mb_method_entry_t *m) {
+    if (g_ncxx >= 512) {
+        mb_objc_destroy_object(obj);
+        return;
+    }
+    g_cxx_q[g_ncxx].dealloc_obj = obj;
+    g_cxx_q[g_ncxx].cls = NULL;
+    g_cxx_q[g_ncxx].m = m;
+    g_cxx_q[g_ncxx].is_dealloc = 0;
+    g_ncxx++;
 }
 
 void mb_objc_set_init_hook(void *obj, mb_class_t *cls, const mb_method_entry_t *m) {
@@ -302,7 +362,7 @@ int mb_objc_try_hook(mb_lookup_out_t *out) {
     if (g_dealloc_pos < g_ndealloc) {
         mb_hook_t *h = &g_dealloc_q[g_dealloc_pos++];
         if (!h->dealloc_obj || !h->m) {
-            if (h->dealloc_obj) mb_objc_destroy_object(h->dealloc_obj);
+            if (h->dealloc_obj) mb_objc_schedule_destruct(h->dealloc_obj);
             return 0;
         }
         g_hook_active = 1;
@@ -312,6 +372,21 @@ int mb_objc_try_hook(mb_lookup_out_t *out) {
         out->fp_ptr = (uint64_t)(uintptr_t)mb_objc_fp_snapshot();
         out->self = (uint64_t)(uintptr_t)h->dealloc_obj;
         out->sel = (uint64_t)(uintptr_t)mb_objc_intern_sel("dealloc");
+        return 1;
+    }
+    if (g_cxx_pos < g_ncxx) {
+        mb_hook_t *h = &g_cxx_q[g_cxx_pos++];
+        if (!h->dealloc_obj || !h->m) {
+            if (h->dealloc_obj) mb_objc_destroy_object(h->dealloc_obj);
+            return 0;
+        }
+        g_hook_active = 1;
+        g_cxx_active_obj = h->dealloc_obj;
+        out->imp = (uint64_t)(uintptr_t)h->m->imp;
+        out->kind = MB_IMP_HOOK;
+        out->fp_ptr = (uint64_t)(uintptr_t)mb_objc_fp_snapshot();
+        out->self = (uint64_t)(uintptr_t)h->dealloc_obj;
+        out->sel = (uint64_t)(uintptr_t)mb_objc_intern_sel(".cxx_destruct");
         return 1;
     }
     if (g_load_pos < g_nloads) {
@@ -343,6 +418,11 @@ void mb_objc_hook_done(void) {
     if (g_dealloc_active_obj) {
         void *obj = g_dealloc_active_obj;
         g_dealloc_active_obj = NULL;
+        mb_objc_schedule_destruct(obj);
+    }
+    if (g_cxx_active_obj) {
+        void *obj = g_cxx_active_obj;
+        g_cxx_active_obj = NULL;
         mb_objc_destroy_object(obj);
     }
     g_hook_active = 0;
@@ -380,12 +460,104 @@ int mb_objc_prepare_initialize(uint64_t receiver, mb_lookup_out_t *out) {
     return 0;
 }
 
-/* ---------------------------------------------------------- bootstrap */
+/* ------------------------------------------------------ image registration */
 
 static void *g_bootstrap_image;
 
 void *mb_objc_bootstrap_image(void) { return g_bootstrap_image; }
 
+/* Per-image registration: walk protocols -> selrefs -> classes
+ * (superclass-first through mb_objc_register_info's recursion) ->
+ * categories -> queue +load.  Idempotent per image/handle/classlist. */
+static void *mb_objc_resolve_handle(void *handle_or_img) {
+#if defined(MB_DYLD_OBJC_SECTIONS_AVAILABLE)
+    if (!handle_or_img) return (void *)mb_dyld_main_image();
+    return handle_or_img;
+#else
+    if (!handle_or_img) return g_bootstrap_image;
+    return handle_or_img;
+#endif
+}
+
+typedef struct {
+    void *handle;
+    void *resolved;
+    uint64_t classlist;
+} mb_objc_img_reg_t;
+static mb_objc_img_reg_t g_img_regs[32];
+static int g_nimg_regs;
+
+int mb_objc_register_sections_full(uint64_t classlist,
+                                   uint64_t classlist_count,
+                                   uint64_t selrefs, uint64_t selrefs_count,
+                                   uint64_t protolist,
+                                   uint64_t protolist_count,
+                                   uint64_t catlist, uint64_t catlist_count) {
+    mb_objc_runtime_init();
+    if (classlist_count > 65536 || selrefs_count > 65536 ||
+        protolist_count > 65536 || catlist_count > 65536)
+        return MB_ERR_FORMAT;
+    if ((classlist_count && !classlist) || (selrefs_count && !selrefs) ||
+        (protolist_count && !protolist) || (catlist_count && !catlist))
+        return MB_ERR_FORMAT;
+    for (uint64_t i = 0; i < protolist_count; i++) {
+        void *proto = *(void *const *)(uintptr_t)(protolist + i * 8);
+        if (proto) mb_objc_register_protocol(proto);
+    }
+    if (selrefs && selrefs_count)
+        mb_objc_selreg_rewrite_selrefs_at(selrefs, selrefs_count);
+    for (uint64_t i = 0; i < classlist_count; i++) {
+        mb_class_t *cls = *(mb_class_t *const *)(uintptr_t)(classlist + i * 8);
+        if (cls) mb_objc_register_info(cls);
+    }
+    if (catlist && catlist_count)
+        mb_objc_attach_categories_at(catlist, catlist_count);
+    if (classlist && classlist_count)
+        mb_objc_queue_loads_for(classlist, classlist_count);
+    return MB_OK;
+}
+
+/* Test hook (6 guest arguments fit the shim-call register path; the
+ * category list is read by mb_objc_register_image). */
+int mb_objc_register_sections(uint64_t classlist, uint64_t classlist_count,
+                              uint64_t selrefs, uint64_t selrefs_count,
+                              uint64_t protolist, uint64_t protolist_count) {
+    return mb_objc_register_sections_full(classlist, classlist_count,
+                                          selrefs, selrefs_count,
+                                          protolist, protolist_count,
+                                          0, 0);
+}
+
+int mb_objc_register_image(void *handle_or_img) {
+    mb_objc_runtime_init();
+    void *resolved = mb_objc_resolve_handle(handle_or_img);
+    uint64_t cl = 0, clc = 0, sr = 0, src = 0, pl = 0, plc = 0;
+    if (mb_objc_objc_sections(handle_or_img, &cl, &clc, &sr, &src,
+                              &pl, &plc, NULL, NULL) != 0)
+        return MB_ERR_FORMAT;
+    for (int i = 0; i < g_nimg_regs; i++) {
+        if (resolved && g_img_regs[i].resolved == resolved) return MB_OK;
+        if (cl && g_img_regs[i].classlist == cl) return MB_OK;
+        if (!resolved && !cl && g_img_regs[i].handle == handle_or_img &&
+            g_img_regs[i].resolved == NULL && g_img_regs[i].classlist == 0)
+            return MB_OK;
+    }
+    uint64_t cat = 0, catc = 0;
+    if (mb_objc_catlist(handle_or_img, resolved, &cat, &catc) != 0)
+        return MB_ERR_FORMAT;
+    int rc = mb_objc_register_sections_full(cl, clc, sr, src, pl, plc,
+                                            cat, catc);
+    if (rc != MB_OK) return rc;
+    if (g_nimg_regs < 32) {
+        g_img_regs[g_nimg_regs].handle = handle_or_img;
+        g_img_regs[g_nimg_regs].resolved = resolved;
+        g_img_regs[g_nimg_regs].classlist = cl;
+        g_nimg_regs++;
+    }
+    return MB_OK;
+}
+
+/* Legacy class-only walk kept for callers of the pre-register_image API. */
 void mb_objc_install_class_registration(void *img) {
     if (!img) return;
     g_bootstrap_image = img;
@@ -404,10 +576,8 @@ int mb_objc_bootstrap(void *img) {
     if (!img) return MB_ERR_FORMAT;
     mb_objc_runtime_init();
     g_bootstrap_image = img;
-    mb_objc_selreg_rewrite_selrefs(img);
-    mb_objc_install_class_registration(img);
-    mb_objc_attach_categories();
-    mb_objc_collect_loads();
+    int rc = mb_objc_register_image(img);
+    if (rc != MB_OK) return rc;
     if (getenv("MB_OBJC_DEBUG")) mb_objc_debug_dump();
     return MB_OK;
 }

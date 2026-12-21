@@ -85,6 +85,17 @@ int mb_objc_bootstrap(void *image);
 /* 1 when the image has a non-empty __objc_classlist (post-merge AppKit
  * wiring installs the ObjC bridge only for ObjC applications). */
 int mb_objc_image_has_classes(void *image);
+/* Register another image's Objective-C metadata (agent B contract):
+ *   handle_or_img == NULL means the main image; an mb_image_t * from the
+ *   image graph or an mb_dyld_dlopen() handle is accepted.
+ * Walks __objc_protolist -> __objc_classlist (superclass before subclass)
+ * -> __objc_catlist (category after class; later category wins) ->
+ * __objc_selrefs, then queues +load (+load order: superclass before
+ * subclass, base class before category).  Sections are read through
+ * mb_dyld_objc_sections/mb_dyld_get_section when mb_dyld.h is present.
+ * Idempotent per image (handle/classlist): a repeated call is a no-op.
+ * Returns MB_OK (0) or a negative MB_ERR_* for an invalid handle. */
+int mb_objc_register_image(void *handle_or_img);
 
 /* Host lookup helper called by the guest ARM64 dispatch stub. */
 uint64_t mb_objc_lookup_imp(uint64_t receiver, uint64_t sel, uint64_t out);

@@ -24,7 +24,7 @@ if ! command -v "$CLANG" >/dev/null 2>&1 || ! command -v "$LD" >/dev/null 2>&1; 
 fi
 
 TARGET=(--target=arm64-apple-macos11)
-CFLAGS=(-O0 -fobjc-arc -fobjc-exceptions -fno-constant-cfstrings
+CFLAGS=(-O0 -fobjc-arc -fobjc-exceptions -fblocks -fno-constant-cfstrings
         -fobjc-runtime=macosx-11.0 -fno-stack-protector -ffreestanding
         -fno-builtin -I "$HERE")
 LDFLAGS=(-arch arm64 -platform_version macos 11.0 11.0 -e _main
@@ -49,8 +49,8 @@ debug_dump() {
   local dbg="" out_tail=""
   if [[ $show_interp == 1 ]]; then
     dbg=$(MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$bin" 2>&1 |
-          grep -E 'objc: send|objc: super2|objc: methods|objc:  method|objc: load|objc: category|objcdbg|nslogdbg|nsstrdbg|nsfmtdbg|faulting|unimplemented|mb-loader: arm64' |
-          head -9)
+          grep -E 'objc: send|objc: super2|objc: methods|objc: load|objc: category|objcdbg|nslogdbg|nsstrdbg|nsfmtdbg|faulting|unimplemented|mb-loader: arm64' |
+          tail -n 30)
     out_tail=$(MB_JIT=0 "$LOADER" "$bin" 2>&1 | tail -2)
   fi
   if [[ -n "$dbg" ]]; then
@@ -137,6 +137,8 @@ check_test() {
   [[ $rc0 == 0 && $rc1 != 0 ]] && want_jit=1
   if [[ $rc0 != 0 || $rc1 != 0 ]]; then
     echo "FAIL: $name rc interp=$rc0 jit=$rc1" >&2
+    printf 'interp tail: %s\n' "$(printf '%s\n' "$out0" | tail -8)" >&2
+    printf 'jit tail: %s\n' "$(printf '%s\n' "$out1" | tail -8)" >&2
     debug_dump "$name" "$bin" "$show" "$want_jit"
     fail=$((fail + 1))
     return
@@ -168,6 +170,14 @@ check_test agent-c-foundation-collections "OK foundation-collections"
 check_test agent-c-foundation-nslog "OK foundation-nslog"
 check_test agent-c-foundation-exception "OK foundation-exception"
 check_test agent-c-objc-leak "OK objc-leak"
+check_test agent-c-properties "OK objc-properties"
+check_test agent-c-blocks "OK objc-blocks"
+check_test agent-c-protocols "OK objc-protocols"
+check_test agent-c-assoc "OK objc-assoc"
+check_test agent-c-varargs "OK objc-varargs"
+check_test agent-c-mutable-string "OK objc-mutable-string"
+check_test agent-c-weak-concurrent "OK objc-weak-concurrent"
+check_test agent-c-register-image "OK objc-register-image"
 
 if [[ -x "$OUT/agent-c-foundation-nslog" ]]; then
   d1=$(MB_JIT=0 "$LOADER" "$OUT/agent-c-foundation-nslog" 2>&1 | sha256sum | cut -d' ' -f1)

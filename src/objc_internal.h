@@ -8,9 +8,13 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdarg.h>
 #include "macho.h"
 #include "mb_objc.h"
 #include "mb_foundation.h"
+#include "mb_blocks.h"
+#include "mb_objc_protocol.h"
+#include "mb_objc_assoc.h"
 
 /* Agent A threading substrate (src/mb_thread.h on main).  When the header is
  * present the refcount table, weak table and autorelease pool are serialised
@@ -134,6 +138,7 @@ void *mb_objc_alloc_raw(mb_class_t *cls, size_t extra);
 mb_class_ro_t *mb_objc_class_ro(mb_class_t *cls);
 mb_class_info_t *mb_objc_info_for_class(mb_class_t *cls);
 mb_class_info_t *mb_objc_info_for_name(const char *name, int is_meta);
+mb_class_t *mb_objc_meta_owner(mb_class_t *meta);
 mb_class_info_t *mb_objc_register_info(mb_class_t *cls);
 void mb_objc_register_info_ptr(mb_class_info_t *info);
 void mb_objc_info_add_method(mb_class_info_t *info, const char *name,
@@ -151,6 +156,8 @@ void mb_objc_destroy_object(void *obj);
 void mb_objc_dealloc_enqueue(void *obj);
 void mb_objc_set_dealloc_hook(void *obj, mb_class_t *cls, const mb_method_entry_t *m);
 void mb_objc_set_init_hook(void *obj, mb_class_t *cls, const mb_method_entry_t *m);
+void mb_objc_set_destruct_hook(void *obj, mb_method_entry_t *m);
+void mb_objc_schedule_destruct(void *obj);
 int mb_objc_selreg_rewrite_selrefs(void *img);
 const char *mb_objc_intern_sel(const char *s);
 int mb_objc_is_host_class(mb_class_t *cls);
@@ -174,6 +181,10 @@ int mb_objc_objc_sections(void *img,
                           uint64_t *protolist, uint64_t *protolist_count,
                           uint64_t *cstring, uint64_t *cstring_count);
 int mb_objc_attach_categories(void);
+int mb_objc_attach_categories_at(uint64_t addr, uint64_t count);
+int mb_objc_catlist(void *handle_or_img, void *local_img, uint64_t *addr,
+                    uint64_t *count);
+int mb_objc_selreg_rewrite_selrefs_at(uint64_t addr, uint64_t count);
 void mb_objc_collect_loads(void);
 int mb_objc_install_initialize_hook(void);
 int mb_objc_install_load_hook(mb_lookup_out_t *out);
@@ -227,6 +238,7 @@ mb_class_t *mb_foundation_nsexception_class(void);
 mb_class_t *mb_foundation_nserror_class(void);
 mb_class_t *mb_foundation_nsrunloop_class(void);
 mb_class_t *mb_foundation_nsthread_class(void);
+mb_class_t *mb_foundation_nsmutablestring_class(void);
 void *mb_objc_host_call1(void *imp, void *self, void *sel, uint64_t a2);
 void *mb_objc_host_call2(void *imp, void *self, void *sel, uint64_t a2, uint64_t a3);
 void *mb_objc_host_call3(void *imp, void *self, void *sel, uint64_t a2, uint64_t a3, uint64_t a4);
@@ -235,7 +247,74 @@ void mb_objc_host_call_void(void *imp, void *self, void *sel);
 void *mb_objc_get_args_snapshot(void);
 long mb_objc_refcount(void *obj);
 void *mb_objc_guest_alloc(size_t n);
+/* 1 when p lies in the guest bump arena (host free must skip it). */
+int mb_objc_guest_ptr(const void *p);
 void mb_objc_debug_dump(void);
+/* Retain an object whose refcount is still positive while mb_objc_lock()
+ * is held (used by objc_loadWeakRetained so a concurrent last release
+ * cannot free the object before the retain).  Returns NULL when the object
+ * is already at refcount 0; untracked objects (no slot) are returned as-is. */
+void *mb_objc_retain_locked(void *obj);
+
+/* Property synthesis and accessors (objc_properties.c).  Properties without
+ * a matching ivar are not synthesized (normal nil/0 lookup). */
+void mb_objc_property_synthesize(mb_class_info_t *info);
+void *mb_objc_copy_value(void *obj);
+void *class_getProperty(void *cls, const char *name);
+void *class_getClassProperty(void *cls, const char *name);
+void **class_copyPropertyList(void *cls, unsigned int *out_count);
+const char *property_getName(void *prop);
+const char *property_getAttributes(void *prop);
+void *objc_getProperty(void *self, void *sel, long offset, int atomic);
+void *objc_getProperty_nonatomic(void *self, void *sel, long offset);
+void *objc_getProperty_nonatomic_copy(void *self, void *sel, long offset);
+void objc_setProperty(void *self, void *sel, void *newValue, long offset,
+                      int atomic, int shouldCopy);
+void objc_setProperty_atomic(void *self, void *sel, void *newValue,
+                             long offset);
+void objc_setProperty_atomic_copy(void *self, void *sel, void *newValue,
+                                  long offset);
+void objc_setProperty_nonatomic(void *self, void *sel, void *newValue,
+                                long offset);
+void objc_setProperty_nonatomic_copy(void *self, void *sel, void *newValue,
+                                     long offset);
+
+/* Blocks (objc_blocks.c).  Guest copy/dispose helpers cannot be invoked
+ * from host C; _Block_copy moves __block byrefs and copies/references
+ * captured blocks and objects generically (documented gap for byref
+ * keep/destroy helpers). */
+void *mb_blocks_retain(void *block);
+void mb_blocks_object_cleanup(void *obj);
+
+/* Protocol registry count (objc_protocol.c). */
+long mb_objc_protocol_count(void);
+/* Register the protocol_list_t adopted by a class (objc_class_register.c). */
+int mb_objc_register_protocols(void *protolist);
+
+/* Image registration helper: the image passed to mb_objc_bootstrap. */
+void *mb_objc_bootstrap_image(void);
+
+/* Image registration helpers (objc_class_register.c). */
+int mb_objc_register_sections(uint64_t classlist, uint64_t classlist_count,
+                              uint64_t selrefs, uint64_t selrefs_count,
+                              uint64_t protolist, uint64_t protolist_count);
+int mb_objc_register_sections_full(uint64_t classlist,
+                                   uint64_t classlist_count,
+                                   uint64_t selrefs, uint64_t selrefs_count,
+                                   uint64_t protolist,
+                                   uint64_t protolist_count,
+                                   uint64_t catlist, uint64_t catlist_count);
+long mb_objc_class_count(void);
+int mb_objc_collect_loads_for(void *img);
+
+/* Stack-passed varargs source (objc_varargs.c): the caller SP published by
+ * the arm64.c do_branch weak hook for direct libSystem C calls (_NSLog). */
+uint64_t mb_objc_shim_call_sp(void);
+
+/* Unified stack-slot formatter (nsstring.c) and NSLog stack varargs. */
+char *mb_format_build_slots(const char *fmt, uint64_t sp, size_t *out_len);
+void *mb_nsstring_format_slots_owned(const char *fmt, uint64_t sp);
+uint64_t mb_nslog_va_shim(uint64_t fmt_u, uint64_t sp);
 
 /* Cross-file Foundation helpers */
 int mb_nsstring_is_obj(void *obj);
@@ -256,6 +335,8 @@ const mb_host_method_t *mb_nsobject_instance_methods(void);
 const mb_host_method_t *mb_nsobject_class_methods(void);
 const mb_host_method_t *mb_nsstring_instance_methods(void);
 const mb_host_method_t *mb_nsstring_class_methods(void);
+const mb_host_method_t *mb_nsmutablestring_instance_methods(void);
+const mb_host_method_t *mb_nsmutablestring_class_methods(void);
 const mb_host_method_t *mb_nsarray_instance_methods(void);
 const mb_host_method_t *mb_nsarray_class_methods(void);
 const mb_host_method_t *mb_nsmutablearray_instance_methods(void);

@@ -59,6 +59,15 @@ __attribute__((objc_root_class))
 @interface NSConstantString : NSString
 @end
 
+@interface NSMutableString : NSString
++ (instancetype)string;
++ (instancetype)stringWithString:(NSString *)str;
++ (instancetype)stringWithCapacity:(NSUInteger)capacity;
+- (void)appendString:(NSString *)str;
+- (void)appendFormat:(NSString *)format, ...;
+- (void)setString:(NSString *)str;
+@end
+
 @interface NSArray : NSObject
 + (instancetype)array;
 + (instancetype)arrayWithObject:(id)obj;
@@ -171,5 +180,93 @@ extern long mb_objc_live_object_count(void);
 extern long mb_objc_balance_error_count(void);
 extern long mb_objc_total_alloc_count(void);
 extern long mb_objc_total_free_count(void);
+
+/* Blocks (libclosure ABI): _Block_copy/_Block_release/_Block_object_* and
+ * the concrete block classes are resolved through the runtime symbol
+ * lookup, so no -lSystem is needed. */
+extern void *_Block_copy(const void *block);
+extern void _Block_release(const void *block);
+extern void *_Block_object_assign(void *dest, const void *obj, int flags);
+extern void _Block_object_dispose(const void *obj, int flags);
+extern void *Block_copy(const void *block);
+extern void Block_release(const void *block);
+extern void *objc_retainBlock(void *block);
+extern void *objc_getClass(const char *name);
+extern void *objc_retain(void *obj);
+extern void objc_release(void *obj);
+extern void objc_storeWeak(void **location, void *obj);
+extern void *objc_loadWeakRetained(void **location);
+extern void objc_destroyWeak(void **location);
+
+/* @property runtime entry points and introspection. */
+extern void *objc_getProperty(void *self, void *sel, long offset, int atomic);
+extern void *objc_getProperty_nonatomic(void *self, void *sel, long offset);
+extern void objc_setProperty(void *self, void *sel, void *newValue,
+                             long offset, int atomic, int shouldCopy);
+extern void objc_setProperty_atomic(void *self, void *sel, void *newValue,
+                                    long offset);
+extern void objc_setProperty_atomic_copy(void *self, void *sel,
+                                         void *newValue, long offset);
+extern void objc_setProperty_nonatomic(void *self, void *sel, void *newValue,
+                                       long offset);
+extern void objc_setProperty_nonatomic_copy(void *self, void *sel,
+                                            void *newValue, long offset);
+extern void *class_getProperty(Class cls, const char *name);
+extern void *class_getClassProperty(Class cls, const char *name);
+extern void **class_copyPropertyList(Class cls, unsigned int *outCount);
+extern const char *property_getName(void *prop);
+extern const char *property_getAttributes(void *prop);
+extern void free(void *ptr);
+extern void *memcpy(void *dst, const void *src, unsigned long n);
+
+/* Associated objects. */
+enum {
+    MB_ASSOC_ASSIGN = 0,
+    MB_ASSOC_RETAIN_NONATOMIC = 1,
+    MB_ASSOC_COPY_NONATOMIC = 3,
+    MB_ASSOC_RETAIN = 0x301,
+    MB_ASSOC_COPY = 0x303
+};
+extern void objc_setAssociatedObject(void *object, const void *key,
+                                     void *value, int policy);
+extern void *objc_getAssociatedObject(void *object, const void *key);
+extern void objc_removeAssociatedObjects(void *object);
+
+/* Protocols as runtime types. */
+extern void *objc_getProtocol(const char *name);
+extern const char *protocol_getName(void *proto);
+extern int protocol_conformsToProtocol(void *proto, void *other);
+extern int protocol_isEqual(void *proto, void *other);
+extern int class_conformsToProtocol(Class cls, void *proto);
+extern int object_conformsToProtocol(void *obj, void *proto);
+typedef struct { void *name; const char *types; } MBMethodDesc;
+extern MBMethodDesc protocol_getMethodDescription(void *proto, void *sel,
+                                                  int isRequired,
+                                                  int isInstance);
+
+/* Image registration + runtime counters. */
+extern int mb_objc_register_image(void *handle_or_img);
+extern int mb_objc_register_sections(unsigned long classlist,
+                                     unsigned long classlist_count,
+                                     unsigned long selrefs,
+                                     unsigned long selrefs_count,
+                                     unsigned long protolist,
+                                     unsigned long protolist_count);
+extern long mb_objc_class_count(void);
+extern long mb_objc_protocol_count(void);
+
+/* Guest pthreads (agent A's Darwin pthread shims). */
+typedef void *pthread_t;
+extern int pthread_create(pthread_t *thread, const void *attr,
+                          void *(*start)(void *), void *arg);
+extern int pthread_join(pthread_t thread, void **retval);
+typedef struct { unsigned long long o[8]; } pthread_mutex_t;
+typedef struct { unsigned long long o[6]; } pthread_cond_t;
+extern int pthread_mutex_init(pthread_mutex_t *m, const void *attr);
+extern int pthread_mutex_lock(pthread_mutex_t *m);
+extern int pthread_mutex_unlock(pthread_mutex_t *m);
+extern int pthread_cond_init(pthread_cond_t *c, const void *attr);
+extern int pthread_cond_wait(pthread_cond_t *c, pthread_mutex_t *m);
+extern int pthread_cond_broadcast(pthread_cond_t *c);
 
 #endif
