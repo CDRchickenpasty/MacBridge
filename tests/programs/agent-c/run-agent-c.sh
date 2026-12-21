@@ -44,14 +44,17 @@ JITSUM="$TMP/jitsum.txt"
 
 # Failure diagnostics are accumulated and printed at the very end so the
 # whole per-test result set stays visible in the tail of CI logs.
+# Every loader run is wrapped in a timeout so a hung guest program (sync /
+# +initialize / weak stress) reports rc=124 instead of stalling CI.
+RUN_TIMEOUT="${MB_TEST_TIMEOUT:-60}"
 debug_dump() {
   local name=$1 bin=$2 show_interp=${3:-1} want_jit=${4:-0}
   local dbg="" out_tail=""
   if [[ $show_interp == 1 ]]; then
-    dbg=$(MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$bin" 2>&1 |
+    dbg=$(MB_OBJC_DEBUG=1 MB_JIT=0 timeout "$RUN_TIMEOUT" "$LOADER" "$bin" 2>&1 |
           grep -E 'objc: send|objc: super2|objc: methods|objc: load|objc: category|objcdbg|nslogdbg|nsstrdbg|nsfmtdbg|faulting|unimplemented|mb-loader: arm64' |
           tail -n 30)
-    out_tail=$(MB_JIT=0 "$LOADER" "$bin" 2>&1 | tail -2)
+    out_tail=$(MB_JIT=0 timeout "$RUN_TIMEOUT" "$LOADER" "$bin" 2>&1 | tail -2)
   fi
   if [[ -n "$dbg" ]]; then
     {
@@ -73,7 +76,7 @@ debug_dump() {
   if [[ ${JIT_DBG_SHOWN:-0} == 0 && $want_jit == 1 ]]; then
     JIT_DBG_SHOWN=1
     local tr lastpc
-    tr=$(MB_JIT=1 MB_TRACE=1 "$LOADER" "$bin" 2>&1 | tail -6 || true)
+    tr=$(MB_JIT=1 MB_TRACE=1 timeout "$RUN_TIMEOUT" "$LOADER" "$bin" 2>&1 | tail -6 || true)
     {
       echo "--- JIT trace tail ($name) ---"
       printf '%s\n' "$tr"
@@ -124,8 +127,8 @@ check_test() {
     return
   fi
   local out0 rc0 out1 rc1
-  out0=$(MB_JIT=0 "$LOADER" "$bin" 2>&1); rc0=$?
-  out1=$(env -u MB_NO_JIT MB_JIT=1 "$LOADER" "$bin" 2>&1); rc1=$?
+  out0=$(MB_JIT=0 timeout "$RUN_TIMEOUT" "$LOADER" "$bin" 2>&1); rc0=$?
+  out1=$(env -u MB_NO_JIT MB_JIT=1 timeout "$RUN_TIMEOUT" "$LOADER" "$bin" 2>&1); rc1=$?
   local eq=no mk=no
   [[ "$out0" == "$out1" ]] && eq=yes
   [[ "$out0" == *"$marker"* ]] && mk=yes

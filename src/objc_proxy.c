@@ -26,6 +26,7 @@ typedef uint64_t u64;
 static mb_class_t *g_nsproxy;
 
 static u64 px_dealloc(ARGS6) { UNUSED6; return 0; }
+static u64 px_init(ARGS6) { UNUSED6; return self; }
 static u64 px_description(ARGS6) {
     UNUSED6;
     return U(mb_objc_object_description(P(self)));
@@ -156,6 +157,7 @@ static u64 px_class_conformsToProtocol(ARGS6) {
 static const mb_host_method_t *proxy_instance_methods(void) {
     static const mb_host_method_t m[] = {
         {"dealloc", "v16@0:8", (void *)px_dealloc},
+        {"init", "@16@0:8", (void *)px_init},
         {"description", "@16@0:8", (void *)px_description},
         {"debugDescription", "@16@0:8", (void *)px_description},
         {"hash", "Q16@0:8", (void *)px_hash},
