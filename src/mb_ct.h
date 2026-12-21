@@ -17,6 +17,12 @@
 #ifndef MB_CT_H
 #define MB_CT_H
 
+/* CT implementation files need CGFont's private struct from mb_cg.h. */
+#ifdef MB_CT_IMPL
+#  ifndef MB_CG_IMPL
+#    define MB_CG_IMPL 1
+#  endif
+#endif
 #include "mb_cg.h"
 
 #ifdef __cplusplus

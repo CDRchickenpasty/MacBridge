@@ -89,7 +89,6 @@ void CGContextDrawImage(CGContextRef ctx, const CGRect *rect,
     int ix0, ix1, iy0, iy1;
     if (!image_pixel_range(ctx, x0, y0, x0 + w, y0 + h,
                            &ix0, &ix1, &iy0, &iy1)) return;
-    double x1 = x0 + w;
     double y1 = y0 + h;
     for (int y = iy0; y <= iy1; y++) {
         double yc = (double)ctx->height - (double)y - 0.5;
