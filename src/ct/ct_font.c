@@ -318,8 +318,8 @@ static double real_size(const CGFloat *size) {
 
 static CTFontRef make_real_font(struct mb_ct_ttf *ttf, double pts) {
     if (!ttf) return NULL;
-    CGFontRef base = mb_ct_cgfont_create_with_ttf(
-        ttf->family[0] ? ttf->family : "real", mb_ct_ttf_retain(ttf));
+    CGFontRef base = mb_ct_cgfont_create_with_ttf("real",
+                                                  mb_ct_ttf_retain(ttf));
     if (!base) return NULL;
     struct mb_ct_font *font = (struct mb_ct_font *)calloc(1, sizeof(*font));
     if (!font) {
