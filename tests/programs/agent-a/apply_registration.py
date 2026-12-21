@@ -367,8 +367,11 @@ def main():
     F("dyld_stub_binder", mb_darwin_dyld_stub_binder),
 };
 """
-    replace_once(
+    ensure_once(
         p("src", "shims.c"),
+        ('F("_pthread_create", mb_darwin_pthread_create)',
+         'F("_mach_msg", mb_darwin_mach_msg)',
+         'F("dyld_stub_binder", mb_darwin_dyld_stub_binder)'),
         '    /* stack protector */\n'
         '    F("___stack_chk_fail", shim_stack_chk_fail),\n};\n',
         shim_entries,
