@@ -362,6 +362,14 @@ scale 2); the present hook contract passed install/get/invoke/clear on
 the host.  No failures or skips are hidden: the gate requires exact
 `0` failed and `0` skipped.
 
+Final validation on code commit `8ae476a` (run
+https://github.com/CDRchickenpasty/MacBridge/actions/runs/50712823614,
+job 156487055356): **success**.  That run adds a gcc + clang `-Werror`
+build step before the same suite; both compilers are warning-clean, the
+branch suite again reports 174/0/0 and 61 comparisons, and the
+fresh-base check passes.  (The doc-only commit after it does not change
+code or registration.)
+
 ## 8. Known gaps
 
 - No anti-aliasing/subpixel coverage; no clipping paths, CTM/affine
