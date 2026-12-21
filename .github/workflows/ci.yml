@@ -121,10 +121,11 @@ jobs:
           bash tests/run.sh 2>&1 | tee clang-program-tests.log
           awk '/^Passed:/ { complete = ($2 >= 157 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log
           test "$(grep -c 'PASS.*JIT differential' clang-program-tests.log)" -eq 53
-      - name: Registration scripts on a fresh main tree (folded 156/53)
+      - name: Registration scripts on pinned base 1f30019 (folded 156/53)
         run: |
           set -euo pipefail
-          git fetch --depth=1 origin main
+          base=1f300193d91ea7d16515227dbd6fb04721cdf23d
+          git fetch --no-tags --depth=1 origin "$base"
           rm -rf /tmp/mb-fresh && mkdir -p /tmp/mb-fresh
           git archive FETCH_HEAD | tar -x -C /tmp/mb-fresh
           cp tests/programs/agent-b/apply_registration.py /tmp/mb-fresh/tests/programs/agent-b/
