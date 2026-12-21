@@ -40,6 +40,7 @@ static void *it_worker(void *arg) {
 
 int it_main(void) {
     int ok = 1, fail = 0;
+#define FAIL(n) do { ok = 0; if (!fail) fail = (n); } while (0)
     @autoreleasepool {
         g_init_count = 0;
         g_init_done = 0;

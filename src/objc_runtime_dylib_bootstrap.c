@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "objc_internal.h"
+#include "mb_objc_bridge.h"
 
 /* Static data symbols referenced by clang-emitted class metadata. */
 static uint64_t g_objc_empty_cache[2];
@@ -169,6 +170,11 @@ static void *mb_lookup_core(const char *name) {
         S("_class_getInstanceVariable", class_getInstanceVariable),
         S("_object_getIvar", object_getIvar),
         S("_object_setIvar", object_setIvar),
+        /* Wave 3 bridging surface (mb_objc_bridge.h) */
+        S("_mb_objc_bridge_get_type_id", mb_objc_bridge_get_type_id),
+        S("_mb_objc_bridge_is_cf", mb_objc_bridge_is_cf),
+        S("_mb_objc_bridge_ns_to_cf", mb_objc_bridge_ns_to_cf),
+        S("_mb_objc_bridge_cf_to_ns", mb_objc_bridge_cf_to_ns),
         /* Foundation C entry points */
         S("_NSLog", mb_nslog_shim),
         S("_mb_nslog_va_shim", mb_nslog_va_shim),

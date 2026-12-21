@@ -40,6 +40,7 @@ static void *sy_worker(void *arg) {
 
 int sy_main(void) {
     int ok = 1, fail = 0;
+#define FAIL(n) do { ok = 0; if (!fail) fail = (n); } while (0)
     @autoreleasepool {
         SyncCounter *c = [[SyncCounter alloc] init];
         g_counter = c;

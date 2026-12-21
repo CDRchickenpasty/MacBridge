@@ -392,7 +392,8 @@ static uint64_t mb_objc_struct_get_slot(uint64_t self, uint64_t sel,
 
 /* Guest trampoline returning a 16-byte composite in x0/x1:
  *   stp x29,x30,[sp,#-16]!
- *   ldr x16, [pc, #0x100]   ; host helper address stored at page+0x100
+ *   ldr x16, [pc, #0xfc]    ; host helper address stored at page+0x100
+ *                           ; (the ldr is at page+4, so pc+0xfc = page+0x100)
  *   blr x16                 ; x0 = result slot pointer (guest arena)
  *   mov x9, x0
  *   ldr x1, [x9, #8]
@@ -402,7 +403,7 @@ static uint64_t mb_objc_struct_get_slot(uint64_t self, uint64_t sel,
  */
 static const uint32_t g_struct_get_code[] = {
     0xA9BF7BFDu, /* stp x29, x30, [sp, #-16]! */
-    0x58000810u, /* ldr x16, [pc, #0x100] */
+    0x580007F0u, /* ldr x16, [pc, #0xfc] -> literal at page+0x100 */
     0xD63F0200u, /* blr x16 */
     0xAA0003E9u, /* mov x9, x0 */
     0xF9400521u, /* ldr x1, [x9, #8] */

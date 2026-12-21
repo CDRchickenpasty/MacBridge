@@ -414,7 +414,8 @@ static u64 mb_kvo_setter(ARGS6) {
     n = 0;
     mb_kvo_copy_for(obj, key, 0, list, &n);
     for (int i = 0; i < n; i++) {
-        if (list[i].options & MBKeyValueObservingOptionPrior) continue;
+        /* The Prior option adds a prior notification; the did-change
+         * notification is still delivered to the same observer. */
         void *chg = mb_kvo_make_change(obj, key, list[i].options, 0, oldv, newv);
         mb_kvo_deliver(&list[i], obj, chg);
     }

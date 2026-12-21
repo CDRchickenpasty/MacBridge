@@ -424,8 +424,8 @@ int mb_objc_kvc_set(void *obj, const char *key, void *value) {
             }
         }
     }
-    mb_kvc_send_undefined(obj, "setValue:forUndefinedKey:",
-                          P(mb_nsstring_from_cstr(key)), value);
+    mb_kvc_send_undefined(obj, "setValue:forUndefinedKey:", value,
+                          P(mb_nsstring_from_cstr(key)));
     return 1;
 }
 

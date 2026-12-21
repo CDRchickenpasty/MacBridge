@@ -35,6 +35,7 @@ static void *ws_worker(void *arg) {
 
 int ws_main(void) {
     int ok = 1, fail = 0;
+#define FAIL(n) do { ok = 0; if (!fail) fail = (n); } while (0)
     @autoreleasepool {
         for (int i = 0; i < 3; i++) {
             g_slot[i] = 0;

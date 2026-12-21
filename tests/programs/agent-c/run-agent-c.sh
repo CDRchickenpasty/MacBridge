@@ -216,6 +216,10 @@ echo "===== agent-c JIT trace (first JIT-only failure) ====="
 cat "$JITSUM"
 echo "===== end JIT trace ====="
 echo
+echo "===== agent-c failure summary ====="
+cat "$SUMMARY"
+echo "===== end summary ====="
+echo
 echo "===== agent-c results ====="
 cat "$RESULTS"
 echo "===== end results ====="
