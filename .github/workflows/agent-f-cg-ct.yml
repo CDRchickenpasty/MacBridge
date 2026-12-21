@@ -53,7 +53,8 @@ jobs:
       - name: Fresh-base registration check (045fc0d)
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin 045fc0d
+          base=045fc0d3d086505faef8bf8e0d392fcbae0868bc
+          git fetch --no-tags --depth=1 origin "$base"
           rm -rf /tmp/mb-fresh && mkdir -p /tmp/mb-fresh
           git archive FETCH_HEAD | tar -x -C /tmp/mb-fresh
           cp -R tests/programs/agent-f /tmp/mb-fresh/tests/programs/
