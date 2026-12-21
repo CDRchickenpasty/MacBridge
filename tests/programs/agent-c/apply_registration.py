@@ -626,9 +626,8 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
 """
     replace_once(
         p("CHANGELOG.md"),
-        "## 0.3.6 (in development)\n\n- objc: from-scratch Objective-C runtime",
-        "## 0.3.6 (in development)\n\n" + gaps_changelog +
-        "- objc: from-scratch Objective-C runtime",
+        "## 0.3.6 (in development)\n\n",
+        "## 0.3.6 (in development)\n\n" + gaps_changelog,
         "CHANGELOG.md agent C language gaps entry",
     )
     replace_once(
