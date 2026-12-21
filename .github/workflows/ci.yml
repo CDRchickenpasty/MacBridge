@@ -130,6 +130,7 @@ jobs:
           git archive FETCH_HEAD | tar -x -C /tmp/mb-fresh
           cp tests/programs/agent-b/apply_registration.py /tmp/mb-fresh/tests/programs/agent-b/
           cp tests/programs/agent-b/run-agent-b.sh /tmp/mb-fresh/tests/programs/agent-b/
+          cp tests/programs/agent-d/apply_registration.py /tmp/mb-fresh/tests/programs/agent-d/
           cd /tmp/mb-fresh
           for a in a b c d; do
             script="tests/programs/agent-$a/apply_registration.py"
