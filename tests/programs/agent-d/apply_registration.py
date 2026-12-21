@@ -316,10 +316,24 @@ def main():
         'echo\n'
         'echo "Passed: $PASS  Failed: $FAIL  Skipped: $SKIP"\n'
     )
-    replace_once(
+    def insert_once(path, marker, anchor, block, label):
+        text = read_text(path)
+        if marker in text:
+            print(f"ok {path}: {label} (already applied)")
+            return
+        count = text.count(anchor)
+        if count != 1:
+            raise SystemExit(
+                f"{path}: anchor for {label} found {count} times "
+                "(neither old nor new state matches)"
+            )
+        write_text(path, text.replace(anchor, block + anchor, 1))
+        print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+    insert_once(
         p("tests", "run.sh"),
+        "# ---- AppKit GUI app bundle (X11 + Xvfb; MB_APPKIT_TESTS=1 in CI)",
         run_summary_anchor,
-        appkit_block + run_summary_anchor,
+        appkit_block,
         "tests/run.sh AppKit/Xvfb block",
     )
 
@@ -432,10 +446,11 @@ def main():
   fi
 
 """
-    replace_once(
+    insert_once(
         p("tests", "run.sh"),
+        "# ---- agent D ObjC dispatch tests + ObjCApp (X11 + Xvfb)",
         run_summary_anchor,
-        objc_block + run_summary_anchor,
+        objc_block,
         "tests/run.sh agent-d ObjC block",
     )
 

@@ -39,6 +39,7 @@ jobs:
             echo "REG check-before would=$(grep -c 'would patch' check-before.log || true) already=$(grep -c 'already applied' check-before.log || true)"
             echo "REG apply patched=$(grep -c '^patched' apply.log || true) already=$(grep -c 'already applied' apply.log || true)"
             echo "REG check-after already=$(grep -c 'already applied' check-after.log || true) would=$(grep -c 'would patch' check-after.log || true)"
+            echo "REG check-after would lines:"; grep 'would patch' check-after.log || true
             echo "MAKEFILE SRCS:"; grep -n '^SRCS :=' Makefile
             echo "MAKEFILE HDRS:"; grep -n '^HDRS :=' Makefile
             echo "RUNSH sources:"; grep -n 'src/main.c" -lm' tests/run.sh
@@ -47,6 +48,7 @@ jobs:
       - name: Build with -Werror and run tests under Xvfb
         run: |
           set -uo pipefail
+          set +e
           cd /tmp/tree
           make clean >/dev/null 2>&1 || true
           make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter" > /tmp/make.log 2>&1
