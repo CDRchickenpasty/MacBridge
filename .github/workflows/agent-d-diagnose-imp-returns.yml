@@ -58,6 +58,7 @@ jobs:
             [ -f /tmp/ov-b/src/mb_dyld.h ] && cp /tmp/ov-b/src/mb_dyld.h "$dest/src/"
             rm -rf "$dest/tests/programs/agent-b" && cp -R /tmp/ov-b/tests/programs/agent-b "$dest/tests/programs/"
             cp /tmp/ov-c/src/objc_*.c /tmp/ov-c/src/objc_*.h "$dest/src/" 2>/dev/null || true
+            cp /tmp/ov-c/src/mb_objc*.h /tmp/ov-c/src/mb_blocks.h "$dest/src/" 2>/dev/null || true
             [ -f /tmp/ov-c/src/mb_objc.h ] && cp /tmp/ov-c/src/mb_objc.h "$dest/src/"
             cp -R /tmp/ov-c/src/foundation/. "$dest/src/foundation/"
             rm -rf "$dest/tests/programs/agent-c" && cp -R /tmp/ov-c/tests/programs/agent-c "$dest/tests/programs/"
