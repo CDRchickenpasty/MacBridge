@@ -71,6 +71,9 @@ jobs:
         run: |
           set -o pipefail
           bash tests/programs/agent-c/inventory.sh > inventory.log 2>&1 || true
+      - name: Inventory digest (head)
+        if: always()
+        run: head -n 120 inventory.log
       - name: Inventory digest (tail)
         if: always()
         run: tail -n 110 inventory.log
