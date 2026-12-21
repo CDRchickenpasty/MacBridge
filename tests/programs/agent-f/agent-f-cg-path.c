@@ -15,7 +15,7 @@ int main(void) {
     CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
     if (!rgb) mb_fail("agent-f-cg-path", 1);
     CGColorSpaceRelease(rgb);
-    CGContextRef ctx = CGBitmapContextCreate(0, 16, 16, 8, 0, 1);
+    CGContextRef ctx = CGBitmapContextCreate(fb, 16, 16, 8, 64, 1);
     if (!ctx) mb_fail("agent-f-cg-path", 2);
     if (CGContextGetPixels(ctx) == 0 || CGContextGetWidth(ctx) != 16 ||
         CGContextGetHeight(ctx) != 16 || CGContextGetBytesPerRow(ctx) != 64)

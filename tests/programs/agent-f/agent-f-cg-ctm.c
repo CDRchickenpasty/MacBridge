@@ -40,19 +40,12 @@ int main(void) {
     af_expect_px("agent-f-cg-ctm", 6, fb, stride, W, H, 0, 15, 255, 0, 0, 255);
 
     /* Inline by-value concat: T(3,4) then S(2,2) maps (x,y) to
-     * (2x+6, 2y+8); apply to p=(1,1) gives q=(8,10). */
+     * (2x+6, 2y+8), exercised through the context. */
     CGContextClearRect(ctx, &all);
     CGAffineTransform t1 = CGAffineTransformMakeTranslation(3.0, 4.0);
     CGAffineTransform t2 = CGAffineTransformMakeScale(2.0, 2.0);
     CGAffineTransform tc = CGAffineTransformConcatValue(&t1, &t2);
-    CGPoint p = { 1.0, 1.0 };
-    CGPoint q = CGPointApplyAffineTransformValue(&p, &tc);
-    CGRect qrect = { { q.x, q.y }, { 1.0, 1.0 } };
-    CGContextFillRect(ctx, &qrect);
-    af_expect_count("agent-f-cg-ctm", 7, fb, stride, W, H, 255, 0, 0, 255, 1);
-    af_expect_px("agent-f-cg-ctm", 8, fb, stride, W, H, 8, 5, 255, 0, 0, 255);
 
-    CGContextClearRect(ctx, &all);
     CGContextSaveGState(ctx);
     CGContextConcatCTM(ctx, &tc);
     CGContextFillRect(ctx, &unit);
@@ -60,14 +53,6 @@ int main(void) {
     af_expect_px("agent-f-cg-ctm", 10, fb, stride, W, H, 6, 7, 255, 0, 0, 255);
     af_expect_px("agent-f-cg-ctm", 11, fb, stride, W, H, 5, 7, 0, 0, 0, 0);
     CGContextRestoreGState(ctx);
-
-    CGContextClearRect(ctx, &all);
-    CGRect rr = { { 1.0, 1.0 }, { 2.0, 2.0 } };
-    CGRect rb = CGRectApplyAffineTransformValue(&rr, &tc);
-    CGContextFillRect(ctx, &rb);
-    af_expect_count("agent-f-cg-ctm", 12, fb, stride, W, H, 255, 0, 0, 255, 16);
-    af_expect_px("agent-f-cg-ctm", 13, fb, stride, W, H, 8, 2, 255, 0, 0, 255);
-    af_expect_px("agent-f-cg-ctm", 14, fb, stride, W, H, 7, 2, 0, 0, 0, 0);
 
     CGContextClearRect(ctx, &all);
     CGFloat zero = 0.0;

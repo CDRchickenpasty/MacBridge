@@ -623,6 +623,17 @@ static void test_ctm_and_state(void) {
     CGContextSetRGBFillColor(ctx, &red);
     CGContextFillRect(ctx, &(CGRect){ { 12, 12 }, { 2, 2 } });
     CHECK(px_eq(fb, 64, 16, 16, 12, 2, 255, 0, 0, 255), "alpha restored");
+    CGAffineTransform ha = CGAffineTransformMakeTranslation(3.0, 4.0);
+    CGAffineTransform hb = CGAffineTransformMakeScale(2.0, 2.0);
+    CGAffineTransform hc = CGAffineTransformConcatValue(&ha, &hb);
+    CGPoint hp = { 1.0, 1.0 };
+    CGPoint hq = CGPointApplyAffineTransformValue(&hp, &hc);
+    CHECK(hq.x == 8.0 && hq.y == 10.0, "inline point apply");
+    CGRect hr = { { 1.0, 1.0 }, { 2.0, 2.0 } };
+    CGRect hrb = CGRectApplyAffineTransformValue(&hr, &hc);
+    CHECK(hrb.origin.x == 8.0 && hrb.origin.y == 10.0 &&
+          hrb.size.width == 4.0 && hrb.size.height == 4.0,
+          "inline rect apply");
     CGContextRelease(ctx);
 }
 

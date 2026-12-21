@@ -43,29 +43,6 @@ int main(void) {
                  3, 8, 0, 0, 0, 0);
     CGContextRestoreGState(ctx);
 
-    /* Point helper: p=(1,1) -> q=(6,8); fill a 1x1 rect at q. */
-    CGContextClearRect(ctx, &all);
-    CGPoint p = { 1.0, 1.0 };
-    CGPoint q = CGPointApplyAffineTransformValue(&p, &tc);
-    CGRect qrect = { { q.x, q.y }, { 1.0, 1.0 } };
-    CGContextFillRect(ctx, &qrect);
-    af_expect_count("agent-f-cg-byvalue", 7, fb, stride, W, H,
-                    255, 0, 0, 255, 1);
-    af_expect_px("agent-f-cg-byvalue", 8, fb, stride, W, H,
-                 6, 7, 255, 0, 0, 255);
-
-    /* Rect helper: {1,1,2,2} -> origin (6,8), size (4,4). */
-    CGContextClearRect(ctx, &all);
-    CGRect r = { { 1.0, 1.0 }, { 2.0, 2.0 } };
-    CGRect rb = CGRectApplyAffineTransformValue(&r, &tc);
-    CGContextFillRect(ctx, &rb);
-    af_expect_count("agent-f-cg-byvalue", 9, fb, stride, W, H,
-                    255, 0, 0, 255, 16);
-    af_expect_px("agent-f-cg-byvalue", 10, fb, stride, W, H,
-                 6, 4, 255, 0, 0, 255);
-    af_expect_px("agent-f-cg-byvalue", 11, fb, stride, W, H,
-                 5, 4, 0, 0, 0, 0);
-
     /* Make helper: (3,4) scale + (5,6) translation -> 3x4 at x 5..8. */
     CGContextClearRect(ctx, &all);
     CGAffineTransform make = CGAffineTransformMake(3.0, 0.0, 0.0, 4.0,
