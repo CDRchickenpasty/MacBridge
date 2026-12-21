@@ -421,22 +421,6 @@ static int xml_trim_range(const char *s, size_t n, size_t *a, size_t *b) {
     return j > i;
 }
 
-static char *xml_trim_copy(const char *s, size_t n, size_t *out_len) {
-    size_t a = 0, b = 0;
-    if (!xml_trim_range(s, n, &a, &b)) {
-        char *e = (char *)malloc(1);
-        if (e) e[0] = '\0';
-        if (out_len) *out_len = 0;
-        return e;
-    }
-    char *r = (char *)malloc(b - a + 1);
-    if (!r) return NULL;
-    memcpy(r, s + a, b - a);
-    r[b - a] = '\0';
-    if (out_len) *out_len = b - a;
-    return r;
-}
-
 /* ------------------------------------------------------------ base64 */
 
 static int b64_value(int c) {
