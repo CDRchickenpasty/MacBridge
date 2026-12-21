@@ -65,6 +65,36 @@ jobs:
         run: |
           set -o pipefail
           bash tests/run.sh 2>&1 | tee loader-tests.log
+      - name: Validate agent C script on A-E overlay scratch copy
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          git fetch --no-tags --depth=1 origin feat/agent-a-jit-threads
+          rm -rf /tmp/mb-overlay && mkdir -p /tmp/mb-overlay
+          git archive HEAD | tar -x -C /tmp/mb-overlay
+          git show FETCH_HEAD:src/arm64.c > /tmp/mb-overlay/src/arm64.c
+          cd /tmp/mb-overlay
+          python3 tests/programs/agent-c/apply_registration.py --check . > "$GITHUB_WORKSPACE/overlay-check.log" 2>&1
+          echo "overlay --check rc=$?"
+          cat "$GITHUB_WORKSPACE/overlay-check.log"
+          python3 tests/programs/agent-c/apply_registration.py . > "$GITHUB_WORKSPACE/overlay-apply.log" 2>&1
+          echo "overlay apply rc=$?"
+          cat "$GITHUB_WORKSPACE/overlay-apply.log"
+          python3 tests/programs/agent-c/apply_registration.py --check . > "$GITHUB_WORKSPACE/overlay-recheck.log" 2>&1
+          echo "overlay recheck rc=$?"
+          cat "$GITHUB_WORKSPACE/overlay-recheck.log"
+          echo "overlay mb_shim_enter anchors: $(grep -c 'mb_shim_enter(c->sp);' src/arm64.c)"
+          make clean >/dev/null 2>&1 || true
+          if make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter" > "$GITHUB_WORKSPACE/overlay-build.log" 2>&1; then
+            echo "overlay build OK"
+          else
+            echo "overlay build FAILED"
+            tail -n 20 "$GITHUB_WORKSPACE/overlay-build.log"
+          fi
+          bash tests/programs/agent-c/run-agent-c.sh > "$GITHUB_WORKSPACE/overlay-objc.log" 2>&1 || true
+          grep -E '^(agent-c: Passed|RESULT )' "$GITHUB_WORKSPACE/overlay-objc.log" | tail -n 22 || true
+        continue-on-error: true
       - name: T1 clang emission inventory
         if: always()
         shell: bash
@@ -87,6 +117,7 @@ jobs:
             objc-tests.log
             loader-tests.log
             reg-*.log
+            overlay-*.log
           if-no-files-found: ignore
           retention-days: 14
       - name: ObjC suite diagnostics and summaries
@@ -99,4 +130,15 @@ jobs:
           grep -E "(Passed: [0-9]+|^FAIL: |^FAIL )" loader-tests.log 2>/dev/null | tail -20 || true
           echo "===== build errors ====="
           grep -n -E "error:|FAIL: build|fatal error" objc-tests.log 2>/dev/null | head -20 || true
+          echo "===== registration check output ====="
+          cat reg-c-check.log 2>/dev/null || true
+          echo "===== registration recheck output ====="
+          cat reg-c-recheck.log 2>/dev/null || true
+          echo "===== registration apply2 output ====="
+          cat reg-c-apply2.log 2>/dev/null || true
+          echo "===== overlay validation ====="
+          cat overlay-check.log overlay-recheck.log 2>/dev/null | tail -n 40 || true
+          grep -E '^(agent-c: Passed|RESULT )' overlay-objc.log 2>/dev/null | tail -n 22 || true
+          echo "===== overlay build ====="
+          tail -n 5 overlay-build.log 2>/dev/null || true
           exit 0

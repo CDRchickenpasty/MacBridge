@@ -355,9 +355,9 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
   during class registration from `property_list_t` into the class info
   (`objc_properties.c`), keyed by (class, selector).  The ivar is located
   through `V<ivar>` or the default `_<name>`; without an ivar the property
-  is not synthesized (normal nil/0 lookup).  Struct/union properties are
-  not synthesized.  ARC `.cxx_destruct` runs from the dealloc hook before
-  the object is destroyed, releasing strong/weak ivars.
+  is not synthesized (normal nil/0 lookup).  Struct/union/array/vector
+  properties are not synthesized.  ARC `.cxx_destruct` runs from the
+  dealloc hook before the object is destroyed, releasing strong/weak ivars.
 - Blocks (`objc_blocks.c`): `NSConcreteStackBlock` /
   `NSConcreteMallocBlock` / `NSConcreteGlobalBlock` host classes (NSObject
   roots), `_Block_copy`/`_Block_release` and
@@ -400,6 +400,11 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
   `objc_loadWeakRetained` retains under the lock
   (`mb_objc_retain_locked`) so a concurrent last release cannot free the
   object first.
+- Arena-bounded buffers: objects and guest-visible buffers (strings, NSData
+  bytes, ivar storage, `class_copyPropertyList` arrays) are bump-allocated
+  from the runtime guest arena; arena slots are not reclaimed until process
+  exit, and the registration script's `shim_free` hook skips arena pointers
+  so host `free` is never called on them.
 
 """
     replace_once_marker(
@@ -491,7 +496,7 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
 | Associated objects | CI-tested | retain/copy/assign policies, dropped on object destroy, mutex-serialised |
 | `mb_objc_register_image(handle_or_img)` | CI-tested | NULL = main image; idempotent per image/handle/classlist; strict per-handle section reads; protocols -> selrefs -> classes -> categories -> queued `+load` |
 | Thread-safe weak references | CI-tested | weak/refcount tables under the `mb_thread.h` mutex; `objc_loadWeakRetained` retains under the lock; concurrent release/load/store/destroy test |
-| Documented gaps | explicit | guest block copy/dispose helper invocation and byref keep/destroy helpers, guest `copy` IMPs under COPY policy (retain fallback), `protocol_getMethodDescription` types word (single-x0 shim return), struct/union `@property` synthesis, `@throw` unwinding (DC-E1 c) |
+| Documented gaps | explicit | guest block copy/dispose helper invocation and byref keep/destroy helpers, guest `copy` IMPs under COPY policy (retain fallback), `protocol_getMethodDescription` types word (single-x0 shim return), struct/union/array/vector `@property` synthesis, arena-bounded buffers (bump arena slots not reclaimed until process exit; `shim_free` skips them), `@throw` unwinding (DC-E1 c) |
 """
     replace_once_marker(
         p("COMPATIBILITY.md"),
@@ -573,8 +578,10 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
         "| Documented gaps | explicit | guest block copy/dispose helper "
         "invocation and byref keep/destroy helpers, guest `copy` IMPs under "
         "COPY policy (retain fallback), `protocol_getMethodDescription` types "
-        "word (single-x0 shim return), struct/union `@property` synthesis, "
-        "`@throw` unwinding (DC-E1 c) |\n",
+        "word (single-x0 shim return), struct/union/array/vector `@property` "
+        "synthesis, arena-bounded buffers (bump arena slots not reclaimed "
+        "until process exit; `shim_free` skips them), `@throw` unwinding "
+        "(DC-E1 c) |\n",
         "COMPATIBILITY.md old missing row replacement",
     )
 
@@ -639,6 +646,12 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
   `agent-c-blocks`, `agent-c-protocols`, `agent-c-assoc`, `agent-c-varargs`,
   `agent-c-mutable-string`, `agent-c-weak-concurrent`,
   `agent-c-register-image`).
+- objc/foundation explicit gaps: guest block copy/dispose helper invocation
+  and byref keep/destroy helpers, guest `copy` IMPs under COPY policy
+  (retain fallback), `protocol_getMethodDescription` types word (single-x0
+  shim return), struct/union/array/vector `@property` synthesis,
+  arena-bounded buffers (bump arena slots not reclaimed until process exit;
+  `shim_free` skips them), `@throw` unwinding (personality stubs).
 """
     replace_once(
         p("CHANGELOG.md"),
@@ -656,8 +669,10 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
         "stubs),\n"
         "  guest block copy/dispose helper invocation and byref keep/destroy\n"
         "  helpers, guest `copy` IMPs under COPY policy (retain fallback), the\n"
-        "  `protocol_getMethodDescription` types word (single-x0 shim return)\n"
-        "  and struct/union `@property` synthesis.\n",
+        "  `protocol_getMethodDescription` types word (single-x0 shim return),\n"
+        "  struct/union/array/vector `@property` synthesis and arena-bounded\n"
+        "  buffers (bump arena slots not reclaimed until process exit; "
+        "`shim_free` skips them).\n",
         "CHANGELOG.md known gaps update",
     )
 

@@ -131,7 +131,9 @@ int main(void) {
                 if (pn && str_eq(pn, "dynamicProp")) found = 1;
             }
             if (!found) FAIL(24);
-            free(arr);
+            /* arr is a guest-arena allocation (class_copyPropertyList):
+             * not host-free'd; the registration script's shim_free also
+             * skips arena pointers when applied. */
         }
     }
     [NSObject class];
