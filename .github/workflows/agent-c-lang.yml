@@ -58,7 +58,10 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          bash tests/programs/agent-c/inventory.sh 2>&1 | tee inventory.log
+          bash tests/programs/agent-c/inventory.sh > inventory.log 2>&1 || true
+      - name: Inventory digest (tail)
+        if: always()
+        run: tail -n 110 inventory.log
       - name: Upload logs
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

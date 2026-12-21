@@ -92,6 +92,28 @@ def append_line_block(path, line_prefix, block, marker, label):
     print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
 
 
+def replace_once_marker(path, marker, old, new, label):
+    """Like replace_once, but consider the edit applied when marker is present.
+
+    Used where later integration commits insert unrelated code between the
+    inserted block and its original neighbour: the exact replacement text then
+    no longer matches, but the call marker still proves the edit is in place
+    (so it must not be inserted a second time)."""
+    text = read_text(path)
+    if marker in text:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    count = text.count(old)
+    if count != 1:
+        raise SystemExit(
+            f"{path}: anchor for {label} found {count} times "
+            "(neither old nor new state matches)"
+        )
+    if not CHECK:
+        write_text(path, text.replace(old, new, 1))
+    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+
+
 def main():
     global CHECK
     root = None
@@ -208,8 +230,9 @@ def main():
         "    ctx.lookup_shim = lookup_shim;\n",
         "src/main.c ctx.lookup_shim",
     )
-    replace_once(
+    replace_once_marker(
         p("src", "main.c"),
+        "mb_objc_bootstrap(&image)",
         "    mb_shims_init();\n    mb_shims_set_args(guest_argc, guest_argv);\n",
         "    rc = mb_objc_bootstrap(&image);\n"
         "    if (rc != MB_OK) {\n"
