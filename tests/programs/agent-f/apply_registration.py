@@ -149,7 +149,9 @@ def main():
     f_srcs = (
         "src/cg/cg_context.c src/cg/cg_path.c src/cg/cg_path_obj.c "
         "src/cg/cg_color.c src/cg/cg_image.c src/cg/cg_gradient.c "
-        "src/ct/ct_font.c src/ct/ct_line.c src/ct/ct_glyphs.c"
+        "src/ct/ct_font.c src/ct/ct_line.c src/ct/ct_glyphs.c "
+        "src/ct/ct_truetype.c src/ct/ct_attributed.c "
+        "src/ct/ct_framesetter.c"
     )
 
     # 1. Makefile: build the CG/CT implementation into mb-loader.
@@ -199,7 +201,8 @@ def main():
         '"$HERE/src/cg/cg_path_obj.c" "$HERE/src/cg/cg_color.c" '
         '"$HERE/src/cg/cg_image.c" "$HERE/src/cg/cg_gradient.c" '
         '"$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" '
-        '"$HERE/src/ct/ct_glyphs.c"'
+        '"$HERE/src/ct/ct_glyphs.c" "$HERE/src/ct/ct_truetype.c" '
+        '"$HERE/src/ct/ct_attributed.c" "$HERE/src/ct/ct_framesetter.c"'
     )
 
     def add_run_srcs(line):
@@ -214,6 +217,9 @@ def main():
                 '"$HERE/src/ct/ct_font.c"',
                 '"$HERE/src/ct/ct_line.c"',
                 '"$HERE/src/ct/ct_glyphs.c"',
+                '"$HERE/src/ct/ct_truetype.c"',
+                '"$HERE/src/ct/ct_attributed.c"',
+                '"$HERE/src/ct/ct_framesetter.c"',
             ) if t not in line
         ]
         if not missing:
@@ -241,7 +247,8 @@ def main():
         '         "$HERE/src/cg/cg_path_obj.c" "$HERE/src/cg/cg_color.c" \\\n'
         '         "$HERE/src/cg/cg_image.c" "$HERE/src/cg/cg_gradient.c" \\\n'
         '         "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\\n'
-        '         "$HERE/src/ct/ct_glyphs.c" \\\n'
+        '         "$HERE/src/ct/ct_glyphs.c" "$HERE/src/ct/ct_truetype.c" \\\n'
+        '         "$HERE/src/ct/ct_attributed.c" "$HERE/src/ct/ct_framesetter.c" \\\n'
         '         -lm -lX11 2>"$BUILD/objc-bridge-build.log"; then\n',
         "tests/run.sh ObjC bridge host-check sources",
     )
@@ -254,7 +261,9 @@ def main():
        "$HERE/src/cg/cg_path_obj.c" "$HERE/src/cg/cg_color.c" \\
        "$HERE/src/cg/cg_image.c" "$HERE/src/cg/cg_gradient.c" \\
        "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\
-       "$HERE/src/ct/ct_glyphs.c" -lm 2>"$BUILD/cg-host-build.log"; then
+       "$HERE/src/ct/ct_glyphs.c" "$HERE/src/ct/ct_truetype.c" \\
+       "$HERE/src/ct/ct_attributed.c" "$HERE/src/ct/ct_framesetter.c" \\
+       -lm 2>"$BUILD/cg-host-build.log"; then
     if timeout 10 "$BUILD/cg-host-test" >"$BUILD/cg-host.log" 2>&1; then
       ok "CoreGraphics/CT host pixel checks"
     else
@@ -297,7 +306,9 @@ def main():
         '       "$HERE/src/cg/cg_path_obj.c" "$HERE/src/cg/cg_color.c" \\\n'
         '       "$HERE/src/cg/cg_image.c" "$HERE/src/cg/cg_gradient.c" \\\n'
         '       "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\\n'
-        '       "$HERE/src/ct/ct_glyphs.c" -lm 2>"$BUILD/cg-host-build.log"; then\n',
+        '       "$HERE/src/ct/ct_glyphs.c" "$HERE/src/ct/ct_truetype.c" \\\n'
+        '       "$HERE/src/ct/ct_attributed.c" "$HERE/src/ct/ct_framesetter.c" \\\n'
+        '       -lm 2>"$BUILD/cg-host-build.log"; then\n',
         "tests/run.sh agent F host source list (Wave 3 upgrade)",
     )
 
