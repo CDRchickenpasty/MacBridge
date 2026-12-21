@@ -1,0 +1,129 @@
+name: Agent F integration measurement
+
+on:
+  push:
+    branches: [feat/agent-f-integration-check]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y make python3 gcc clang lld llvm libx11-dev xvfb x11-utils
+      - name: Start Xvfb
+        run: |
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp > xvfb.log 2>&1 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          echo "MB_APPKIT_TESTS=1" >> "$GITHUB_ENV"
+          for i in $(seq 1 50); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 0.1; done
+          xdpyinfo -display :99 >/dev/null
+      - name: F-only tree
+        run: |
+          set -uo pipefail
+          base=045fc0d3d086505faef8bf8e0d392fcbae0868bc
+          git fetch --no-tags --depth=1 origin "$base"
+          rm -rf /tmp/fonly && mkdir -p /tmp/fonly
+          git archive FETCH_HEAD | tar -x -C /tmp/fonly
+          cp -R tests/programs/agent-f /tmp/fonly/tests/programs/
+          mkdir -p /tmp/fonly/src/cg /tmp/fonly/src/ct
+          cp src/cg/* /tmp/fonly/src/cg/
+          cp src/ct/* /tmp/fonly/src/ct/
+          cp src/mb_cg.h src/mb_ct.h /tmp/fonly/src/
+          cd /tmp/fonly
+          echo "=== F-only --check 1 ==="
+          python3 tests/programs/agent-f/apply_registration.py --check . | tee /tmp/f-check1.log
+          python3 tests/programs/agent-f/apply_registration.py . > /dev/null
+          echo "=== F-only --check 2 ==="
+          python3 tests/programs/agent-f/apply_registration.py --check . | tee /tmp/f-check2.log
+          ! grep -q 'would patch' /tmp/f-check2.log
+          bash tests/programs/agent-d/build-test-app.sh
+          make >/dev/null
+          bash tests/run.sh > "$GITHUB_WORKSPACE/fonly.log" 2>&1 || true
+          echo "=== F-only summary ==="
+          grep -E '^Passed:' "$GITHUB_WORKSPACE/fonly.log" || true
+          echo "F-only comparisons: $(grep -c 'PASS.*JIT differential' "$GITHUB_WORKSPACE/fonly.log")"
+      - name: Integrated tree
+        run: |
+          set -uo pipefail
+          base=045fc0d3d086505faef8bf8e0d392fcbae0868bc
+          git fetch --no-tags --depth=1 origin "$base"
+          rm -rf /tmp/integ /tmp/br-a /tmp/br-b /tmp/br-c /tmp/br-d
+          mkdir -p /tmp/integ /tmp/br-a /tmp/br-b /tmp/br-c /tmp/br-d
+          git archive FETCH_HEAD | tar -x -C /tmp/integ
+          git fetch --no-tags --depth=1 origin feat/agent-a-jit-threads
+          git archive FETCH_HEAD | tar -x -C /tmp/br-a
+          cp /tmp/br-a/src/arm64.c /tmp/br-a/src/mach_ipc.c /tmp/br-a/src/mb_mach_ipc.h /tmp/br-a/src/thread.c /tmp/integ/src/
+          rm -rf /tmp/integ/tests/programs/agent-a && cp -R /tmp/br-a/tests/programs/agent-a /tmp/integ/tests/programs/
+          git fetch --no-tags --depth=1 origin feat/agent-b-objc-loader
+          git archive FETCH_HEAD | tar -x -C /tmp/br-b
+          cp /tmp/br-b/src/dyld.c /tmp/br-b/src/dyld_bind.c /tmp/integ/src/
+          [ -f /tmp/br-b/src/mb_dyld.h ] && cp /tmp/br-b/src/mb_dyld.h /tmp/integ/src/
+          rm -rf /tmp/integ/tests/programs/agent-b && cp -R /tmp/br-b/tests/programs/agent-b /tmp/integ/tests/programs/
+          git fetch --no-tags --depth=1 origin feat/agent-c-objc-lang
+          git archive FETCH_HEAD | tar -x -C /tmp/br-c
+          cp /tmp/br-c/src/objc_*.c /tmp/br-c/src/objc_*.h /tmp/integ/src/ 2>/dev/null || true
+          [ -f /tmp/br-c/src/mb_objc.h ] && cp /tmp/br-c/src/mb_objc.h /tmp/integ/src/
+          cp -R /tmp/br-c/src/foundation/. /tmp/integ/src/foundation/
+          rm -rf /tmp/integ/tests/programs/agent-c && cp -R /tmp/br-c/tests/programs/agent-c /tmp/integ/tests/programs/
+          git fetch --no-tags --depth=1 origin feat/agent-d-objc-cocoa
+          git archive FETCH_HEAD | tar -x -C /tmp/br-d
+          cp -R /tmp/br-d/src/appkit/. /tmp/integ/src/appkit/
+          [ -f /tmp/br-d/src/foundation/ns_foundation_classes.c ] && cp /tmp/br-d/src/foundation/ns_foundation_classes.c /tmp/integ/src/foundation/
+          [ -f /tmp/br-d/src/mb_objc_class_bridge.h ] && cp /tmp/br-d/src/mb_objc_class_bridge.h /tmp/integ/src/
+          [ -f /tmp/br-d/src/objc_class_bridge.c ] && cp /tmp/br-d/src/objc_class_bridge.c /tmp/integ/src/
+          rm -rf /tmp/integ/src/objc_headers && cp -R /tmp/br-d/src/objc_headers /tmp/integ/src/
+          rm -rf /tmp/integ/tests/programs/agent-d && cp -R /tmp/br-d/tests/programs/agent-d /tmp/integ/tests/programs/
+          cp -R tests/programs/agent-f /tmp/integ/tests/programs/
+          mkdir -p /tmp/integ/src/cg /tmp/integ/src/ct
+          cp src/cg/* /tmp/integ/src/cg/
+          cp src/ct/* /tmp/integ/src/ct/
+          cp src/mb_cg.h src/mb_ct.h /tmp/integ/src/
+          cd /tmp/integ
+          for a in a b c d; do
+            echo "=== apply agent-$a ==="
+            python3 tests/programs/agent-$a/apply_registration.py . || exit 1
+          done
+          echo "=== F --check 1 on integrated tree ==="
+          python3 tests/programs/agent-f/apply_registration.py --check . | tee /tmp/f-integ-check1.log
+          python3 tests/programs/agent-f/apply_registration.py . > /dev/null
+          echo "=== F --check 2 on integrated tree ==="
+          python3 tests/programs/agent-f/apply_registration.py --check . | tee /tmp/f-integ-check2.log
+          ! grep -q 'would patch' /tmp/f-integ-check2.log
+          echo "=== F second apply on integrated tree ==="
+          python3 tests/programs/agent-f/apply_registration.py . | tee /tmp/f-integ-apply2.log
+          ! grep -q '^patched ' /tmp/f-integ-apply2.log
+          echo "=== duplicate checks ==="
+          echo "agent-f manifest entries: $(grep -c '^agent-f-' tests/programs.manifest)"
+          echo "cg_context in Makefile: $(grep -o 'src/cg/cg_context.c' Makefile | wc -l)"
+          echo "cg_context in run.sh: $(grep -o 'src/cg/cg_context.c' tests/run.sh | wc -l)"
+          echo "shims cg lookup refs: $(grep -c 'mb_cg_shim_lookup' src/shims.c)"
+          echo "shims ct lookup refs: $(grep -c 'mb_ct_shim_lookup' src/shims.c)"
+          echo "shims cg call refs: $(grep -c 'mb_cg_shim_call' src/shims.c)"
+          echo "shims ct call refs: $(grep -c 'mb_ct_shim_call' src/shims.c)"
+          echo "host block refs: $(grep -c 'agent F: CoreGraphics/software rasterizer + CoreText host checks' tests/run.sh)"
+          echo "COMPAT F sections: $(grep -c '^## CoreGraphics and CoreText subset (agent F)' COMPATIBILITY.md)"
+          bash tests/programs/agent-d/build-test-app.sh
+          make >/dev/null
+          bash tests/run.sh > "$GITHUB_WORKSPACE/integ.log" 2>&1 || true
+          echo "=== integrated summary ==="
+          grep -E '^Passed:' "$GITHUB_WORKSPACE/integ.log" || true
+          echo "integrated comparisons: $(grep -c 'PASS.*JIT differential' "$GITHUB_WORKSPACE/integ.log")"
+          echo "=== integrated failures ==="
+          grep -E '^FAIL' "$GITHUB_WORKSPACE/integ.log" | head -40 || true
+          echo "=== end integrated ==="
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: agent-f-integration-logs
+          path: |
+            fonly.log
+            integ.log
+          retention-days: 7
