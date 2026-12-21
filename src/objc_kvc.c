@@ -320,7 +320,7 @@ static int mb_kvc_try_setter(void *obj, const char *name, void *value) {
             float f = (float)dv;
             uint32_t bits = 0;
             memcpy(&bits, &f, sizeof(bits));
-            memcpy(&d0, &bits, sizeof(d0));
+            d0 = (uint64_t)bits;
             double d = (double)f;
             mb_fp_snapshot_t *fp = mb_objc_fp_snapshot();
             if (fp) fp->d[0] = d;

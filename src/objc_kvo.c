@@ -327,7 +327,7 @@ static u64 mb_kvo_setter(ARGS6) {
             incoming_d = (double)f;
             uint32_t bits = 0;
             memcpy(&bits, &f, sizeof(bits));
-            memcpy(&d0bits, &bits, sizeof(d0bits));
+            d0bits = (uint64_t)bits;
         }
     }
 
