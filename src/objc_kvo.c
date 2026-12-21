@@ -102,7 +102,7 @@ void mb_objc_kvo_attach_slots(void *img_v) {
     img->segs = ns;
     mb_seg_map_t *s = &ns[img->nsegs];
     memset(s, 0, sizeof(*s));
-    memcpy(s->segname, "__MB_OBJC_KVOK", 16);
+    memcpy(s->segname, "__MB_OBJC_KVOK", 15);
     s->vmaddr = va;
     s->vmsize = 4096;
     s->maxprot = 3;

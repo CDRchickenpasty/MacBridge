@@ -36,29 +36,33 @@ int main(void) {
         /* the bridge maps the CF type IDs for the cluster objects */
         CFTypeID strtid = CFStringGetTypeID();
         if (strtid == 0) FAIL(14);
-        if (mb_objc_bridge_get_type_id(s) != strtid) FAIL(15);
-        if (mb_objc_bridge_get_type_id(a) != CFArrayGetTypeID()) FAIL(16);
-        if (mb_objc_bridge_get_type_id(n) != CFNumberGetTypeID()) FAIL(17);
-        if (mb_objc_bridge_get_type_id(d) != CFDataGetTypeID()) FAIL(18);
+        if (mb_objc_bridge_get_type_id((__bridge void *)s) != strtid)
+            FAIL(15);
+        if (mb_objc_bridge_get_type_id((__bridge void *)a) !=
+            CFArrayGetTypeID()) FAIL(16);
+        if (mb_objc_bridge_get_type_id((__bridge void *)n) !=
+            CFNumberGetTypeID()) FAIL(17);
+        if (mb_objc_bridge_get_type_id((__bridge void *)d) !=
+            CFDataGetTypeID()) FAIL(18);
 
         /* NSString -> CFString, identity both ways */
-        const void *cf = mb_objc_bridge_ns_to_cf(s);
+        const void *cf = mb_objc_bridge_ns_to_cf((__bridge void *)s);
         if (!cf) FAIL(19);
         if (CFGetTypeID(cf) != strtid) FAIL(20);
         if (CFStringGetLength(cf) != 4) FAIL(21);
-        if (mb_objc_bridge_ns_to_cf(s) != cf) FAIL(22);
+        if (mb_objc_bridge_ns_to_cf((__bridge void *)s) != cf) FAIL(22);
         void *ns2 = mb_objc_bridge_cf_to_ns(cf);
         if (ns2 != (__bridge void *)s) FAIL(23);
         if (mb_objc_bridge_ns_to_cf(ns2) != cf) FAIL(24);
 
         /* array/number/data convert with the same cached identity */
-        const void *cfa = mb_objc_bridge_ns_to_cf(a);
+        const void *cfa = mb_objc_bridge_ns_to_cf((__bridge void *)a);
         if (!cfa || CFGetTypeID(cfa) != CFArrayGetTypeID()) FAIL(25);
         if (mb_objc_bridge_cf_to_ns(cfa) != (__bridge void *)a) FAIL(26);
-        const void *cfn = mb_objc_bridge_ns_to_cf(n);
+        const void *cfn = mb_objc_bridge_ns_to_cf((__bridge void *)n);
         if (!cfn || CFGetTypeID(cfn) != CFNumberGetTypeID()) FAIL(27);
         if (mb_objc_bridge_cf_to_ns(cfn) != (__bridge void *)n) FAIL(28);
-        const void *cfd = mb_objc_bridge_ns_to_cf(d);
+        const void *cfd = mb_objc_bridge_ns_to_cf((__bridge void *)d);
         if (!cfd || CFGetTypeID(cfd) != CFDataGetTypeID()) FAIL(29);
         if (mb_objc_bridge_cf_to_ns(cfd) != (__bridge void *)d) FAIL(30);
 
@@ -72,8 +76,10 @@ int main(void) {
                 if (![ns3 isEqualToString:@"bridge"]) FAIL(33);
                 if (mb_objc_bridge_cf_to_ns(c2) != (__bridge void *)ns3)
                     FAIL(34);
-                if (mb_objc_bridge_ns_to_cf(ns3) != c2) FAIL(35);
-                if (mb_objc_bridge_get_type_id(ns3) != strtid) FAIL(36);
+                if (mb_objc_bridge_ns_to_cf((__bridge void *)ns3) != c2)
+                    FAIL(35);
+                if (mb_objc_bridge_get_type_id((__bridge void *)ns3) != strtid)
+                    FAIL(36);
             }
             if (mb_objc_bridge_get_type_id(c2) != strtid) FAIL(37);
             CFRelease(c2);
