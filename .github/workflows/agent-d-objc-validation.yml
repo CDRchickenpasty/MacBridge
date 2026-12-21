@@ -113,6 +113,12 @@ jobs:
       - name: Report (intentional sentinel failure for log extraction)
         if: always()
         run: |
-          echo "=== OBJC VALIDATION REPORT ==="
-          cat /tmp/report.txt 2>/dev/null || true
+          echo "=== OBJC VALIDATION COMPACT REPORT ==="
+          grep -E '^(REG |MAKEFILE|RUNSH|BUILD |RUN |IMP |Passed:|PASS: (build agent-d ObjC|build ObjCApp|agent-d-|JIT differential agent-d|JIT differential ObjCApp|ObjCApp|JIT differential TestApp|AppKit TestApp)|FAIL:|SKIP:)' /tmp/report.txt 2>/dev/null || true
+          echo "=== OBJC FILE LINE STATS ==="
+          cd /tmp/tree 2>/dev/null && {
+            wc -l src/objc_headers/*.h | tail -1
+            wc -l src/mb_objc_class_bridge.h src/objc_class_bridge.c src/foundation/ns_foundation_classes.c src/appkit/ns_appkit_classes.c src/appkit/ns_objc_bridge_returns.h src/appkit/ns_objc_bridge_returns.c
+            wc -l tests/programs/agent-d/agent-d-foundation-dispatch.m tests/programs/agent-d/agent-d-appkit-dispatch.m tests/programs/agent-d/agent-d-super-init.m tests/programs/agent-d/ObjCApp.m tests/programs/agent-d/imp_returns_test.c tests/programs/agent-d/build-objc-app.sh tests/programs/agent-d/build-objc-tests.sh tests/programs/agent-d/apply_registration.py tests/programs/agent-d/OBJC_COCOA_DESIGN.md
+          } || true
           exit 1
