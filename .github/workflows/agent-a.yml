@@ -38,7 +38,7 @@ jobs:
             sleep 0.1
           done
           xdpyinfo -display :99 >/dev/null || { echo "error: Xvfb :99 unavailable"; cat xvfb.log; exit 1; }
-      - name: Branch tree suite (shared hooks unchanged: 157 checks / 53 comparisons)
+      - name: "Branch tree suite (shared hooks unchanged: 157 checks / 53 comparisons)"
         run: |
           set -o pipefail
           make
