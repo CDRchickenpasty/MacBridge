@@ -30,7 +30,7 @@ __attribute__((objc_root_class))
 @end
 @interface Props : NSObject
 @property (nonatomic, strong) id strongProp;
-@property (nonatomic, copy) id copyProp;
+@property (nonatomic, copy) id copiedProp;
 @property (nonatomic, weak) id weakProp;
 @property (nonatomic, assign) int assignProp;
 @property (atomic, strong) id atomicStrong;
@@ -44,11 +44,11 @@ __attribute__((objc_root_class))
 @end
 int use_props(Props *p) {
     [p setStrongProp:0];
-    [p setCopyProp:0];
+    [p setCopiedProp:0];
     [p setWeakProp:0];
     [p setAssignProp:3];
     [p setAtomicStrong:0];
-    return [p assignProp] + [p roProp] + [p isOn] + [p renamedGetter];
+    return [p assignProp] + [p roProp] + [p isOn] + (int)(long)[p renamedGetter];
 }
 EOF
 
@@ -63,7 +63,7 @@ int test_blocks(NSObject *obj, int x) {
     IntBlock b = ^(int y) { counter += y; return counter + x; };
     int r = b(2);
     IntBlock g = ^(int y) { return y * 2; };
-    Block_layout *copy = (Block_layout *)b;
+    Block_layout *copy = (__bridge Block_layout *)b;
     return r + g(3) + (copy->flags & 1) + (int)(long)obj;
 }
 EOF
@@ -73,7 +73,7 @@ __attribute__((objc_root_class))
 @interface NSObject { Class isa; }
 - (int)conformsToProtocol:(void *)p;
 @end
-@protocol MyProto <NSObject>
+@protocol MyProto
 @property (nonatomic, readonly) int count;
 - (int)value;
 @optional
@@ -86,6 +86,7 @@ __attribute__((objc_root_class))
 @interface Impl : NSObject <SubProto>
 @end
 @implementation Impl
+@synthesize count;
 - (int)value { return 1; }
 - (void)extra {}
 @end
@@ -175,8 +176,8 @@ have llvm-nm && llvm-nm -u "$TMP/varargs.o" 2>/dev/null | head -10
 
 section "varargs: test_varargs disassembly"
 if have llvm-objdump && [ -f "$TMP/varargs.o" ]; then
-  llvm-objdump -d --no-show-raw-insn \
-    --disassemble-symbols=test_varargs "$TMP/varargs.o" 2>/dev/null | head -40
+  llvm-objdump -d --no-show-raw-insn "$TMP/varargs.o" 2>/dev/null |
+    awk '/^_test_varargs:/{p=1} p{print} p&&/^$/{exit}' | head -40
 fi
 
 echo
