@@ -2,10 +2,10 @@
 """gen-objc-stub.py — hand-crafted ARM64 Mach-O images with ObjC sections.
 
 Produces a stub dylib and a stub executable whose __objc_classlist,
-__objc_selrefs, __objc_protolist and __objc_methname sections carry known
-fake pointers/bytes. No ObjC compiler is involved; agent C will replace this
-with a real ObjC test binary later. Used by host-test.c for section counts,
-data pointers and generic section readout.
+__objc_selrefs, __objc_protolist, __objc_catlist and __objc_methname
+sections carry known fake pointers/bytes. No ObjC compiler is involved;
+agent C will replace this with a real ObjC test binary later. Used by
+host-test.c for section counts, data pointers and generic section readout.
 """
 import os
 import struct

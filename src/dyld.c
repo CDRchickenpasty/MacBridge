@@ -987,6 +987,7 @@ static int dyld_register_objc_images(dyld_env_t *env) {
         int rc = MB_OK;
 #if defined(__has_include)
 #  if __has_include("mb_objc.h")
+        /* MB-STUB: agent-c mb_objc_register_image */
         rc = mb_objc_register_image(node->img);
 #  endif
 #endif
