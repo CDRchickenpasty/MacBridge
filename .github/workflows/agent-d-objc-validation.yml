@@ -92,11 +92,12 @@ jobs:
               imp_rc=$?
               echo "IMP returns rc=$imp_rc: $(cat /tmp/imp.log 2>/dev/null || true)" >> /tmp/report.txt
             fi
-            if [ -x tests/fixtures/agent-d/objc/agent-d-super-init ]; then
-              echo "--- super-init debug ---" >> /tmp/report.txt
-              MB_OBJC_DEBUG=1 MB_JIT=0 build/mb-loader \
-                tests/fixtures/agent-d/objc/agent-d-super-init 2>&1 | \
-                head -100 >> /tmp/report.txt
+            if [ -x tests/programs/agent-d/ObjCApp.app/Contents/MacOS/ObjCApp ]; then
+              echo "--- ObjCApp trace (interp) ---" >> /tmp/report.txt
+              timeout 5 env MB_APPKIT_REQUIRE_X11=1 \
+                MB_APPKIT_AUTOTERMINATE_MS=300 MB_APPKIT_TRACE=1 \
+                build/mb-loader tests/programs/agent-d/ObjCApp.app 2>&1 | \
+                head -20 >> /tmp/report.txt || true
             fi
           fi
       - name: Report (intentional sentinel failure for log extraction)
