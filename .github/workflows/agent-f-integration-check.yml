@@ -69,7 +69,7 @@ jobs:
           git fetch --no-tags --depth=1 origin feat/agent-c-objc-lang
           git archive FETCH_HEAD | tar -x -C /tmp/br-c
           cp /tmp/br-c/src/objc_*.c /tmp/br-c/src/objc_*.h /tmp/integ/src/ 2>/dev/null || true
-          cp /tmp/br-c/src/mb_blocks.h /tmp/integ/src/ 2>/dev/null || true
+          cp /tmp/br-c/src/mb_objc*.h /tmp/br-c/src/mb_blocks.h /tmp/integ/src/ 2>/dev/null || true
           [ -f /tmp/br-c/src/mb_objc.h ] && cp /tmp/br-c/src/mb_objc.h /tmp/integ/src/
           cp -R /tmp/br-c/src/foundation/. /tmp/integ/src/foundation/
           rm -rf /tmp/integ/tests/programs/agent-c && cp -R /tmp/br-c/tests/programs/agent-c /tmp/integ/tests/programs/
