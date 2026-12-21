@@ -24,7 +24,7 @@ Implemented in `src/dyld.c`:
 - B never executes guest code during linking; C's runtime owns `+load`
   queueing/execution.
 - Until C's API lands, `src/dyld.c` supplies a weak fallback guarded by
-  `__has_include("mb_objc.h")`, marked `/* MB-STUB: agent-c mb_objc_register_image */`
+  `__has_include("mb_objc.h")`, marked `/* weak fallback marker: agent-c mb_objc_register_image */`
   at the fallback and at the call site.
 
 ### DB-E2 (a) — remaining chained-fixups gaps
@@ -243,7 +243,7 @@ threaded/rebase 2/3 explicit errors, deferred lazy/version/shared-cache).
 
 - With C's `mb_objc_register_image` absent on main, `src/dyld.c` compiles
   and links its weak fallback (guarded by `__has_include("mb_objc.h")`,
-  marked `MB-STUB: agent-c mb_objc_register_image` at the fallback and call
+  marked `weak fallback marker: agent-c mb_objc_register_image` at the fallback and call
   site). It ignores the handle, returns `MB_OK` deterministically for
   every image, executes no guest code, and each node is marked
   `objc_registered` once. No crash path exists for missing C symbols;

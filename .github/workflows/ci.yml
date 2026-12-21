@@ -89,7 +89,7 @@ jobs:
       - name: Install clang + lld + llvm
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y clang lld llvm libx11-dev xvfb x11-utils
+          sudo apt-get install -y clang lld llvm libx11-dev xvfb x11-utils python3
           # Fail loudly if no disassembler is available: the diagnostics below
           # depend on it.
           ls /usr/bin/llvm-mc* 2>/dev/null || { echo "error: llvm-mc not installed"; exit 1; }
@@ -101,6 +101,10 @@ jobs:
             0x4eb1b800 0x6ea18ca1 0x5e61d800 0x4e411881 >> disasm.log 2>&1
           echo "--- decoded mnemonics ---"
           grep -E '0x[0-9a-f]{8}' disasm.log
+      - name: Build ObjCApp.app and agent-d ObjC tests
+        run: |
+          bash tests/programs/agent-d/build-objc-app.sh
+          bash tests/programs/agent-d/build-objc-tests.sh
       - name: Build AppKit TestApp.app bundle
         run: bash tests/programs/agent-d/build-test-app.sh
       - name: Start Xvfb display :99
@@ -119,20 +123,20 @@ jobs:
           set -o pipefail
           make
           bash tests/run.sh 2>&1 | tee clang-program-tests.log
-          awk '/^Passed:/ { complete = ($2 >= 157 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log
-          test "$(grep -c 'PASS.*JIT differential' clang-program-tests.log)" -eq 53
-      - name: Registration scripts on pinned base 1f30019 (folded 156/53)
+          awk '/^Passed:/ { complete = ($2 >= 226 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log
+          test "$(grep -c 'PASS.*JIT differential' clang-program-tests.log)" -eq 83
+      - name: Registration scripts on pinned base 763d0ed (folded 226/83)
         run: |
           set -euo pipefail
-          base=1f300193d91ea7d16515227dbd6fb04721cdf23d
+          base=763d0ed35af14574c9b010fd7f8554f2bc2f1e47
           git fetch --no-tags --depth=1 origin "$base"
           rm -rf /tmp/mb-fresh && mkdir -p /tmp/mb-fresh
           git archive FETCH_HEAD | tar -x -C /tmp/mb-fresh
-          cp tests/programs/agent-b/apply_registration.py /tmp/mb-fresh/tests/programs/agent-b/
-          cp tests/programs/agent-b/run-agent-b.sh /tmp/mb-fresh/tests/programs/agent-b/
-          cp tests/programs/agent-d/apply_registration.py /tmp/mb-fresh/tests/programs/agent-d/
+          for a in a b c d f h; do
+            cp "tests/programs/agent-$a/apply_registration.py" "/tmp/mb-fresh/tests/programs/agent-$a/"
+          done
           cd /tmp/mb-fresh
-          for a in a b c d; do
+          for a in a b c d f h; do
             script="tests/programs/agent-$a/apply_registration.py"
             python3 "$script" --check . > "$GITHUB_WORKSPACE/registration.log"
             python3 "$script" . >> "$GITHUB_WORKSPACE/registration.log"
@@ -167,9 +171,9 @@ jobs:
           make
           bash tests/run.sh > "$GITHUB_WORKSPACE/fresh.log" 2>&1 || true
           tail -n 30 "$GITHUB_WORKSPACE/fresh.log"
-          awk '/^Passed:/ { complete = ($2 == 156 && $4 == 0 && $6 == 0) } END { exit !complete }' "$GITHUB_WORKSPACE/fresh.log"
+          awk '/^Passed:/ { complete = ($2 == 226 && $4 == 0 && $6 == 0) } END { exit !complete }' "$GITHUB_WORKSPACE/fresh.log"
           diff_count=$(grep -c 'PASS.*JIT differential' "$GITHUB_WORKSPACE/fresh.log")
-          test "$diff_count" -eq 53
+          test "$diff_count" -eq 83
       - name: Measure interpreter vs JIT performance
         run: bash scripts/bench-perf.sh 2>&1 | tee perf.log
       - name: Upload failure log
@@ -197,8 +201,8 @@ jobs:
       - name: Install tools
         run: sudo apt-get update -qq && sudo apt-get install -y shellcheck python3
       - name: ShellCheck
-        run: shellcheck -x install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh scripts/build-clang-programs.sh scripts/bench-perf.sh tests/programs/agent-d/build-test-app.sh
+        run: shellcheck -x install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh scripts/build-clang-programs.sh scripts/bench-perf.sh tests/programs/agent-d/build-test-app.sh tests/programs/agent-d/build-objc-app.sh tests/programs/agent-d/build-objc-tests.sh
       - name: Python syntax
-        run: python3 -m py_compile scripts/gen-fixtures.py src/macho_parse.py
+        run: python3 -m py_compile scripts/gen-fixtures.py src/macho_parse.py tests/programs/agent-f/apply_registration.py
       - name: Shell syntax
-        run: for f in install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh scripts/build-clang-programs.sh scripts/bench-perf.sh tests/programs/agent-d/build-test-app.sh; do bash -n "$f"; done
+        run: for f in install.sh uninstall.sh macbridge lib/common.sh tests/run.sh packaging/build-tarball.sh packaging/debian/build-deb.sh scripts/build-clang-programs.sh scripts/bench-perf.sh tests/programs/agent-d/build-test-app.sh tests/programs/agent-d/build-objc-app.sh tests/programs/agent-d/build-objc-tests.sh; do bash -n "$f"; done
