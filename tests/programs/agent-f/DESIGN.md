@@ -293,7 +293,7 @@ Test and registration files (all under `tests/programs/agent-f/`):
 | `agent-f-cg-image.c` | 62 | guest: image copy/top-row mapping/alpha |
 | `agent-f-ct-text.c` | 103 | guest: H/HH/scale2/non-ASCII bitmap text |
 | `agent-f-ct-measure.c` | 104 | guest: glyph IDs and typographic bounds |
-| `cg_host_test.c` | 440 | host pixel assertions for all of the above + present hook |
+| `cg_host_test.c` | 441 | host pixel assertions for all of the above + present hook |
 | `apply_registration.py` | 451 | idempotent shared-file registration |
 
 Branch-local validation workflow: `.github/workflows/agent-f-cg-ct.yml`
@@ -329,9 +329,38 @@ Branch-local validation workflow: `.github/workflows/agent-f-cg-ct.yml`
 
 ## 7. CI result (branch-local)
 
-Pending first measured run on `feat/agent-f-cg-ct`; section is updated
-with the actual job conclusion, `Passed/Failed/Skipped` line, JIT
-comparison count, host test output and fresh-base result after the run.
+Measured on `feat/agent-f-cg-ct` at code/registration commit `b61472b`
+(workflow run https://github.com/CDRchickenpasty/MacBridge/actions/runs/50712383975,
+job 156485579371, conclusion **success**):
+
+- `Apply agent F registration and check idempotence`: success. `--check`
+  before apply was clean, apply patched all anchors, `--check` after apply
+  reported only `already applied`, and a second apply changed nothing.
+- `Build loader and run full test suite` (base 045fc0d + registration,
+  Xvfb `:99`, `MB_APPKIT_TESTS=1`, gcc/Clang + ld64.lld): **Passed: 174
+  Failed: 0 Skipped: 0**, JIT differential comparisons **61** (gate
+  `>= 61`).  Host `cg-host-test` printed `OK cg-host-test` and the host
+  block reported `PASS: CoreGraphics/CT host pixel checks`.  All eight
+  agent-f guest tests built and passed their output check and their
+  interpreter/JIT differential (including the FNV checksum output); the
+  four baseline benchmark diffs and existing A-D tests remained green.
+- `Fresh-base registration check (045fc0d)`: checked out
+  `045fc0d3d086505faef8bf8e0d392fcbae0868bc`, copied only agent F's
+  owned files, ran `apply_registration.py --check`, apply, and `--check`
+  again (all anchors applied/idempotent), built TestApp.app and ran the
+  complete suite: **Passed: 174 Failed: 0 Skipped: 0**, comparisons 61.
+
+Comparison with the branch baseline: base 045fc0d is **157 PASS / 53
+comparisons**; agent F adds **+17 PASS** (1 host + 8 clang output + 8
+interpreter/differential PASS lines) and **+8 comparisons** (one per
+agent-f guest test), i.e. **174 / 61, 0 fail, 0 skip**, meeting the
+`>=157+N / >=53+M` branch gate.  Major/minor: host pixel assertions
+(fill/clear/alpha/stroke/bezier/hole/image/CT text and bounds/present
+hook) all passed; text metrics passed (H 17 px, HH 34 px, scale-2 H 68
+px, non-ASCII fallback 9 px; bounds 7/1/2/6 at scale 1 and 14/2/4/12 at
+scale 2); the present hook contract passed install/get/invoke/clear on
+the host.  No failures or skips are hidden: the gate requires exact
+`0` failed and `0` skipped.
 
 ## 8. Known gaps
 

@@ -48,6 +48,7 @@ jobs:
           set -o pipefail
           make
           bash tests/run.sh 2>&1 | tee agent-f-tests.log
+          echo "agent-f branch comparisons: $(grep -c 'PASS.*JIT differential' agent-f-tests.log)"
           awk '/^Passed:/ { complete = ($2 >= 174 && $4 == 0 && $6 == 0) } END { exit !complete }' agent-f-tests.log
           test "$(grep -c 'PASS.*JIT differential' agent-f-tests.log)" -ge 61
       - name: Fresh-base registration check (045fc0d)
@@ -70,6 +71,7 @@ jobs:
           bash tests/programs/agent-d/build-test-app.sh
           make
           bash tests/run.sh > "$GITHUB_WORKSPACE/fresh.log" 2>&1 || true
+          echo "agent-f fresh-base comparisons: $(grep -c 'PASS.*JIT differential' "$GITHUB_WORKSPACE/fresh.log")"
           tail -n 30 "$GITHUB_WORKSPACE/fresh.log"
           awk '/^Passed:/ { complete = ($2 >= 174 && $4 == 0 && $6 == 0) } END { exit !complete }' "$GITHUB_WORKSPACE/fresh.log"
           test "$(grep -c 'PASS.*JIT differential' "$GITHUB_WORKSPACE/fresh.log")" -ge 61
