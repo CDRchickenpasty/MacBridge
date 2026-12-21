@@ -67,12 +67,6 @@
   shim return), struct/union/array/vector `@property` synthesis,
   arena-bounded buffers (bump arena slots not reclaimed until process exit;
   `shim_free` skips them), `@throw` unwinding (personality stubs).
-- CoreFoundation subset, AppKit subset + X11/Xvfb backend, and `.app` bundle
-  loader (agent D): CFString/CFArray/CFDictionary/CFRunLoop/CFBundle/bplist00,
-  NSApplication/NSWindow/NSView/NSTextField/NSResponder/NSEvent, TestApp
-  probe + `tests/programs/agent-d/build-test-app.sh`; validated under Xvfb
-  on the PR #7 verified base; registration is an idempotent script in
-  `tests/programs/agent-d/apply_registration.py`.
 - objc: from-scratch Objective-C runtime for ARM64 guests (Apple/clang ABI 2
   metadata): `__objc_classlist` class/metaclass registration, big and small
   relative method lists, `__objc_catlist` categories, ivar lists, lazy

@@ -830,10 +830,11 @@ def main():
         compat_objc_block,
         "COMPATIBILITY.md agent D ObjC Cocoa table",
     )
-    replace_once(
+    insert_once(
         p("CHANGELOG.md"),
+        "- CoreFoundation subset, AppKit subset + X11/Xvfb backend, and "
+        "`.app` bundle",
         "## 0.3.6 (in development)\n\n",
-        "## 0.3.6 (in development)\n\n"
         "- CoreFoundation subset, AppKit subset + X11/Xvfb backend, and `.app` bundle\n"
         "  loader (agent D): CFString/CFArray/CFDictionary/CFRunLoop/CFBundle/bplist00,\n"
         "  NSApplication/NSWindow/NSView/NSTextField/NSResponder/NSEvent, TestApp\n"
