@@ -59,7 +59,6 @@ typedef unsigned long long u64;
 #define ARGS6 u64 self, u64 sel, u64 a2, u64 a3, u64 a4, u64 a5
 #define UNUSED6 (void)sel; (void)a2; (void)a3; (void)a4; (void)a5
 
-static void *g_nsobject_cls;
 static void *g_nsoperation_cls;
 static void *g_nsoperationqueue_cls;
 static int g_nsop_inited;
@@ -505,7 +504,7 @@ static void nsop_init_classes(void) {
     (void)mb_objc_class_bridge_class_named("NSObject");
 #else
     mb_objc_runtime_init();
-    g_nsobject_cls = mb_foundation_nsobject_class();
+    (void)mb_foundation_nsobject_class();
 #endif
 #ifdef MB_NSOP_USE_BRIDGE
     g_nsoperation_cls = nsop_make_class("NSOperation", 8);
