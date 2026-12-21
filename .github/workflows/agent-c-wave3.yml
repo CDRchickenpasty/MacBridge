@@ -71,6 +71,35 @@ jobs:
         run: |
           set -o pipefail
           bash tests/run.sh 2>&1 | tee loader-tests.log
+      - name: Re-validate agent C registration on main (054dec2) worktree
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          {
+            echo "main re-validation: origin/main worktree + branch owned files"
+            git fetch --depth=100 origin main >/dev/null 2>&1
+            rm -rf ../main-check
+            git worktree add --detach ../main-check origin/main >/dev/null 2>&1 || {
+              echo "worktree add failed"; exit 0; }
+            echo "main head: $(git -C ../main-check rev-parse --short HEAD)"
+            cp src/*.c src/*.h ../main-check/src/ 2>/dev/null
+            cp src/foundation/*.c src/foundation/*.h ../main-check/src/foundation/ 2>/dev/null
+            mkdir -p ../main-check/tests/programs/agent-c
+            cp tests/programs/agent-c/* ../main-check/tests/programs/agent-c/ 2>/dev/null
+            cd ../main-check
+            echo "-- check on main --"
+            python3 tests/programs/agent-c/apply_registration.py --check . 2>&1 | tail -6
+            echo "-- apply on main --"
+            python3 tests/programs/agent-c/apply_registration.py . 2>&1 | tail -6
+            echo "-- recheck on main --"
+            python3 tests/programs/agent-c/apply_registration.py --check . 2>&1 | tail -6
+            echo "-- apply2 on main --"
+            python3 tests/programs/agent-c/apply_registration.py . 2>&1 | tail -6
+            echo "-- status on main --"
+            git status --short | head -20
+          } > main-reval.log 2>&1
+          exit 0
       - name: T1 clang emission inventory
         if: always()
         shell: bash
@@ -91,6 +120,7 @@ jobs:
             objc-tests.log
             loader-tests.log
             reg-*.log
+            main-reval.log
           if-no-files-found: ignore
           retention-days: 14
       - name: ObjC suite diagnostics and summaries
@@ -121,6 +151,10 @@ jobs:
           sed -n '/^===== agent-c failure summary =====$/,/^===== end summary =====$/p' objc-tests.log 2>/dev/null | head -n 260 || true
           echo "===== fail codes and engine errors ====="
           grep -a -n -E "^(FAIL |FAIL:|mb-loader:|mb-objc:|branch to unmapped|load at 0x|store at 0x|pc 0x.* is not|unknown instruction|guest call)" objc-tests.log 2>/dev/null | tail -n 70 || true
+          echo "===== main re-validation ====="
+          cat main-reval.log 2>/dev/null | head -n 40 || true
+          echo "===== wave 3 probe symbols ====="
+          sed -n '/== wave 3 probes: undefined symbols/,/== sync: use_sync disassembly/p' inventory.log 2>/dev/null | head -n 80 || true
           echo "===== debug: bridging ====="
           grep -a -A14 '^--- ObjC debug (agent-c-bridging)' objc-tests.log 2>/dev/null | head -n 18 || true
           echo "===== debug: struct-property ====="
@@ -129,4 +163,8 @@ jobs:
           grep -a -A14 '^--- ObjC debug (agent-c-sync)' objc-tests.log 2>/dev/null | head -n 18 || true
           echo "===== debug: proxy ====="
           grep -a -A14 '^--- ObjC debug (agent-c-proxy)' objc-tests.log 2>/dev/null | head -n 18 || true
+          echo "===== key summaries ====="
+          grep -a -E "agent-c: Passed|RESULT digest|JIT differential" objc-tests.log 2>/dev/null | tail -4 || true
+          grep -a -E "Passed: [0-9]+|Failed: [0-9]+|JIT differential|SKIP|skip:" loader-tests.log 2>/dev/null | tail -8 || true
+          grep -a -E "^(ok |patched |would patch)" reg-c-check.log reg-c-recheck.log reg-c-apply2.log 2>/dev/null | tail -12 || true
           exit 0
