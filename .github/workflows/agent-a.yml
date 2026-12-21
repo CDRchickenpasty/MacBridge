@@ -86,6 +86,11 @@ jobs:
           git fetch --no-tags --depth=1 origin "$base"
           rm -rf /tmp/mb-fresh && mkdir -p /tmp/mb-fresh
           git archive FETCH_HEAD | tar -x -C /tmp/mb-fresh
+          # Overlay the branch's round-2 agent A sources, headers and new test
+          # programs (the registration script only edits shared files).
+          cp src/arm64.c src/thread.c src/mach_ipc.c src/mb_mach_ipc.h /tmp/mb-fresh/src/
+          cp tests/programs/agent-a/agent-a-mach-rights.c /tmp/mb-fresh/tests/programs/agent-a/
+          cp tests/programs/agent-a/agent-a-jit-threads.c /tmp/mb-fresh/tests/programs/agent-a/
           cp tests/programs/agent-a/apply_registration.py /tmp/mb-fresh/tests/programs/agent-a/
           cp tests/programs/agent-b/apply_registration.py /tmp/mb-fresh/tests/programs/agent-b/
           cp tests/programs/agent-b/run-agent-b.sh /tmp/mb-fresh/tests/programs/agent-b/
