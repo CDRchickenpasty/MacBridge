@@ -288,7 +288,10 @@ int mb_xpc_transport_listen(const char *service, mb_xpc_endpoint_t **out,
     struct sockaddr_un sun;
     memset(&sun, 0, sizeof(sun));
     sun.sun_family = AF_UNIX;
-    strncpy(sun.sun_path, path, sizeof(sun.sun_path) - 1);
+    size_t plen = strlen(path);
+    if (plen >= sizeof(sun.sun_path)) plen = sizeof(sun.sun_path) - 1;
+    memcpy(sun.sun_path, path, plen);
+    sun.sun_path[plen] = '\0';
     if (bind(fd, (struct sockaddr *)&sun, sizeof(sun)) != 0) {
         seterr(err, errlen, "bind %s: %s", path, strerror(errno));
         close(fd);
@@ -392,7 +395,10 @@ int mb_xpc_transport_connect(const char *service, int timeout_ms,
     struct sockaddr_un sun;
     memset(&sun, 0, sizeof(sun));
     sun.sun_family = AF_UNIX;
-    strncpy(sun.sun_path, path, sizeof(sun.sun_path) - 1);
+    size_t plen = strlen(path);
+    if (plen >= sizeof(sun.sun_path)) plen = sizeof(sun.sun_path) - 1;
+    memcpy(sun.sun_path, path, plen);
+    sun.sun_path[plen] = '\0';
     int rc = connect(fd, (struct sockaddr *)&sun, sizeof(sun));
     if (rc != 0 && errno != EINPROGRESS) {
         seterr(err, errlen, "connect %s: %s", path, strerror(errno));
