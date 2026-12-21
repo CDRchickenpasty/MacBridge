@@ -108,12 +108,25 @@ static int catch_type_matches(uintptr_t tptr, struct _Unwind_Exception *exc) {
     if (ns_type && tptr == ns_type)
         return obj_is_kind_of_name(obj, "NSException");
     uint64_t words[3];
-    if (!mb_unwind_mem_read(tptr, words, sizeof(words))) return 0;
+    if (!mb_unwind_mem_read(tptr, words, sizeof(words))) {
+        if (getenv("MB_UNWIND_DEBUG"))
+            fprintf(stderr, "unwind: catch tptr=%llx unreadable\n",
+                    (unsigned long long)tptr);
+        return 0;
+    }
     uintptr_t name = (uintptr_t)words[1];
     uintptr_t cls = (uintptr_t)words[2];
+    if (getenv("MB_UNWIND_DEBUG"))
+        fprintf(stderr,
+                "unwind: catch tptr=%llx id=%llx ns=%llx name=%llx cls=%llx\n",
+                (unsigned long long)tptr, (unsigned long long)id_type,
+                (unsigned long long)ns_type, (unsigned long long)name,
+                (unsigned long long)cls);
     if (name) {
         char cname[128];
         if (read_cstr_safe(name, cname, sizeof(cname))) {
+            if (getenv("MB_UNWIND_DEBUG"))
+                fprintf(stderr, "unwind: catch name=%s\n", cname);
             if (strcmp(cname, "id") == 0) return 1;
             if (obj_is_kind_of_name(obj, cname)) return 1;
         }
@@ -236,7 +249,11 @@ static int lsda_action_choose(const mb_lsda_t *lc,
         if (!mb_unwind_sleb_read(&pos, &ttype)) break;
         if (ttype > 0) {
             if (!(actions & _UA_FORCE_UNWIND)) {
-                if (ttype_entry_matches(lc, (uint64_t)ttype, exc)) {
+                int matched = ttype_entry_matches(lc, (uint64_t)ttype, exc);
+                if (getenv("MB_UNWIND_DEBUG"))
+                    fprintf(stderr, "unwind: action ttype=%lld match=%d\n",
+                            (long long)ttype, matched);
+                if (matched) {
                     *selector = (uint64_t)ttype;
                     return 1;
                 }
@@ -248,8 +265,12 @@ static int lsda_action_choose(const mb_lsda_t *lc,
         int64_t next = 0;
         if (!mb_unwind_sleb_read(&pos, &next)) break;
         if (next == 0) break;
-        if (next < 0 || next > 0x100000) break;
-        pos = offset_field + (uintptr_t)next;
+        /* Negative offsets walk backwards through the table: clang lays the
+         * action records out in reverse catch order (the first @catch clause
+         * is the last record, and its "next" is a negative SLEB128). */
+        if (next < -0x100000 || next > 0x100000) break;
+        pos = (uintptr_t)((int64_t)offset_field + next);
+        if (pos < lc->action_table) break;
     }
     if (has_cleanup && (actions & _UA_CLEANUP_PHASE)) {
         *selector = 0;
@@ -277,8 +298,21 @@ _Unwind_Reason_Code __objc_personality_v0(
     uintptr_t ip_off = site - func_start;
     mb_lsda_t lc;
     memset(&lc, 0, sizeof(lc));
-    if (!lsda_find_call_site(lsda, func_start, ip_off, &lc))
+    if (!lsda_find_call_site(lsda, func_start, ip_off, &lc)) {
+        if (getenv("MB_UNWIND_DEBUG"))
+            fprintf(stderr,
+                    "unwind: pers act=%d ip=%llx fs=%llx lsda=%llx no site\n",
+                    (int)actions, (unsigned long long)ip,
+                    (unsigned long long)func_start, (unsigned long long)lsda);
         return _URC_CONTINUE_UNWIND;
+    }
+    if (getenv("MB_UNWIND_DEBUG"))
+        fprintf(stderr,
+                "unwind: pers act=%d ip=%llx fs=%llx lsda=%llx pad=%llx actent=%llx\n",
+                (int)actions, (unsigned long long)ip,
+                (unsigned long long)func_start, (unsigned long long)lsda,
+                (unsigned long long)lc.landing_pad,
+                (unsigned long long)lc.action_entry);
     if (lc.landing_pad == 0) return _URC_CONTINUE_UNWIND;
 
     if (actions & _UA_SEARCH_PHASE) {
@@ -315,7 +349,12 @@ void objc_exception_throw(void *exception) {
     rec->obj = exception;
     if (exception) (void)objc_retain(exception);
     g_last_thrown = rec;
+    if (getenv("MB_UNWIND_DEBUG"))
+        fprintf(stderr, "unwind: throw rec=%p obj=%p\n", (void *)rec,
+                exception);
     _Unwind_Reason_Code rc = _Unwind_RaiseException(&rec->unwind);
+    if (getenv("MB_UNWIND_DEBUG"))
+        fprintf(stderr, "unwind: throw rc=%d\n", (int)rc);
     if (rc != _URC_NO_REASON) {
         /* Uncaught: clang emits brk #1 after the noreturn call; end the guest
          * cleanly instead of reporting an unimplemented trap. */

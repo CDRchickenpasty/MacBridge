@@ -21,6 +21,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "mb_unwind.h"
 #include "macho.h"
@@ -1937,15 +1938,21 @@ static int compact_step(const mb_unwind_state_t *cur, uint32_t encoding,
  * x30 inside that stub, so the stub's frame must be skipped to reach the
  * guest caller whose LSDA owns the message send. */
 static int is_objc_stub_pc(uintptr_t pc) {
-    if (mb_dyld_image_count() == 0) return 0;
     static const char *names[] = {
         "_objc_msgSend", "_objc_msgSendSuper2", "_objc_msgSendSuper"
     };
-    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-        void *p = mb_dyld_lookup_flat(names[i]);
-        if (!p) continue;
-        uintptr_t a = (uintptr_t)p;
-        if (pc >= a && pc < a + 0x400) return 1;
+    size_t n = mb_dyld_image_count();
+    for (size_t i = 0; i < n; i++) {
+        mb_image_t *img = mb_dyld_image_at(i);
+        if (!img) continue;
+        for (size_t j = 0; j < sizeof(names) / sizeof(names[0]); j++) {
+            /* Per-image export lookup: mb_dyld_lookup_flat() would return the
+             * host shim (ctx.lookup_shim) first, never the guest stub. */
+            void *p = mb_dyld_lookup(img, names[j]);
+            if (!p) continue;
+            uintptr_t a = (uintptr_t)p;
+            if (pc >= a && pc < a + 0x400) return 1;
+        }
     }
     return 0;
 }
@@ -1956,6 +1963,11 @@ static int stub_frame_step(const mb_unwind_state_t *cur,
     uint64_t sp = cur->sp;
     uint64_t orig_lr = 0, orig_sp = 0;
     if (!rd64(sp + 72, &orig_lr) || !rd64(sp + 184, &orig_sp)) return 0;
+    if (getenv("MB_UNWIND_DEBUG"))
+        fprintf(stderr,
+                "unwind: stub frame pc=%llx sp=%llx orig_lr=%llx orig_sp=%llx\n",
+                (unsigned long long)cur->pc, (unsigned long long)sp,
+                (unsigned long long)orig_lr, (unsigned long long)orig_sp);
     if (orig_sp != sp + 192) return 0;
     if (orig_lr == 0) return 0;
     *next = *cur;
@@ -2015,6 +2027,11 @@ static int cursor_load(mb_cursor_t *c) {
 
 static int cursor_step_state(mb_cursor_t *c, mb_unwind_state_t *next) {
     if (!c->loaded) cursor_load(c);
+    /* A host IMP that calls objc_exception_throw through the guest dispatch
+     * stub runs inside the stub's own frame.  That frame has no unwind row of
+     * its own (it is an assembly stub) and its pc may even fall inside the
+     * range of the last row before it, so recognise it first. */
+    if (stub_frame_step(&c->regs, next)) return 1;
     if (c->have_row) {
         if (c->proc.pub.compact) {
             uint32_t mode = (uint32_t)(c->proc.pub.encoding & 0x0f000000u);
@@ -2026,7 +2043,6 @@ static int cursor_step_state(mb_cursor_t *c, mb_unwind_state_t *next) {
             return dwarf_step(&c->proc, &c->rules, &c->regs, next);
         }
     }
-    if (stub_frame_step(&c->regs, next)) return 1;
     return fallback_frame_step(&c->regs, next);
 }
 
@@ -2065,12 +2081,20 @@ static _Unwind_Reason_Code phase1_walk(const mb_unwind_state_t *root,
     for (int depth = 0; depth < 512; depth++) {
         if (c.regs.pc == 0) break;
         cursor_load(&c);
+        if (getenv("MB_UNWIND_DEBUG"))
+            fprintf(stderr, "unwind: p1 pc=%llx sp=%llx pers=%llx row=%d\n",
+                    (unsigned long long)c.regs.pc,
+                    (unsigned long long)c.regs.sp,
+                    (unsigned long long)c.proc.pub.personality,
+                    c.have_row);
         if (c.proc.pub.personality) {
             _Unwind_Personality_Fn pers =
                 (_Unwind_Personality_Fn)c.proc.pub.personality;
             _Unwind_Reason_Code r = pers(1, _UA_SEARCH_PHASE,
                                          exc->exception_class, exc,
                                          (struct _Unwind_Context *)&c);
+            if (getenv("MB_UNWIND_DEBUG"))
+                fprintf(stderr, "unwind: p1 pers rc=%d\n", (int)r);
             if (r == _URC_HANDLER_FOUND) {
                 exc->private_2 = c.regs.sp;
                 return _URC_NO_REASON;
@@ -2097,6 +2121,12 @@ static _Unwind_Reason_Code phase2_walk(const mb_unwind_state_t *root,
         int is_handler = 0;
         if (!forced && exc->private_2 != 0 && c.regs.sp == exc->private_2)
             is_handler = 1;
+        if (getenv("MB_UNWIND_DEBUG"))
+            fprintf(stderr,
+                    "unwind: p2 pc=%llx sp=%llx handler=%d pers=%llx\n",
+                    (unsigned long long)c.regs.pc,
+                    (unsigned long long)c.regs.sp, is_handler,
+                    (unsigned long long)c.proc.pub.personality);
         _Unwind_Action actions = _UA_CLEANUP_PHASE;
         if (is_handler) actions |= _UA_HANDLER_FRAME;
         if (forced) actions |= _UA_FORCE_UNWIND;
@@ -2112,6 +2142,8 @@ static _Unwind_Reason_Code phase2_walk(const mb_unwind_state_t *root,
             _Unwind_Reason_Code r = pers(1, actions, exc->exception_class,
                                          exc,
                                          (struct _Unwind_Context *)&c);
+            if (getenv("MB_UNWIND_DEBUG"))
+                fprintf(stderr, "unwind: p2 pers rc=%d\n", (int)r);
             if (r == _URC_INSTALL_CONTEXT) {
                 install_context(&c.regs);
                 return _URC_NO_REASON;

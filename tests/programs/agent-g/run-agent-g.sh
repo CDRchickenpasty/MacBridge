@@ -19,10 +19,15 @@ mkdir -p "$OUT" "$BUILD"
 
 # ---- host unwinder unit tests (no clang required) -------------------------
 # Link every host engine/runtime source (except main.c) so the test keeps
-# building when later agents add sources in other subdirectories.
+# building when later agents add sources in other subdirectories.  The
+# dyld_*.c files (other than dyld.c) are include-fragments that dyld.c
+# #includes, not translation units of their own.
 HOST_SRCS=()
 for f in "$ROOT"/src/*.c; do
-  [[ "$(basename "$f")" == "main.c" ]] && continue
+  case "$(basename "$f")" in
+    main.c|dyld_bind.c|dyld_rebase.c|dyld_load_commands.c|dyld_symbols.c|dyld_objc_sections.c)
+      continue ;;
+  esac
   [[ -f "$f" ]] && HOST_SRCS+=("$f")
 done
 for d in cf foundation appkit libdispatch; do
@@ -115,9 +120,11 @@ for t in agent-g-throw-single agent-g-try-catch agent-g-throw-across-frames \
   echo "RESULT guest $t $status interp=$rc0 jit=$rc1 eq=$eq marker=$mk"
   if [[ $status != PASS ]]; then
     echo "--- $t interpreter output (rc=$rc0) ---" >&2
-    printf '%s\n' "$out0" | tail -8 >&2
+    printf '%s\n' "$out0" | tail -20 >&2
     echo "--- $t JIT output (rc=$rc1) ---" >&2
-    printf '%s\n' "$out1" | tail -8 >&2
+    printf '%s\n' "$out1" | tail -20 >&2
+    echo "--- $t unwind trace (MB_UNWIND_DEBUG=1, interpreter) ---" >&2
+    MB_UNWIND_DEBUG=1 MB_JIT=0 "$LOADER" "$bin" 2>&1 | tail -80 >&2
   fi
 done
 exit 0
