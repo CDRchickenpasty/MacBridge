@@ -5,18 +5,26 @@ Owned files only; shared files are patched by
 `tests/programs/agent-i/apply_registration.py` (the branch itself leaves
 them untouched). No changes to agent A/B/C/D files, no shared-file edits.
 
-> Verification (measured, not derived): the code commit `45834b8` passed the
-> branch-local workflow **Agent I XPC + cross-process IPC** on GitHub Actions
-> (run https://github.com/CDRchickenpasty/MacBridge/actions/runs/50715348384,
-> job 156495111600): `tests/run.sh` reported **Passed: 169 Failed: 0
-> Skipped: 0** and exactly **54** `PASS.*JIT differential` lines, including
-> the new `JIT differential agent-i-xpc-no-server-O2 == interpreter` and the
-> AppKit/Xvfb baseline checks. The host in-process unit test, the build of the
-> four ARM64 guest programs, and all six two-process exchanges passed.
-> Two earlier runs of this branch are part of the record: the first exposed the
-> `CFMessagePortSendRequest` guest trampoline plus the need for guest-visible
-> XPC buffers (fixed with the `__MB_XPC` arena), and the second exposed the
-> ObjC bridge host-test link (fixed by adding the XPC sources to that compile).
+> Verification (measured): the final code commit `4619e81` (temporary
+> branch-local workflow, now removed) passed both **Agent I XPC / CFMessagePort
+> tests** and the **Registration validation on 045fc0d and pinned fresh base**
+> job (run https://github.com/CDRchickenpasty/MacBridge/actions/runs/50717498464,
+> job 156501901637). On `045fc0d` with A-D applied, the idempotent
+> registration script produced **Passed: 169 Failed: 0 Skipped: 0**; on the
+> pinned fresh base `1f30019` with A-D and agent I applied it produced
+> **Passed: 168 Failed: 0 Skipped: 0**. The first host check (`--check`)
+> requested 23 patches on `045fc0d`, the second `--check` requested none, and a
+> second apply changed nothing. The earlier code commit `45834b8` also passed
+> the A-D-independent branch suite with the same 169/0/0 and 54 JIT
+> differential lines. Three earlier runs are part of the record: the first
+> exposed the `CFMessagePortSendRequest` guest trampoline plus the need for
+> guest-visible XPC buffers (fixed with the `__MB_XPC` arena), the second
+> exposed the ObjC bridge host-test link (fixed by adding the XPC sources to
+> that compile when the block exists), and the third exposed the optional
+> bridge-host anchor on the pinned fresh base (now skipped cleanly). The
+> temporary `.github/workflows/agent-i-xpc.yml` was removed, so the final
+> branch diff is additions-only to the I-owned files plus
+> `apply_registration.py` (15 files, 0 deletions).
 
 ---
 
@@ -242,9 +250,9 @@ uses `timeout 10` for the client and 5 s bounded waits for the server.
 | `tests/programs/agent-i/agent-i-cfport.c` | 110 | Two-process CFMessagePort request/reply test |
 | `tests/programs/agent-i/agent-i-xpc-no-server.c` | 43 | Standalone no-server error event test |
 | `tests/programs/agent-i/cfport_stub.S` | 22 | Guest trampoline forwarding x0..x7 + d0/d1 |
-| `tests/programs/agent-i/xpc_unit_test.c` | ~260 | Host in-process serialization/API unit tests |
+| `tests/programs/agent-i/xpc_unit_test.c` | 235 | Host in-process serialization/API unit tests |
 | `tests/programs/agent-i/run-xpc-test.sh` | 191 | Build + two-process orchestration for interp/JIT |
-| `tests/programs/agent-i/apply_registration.py` | 431 | Idempotent shared-file registration requests |
+| `tests/programs/agent-i/apply_registration.py` | 432 | Idempotent shared-file registration requests |
 
 ---
 
@@ -278,10 +286,11 @@ for the listener socket and timing out both processes:
 - Manifest entry: run_output + run_diff = **+2 PASS**, **+1 JIT
   differential comparison** (measured).
 - **Branch-local measured: 169 PASS / 54 comparisons / 0 fail / 0 skip**
-  (>= 157+12, >= 53+1).
-- Fresh-tree registration expectation: **168 / 54 / 0 / 0** (base 156/53 +
-  12/1) — ci.yml anchors updated by the registration script (optional on
-  trees without those workflow lines).
+  (>= 157+12, >= 53+1) on `045fc0d` with A-D and the registration script
+  applied.
+- **Pinned fresh-tree measured: 168 / 54 / 0 / 0** (base 156/53 + 12/1) on
+  `1f30019` with A-D and agent I applied; ci.yml anchors updated by the
+  registration script (optional on trees without those workflow lines).
 
 Error paths covered: unknown/missing server (NULL event), truncated/unknown
 encodings and limit violations (unit tests), bad handshake (listener keeps
@@ -294,16 +303,51 @@ on their own output.
 
 ## 7. CI status (branch-local) — PASS
 
-Branch-local workflow `.github/workflows/agent-i-xpc.yml` on commit `45834b8`
-passed: **Agent I XPC / CFMessagePort tests, 52s, job 156495111600**
-(https://github.com/CDRchickenpasty/MacBridge/actions/runs/50715348384).
-The gate assertions saw `Passed: 169 Failed: 0 Skipped: 0` and exactly 54
-`PASS.*JIT differential` lines. The registration script updates the branch
-gate from 157/53 to 169/54 and the pinned fresh-tree gate from 156/53 to
-168/54, adds the agent I source copies into the fresh tree, includes `i` in the
-registration loop, and adds `run-xpc-test.sh` to ShellCheck/bash -n lists.
-The sanitizer job builds the same sources; no skips are introduced by the
-agent I block on x86-64 with clang/ld64.lld installed.
+Validation run: https://github.com/CDRchickenpasty/MacBridge/actions/runs/50717498464
+(job 156501901637, success) on final code commit `4619e81`. The temporary
+branch-local workflow was removed before the PR, so it is **absent from the PR
+diff**; the branch diff is additions-only to I-owned files plus the
+registration script. On `045fc0d` with A-D applied: **Passed: 169 Failed: 0
+Skipped: 0**, 54 JIT differential comparisons, `--check` requested 23 patches
+then none, and the second apply changed nothing. On the pinned fresh base
+`1f30019` with A-D and agent I applied: **Passed: 168 Failed: 0 Skipped: 0**,
+54 JIT differential comparisons, `--check` requested patches then none, and the
+second apply changed nothing. The registration script requests a shared
+`ci.yml` patch: branch gate 157/53 -> 169/54, fresh gate 156/53 -> 168/54, and
+the fresh-tree copy/registration list (below); the coordinator overrides the
+final folded totals when other agents' checks are folded in. The sanitizer job
+builds the same sources; no skips are introduced by the agent I block on
+x86-64 with clang/ld64.lld installed.
+
+Shared `ci.yml` edit requests made by `apply_registration.py` (each is an
+optional replacement anchored on the 045fc0d baseline; the coordinator
+overrides final folded totals):
+
+```diff
+           cp tests/programs/agent-d/apply_registration.py /tmp/mb-fresh/tests/programs/agent-d/
++          cp -r tests/programs/agent-i /tmp/mb-fresh/tests/programs/
++          cp -r src/xpc /tmp/mb-fresh/src/
++          cp src/mb_xpc.h /tmp/mb-fresh/src/
+
+-          for a in a b c d; do
++          for a in a b c d i; do
+
+-          awk '/^Passed:/ { complete = ($2 >= 157 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log
++          awk '/^Passed:/ { complete = ($2 >= 169 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log
+
+-          test "$(grep -c 'PASS.*JIT differential' clang-program-tests.log)" -eq 53
++          test "$(grep -c 'PASS.*JIT differential' clang-program-tests.log)" -eq 54
+
+-          awk '/^Passed:/ { complete = ($2 == 156 && $4 == 0 && $6 == 0) } END { exit !complete }' "$GITHUB_WORKSPACE/fresh.log"
++          awk '/^Passed:/ { complete = ($2 == 168 && $4 == 0 && $6 == 0) } END { exit !complete }' "$GITHUB_WORKSPACE/fresh.log"
+
+-          test "$diff_count" -eq 53
++          test "$diff_count" -eq 54
+```
+
+The script also appends `tests/programs/agent-i/run-xpc-test.sh` to the
+ShellCheck and `bash -n` file lists in `ci.yml` (exact appended text), and
+adds the three fresh-tree copy lines shown above.
 
 ---
 
@@ -352,10 +396,11 @@ agent I block on x86-64 with clang/ld64.lld installed.
 is idempotent and anchors on the A-D-integrated tree:
 1. Makefile: append the four `src/xpc/*.c` sources to `SRCS`; ensure
    `$(dir $@)` object directories (idempotent if D already did it).
-2. tests/run.sh: add the four sources to `build()` and to the ObjC bridge
-   host-test compile (which links `shims.c`); add the agent I suite hook
-   before the summary (folds Passed/Failed from the host script and surfaces
-   PASS lines).
+2. tests/run.sh: add the four sources to `build()` and, when that block
+   exists, to the ObjC bridge host-test compile (which links `shims.c`; the
+   pinned fresh base `1f30019` predates it, so the anchor is optional); add
+   the agent I suite hook before the summary (folds Passed/Failed from the
+   host script and surfaces PASS lines).
 3. src/shims.c: include `mb_xpc.h`, add `mb_xpc_shim_lookup` before the
    `___stdoutp` data fallback, add `mb_xpc_shim_call` at the top of
    `mb_shim_call`.
@@ -370,15 +415,15 @@ is idempotent and anchors on the A-D-integrated tree:
    copy `tests/programs/agent-i`, `src/xpc` and `src/mb_xpc.h` into the
    fresh tree; include `i` in the registration loop; update branch and
    fresh counts (169/54 and 168/54); add the host script to ShellCheck and
-   bash -n lists.
+   bash -n lists. The coordinator overrides the final folded totals if other
+   agents' registrations change the shared gate counts; the numbers above are
+   the agent I request against the 045fc0d baseline (157/53 + 12/1) and the
+   pinned fresh baseline (156/53 + 12/1).
 8. Docs: ARCHITECTURE XPC/transport section, COMPATIBILITY XPC/CF tables,
    CHANGELOG 0.3.6 entry.
-9. Branch-local CI (owned new workflow `agent-i-xpc.yml`): builds TestApp.app
-   and starts Xvfb so the gate matches both main and pinned-base AppKit runs.
 
-The branch also adds the owned workflow `.github/workflows/agent-i-xpc.yml`
-(76 lines); it only triggers on `feat/agent-i-xpc` and does not edit the
-shared `ci.yml` file.
+The temporary branch workflow used for the measured validation was removed;
+no `.github/workflows/agent-i-xpc.yml` is present in the final branch diff.
 
 No edits to `src/mach_ipc.c`, `mb_mach_ipc.h`, `mb_thread*`, `tls*`,
 `dyld*`, `objc_*`, `foundation/*`, `cf/*`, `appkit/*`, `cf_core.c` or
