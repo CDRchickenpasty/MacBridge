@@ -1,0 +1,39 @@
+name: Wave 1 registration apply
+
+on:
+  push:
+    branches: [integration/agent-e-wave-1]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Apply registration scripts in order
+        run: |
+          set -euo pipefail
+          : > wave1-registration.log
+          for a in a b c d f h; do
+            script="tests/programs/agent-$a/apply_registration.py"
+            echo "=== agent $a ===" >> wave1-registration.log
+            echo "-- check (before) --" >> wave1-registration.log
+            python3 "$script" --check . 2>&1 | tee -a wave1-registration.log
+            echo "-- apply (first) --" >> wave1-registration.log
+            python3 "$script" . 2>&1 | tee -a wave1-registration.log
+            echo "-- check (after first) --" >> wave1-registration.log
+            python3 "$script" --check . 2>&1 | tee -a wave1-registration.log
+            echo "-- apply (second) --" >> wave1-registration.log
+            python3 "$script" . 2>&1 | tee -a wave1-registration.log
+            echo "-- check (after second) --" >> wave1-registration.log
+            python3 "$script" --check . 2>&1 | tee -a wave1-registration.log
+          done
+          git config user.name "MacBridge CI"
+          git config user.email "actions@github.com"
+          git add -A
+          git commit -m "integration: apply Wave 1 registration scripts"
+          git push
