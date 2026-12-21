@@ -35,6 +35,17 @@ pressure source types, NSOperation subclassing/dependencies/KVO, barrier
 APIs.  Guest tests: `tests/programs/agent-e/run-agent-e.sh`; registration:
 `tests/programs/agent-e/apply_registration.py`.
 
+## XPC and CFMessagePort (agent I)
+
+In development: minimal XPC C API (connections, string/int64/data/array/
+dictionary objects, retain/release) plus CFMessagePort local/remote/
+SendRequest/Invalidate over an AF_UNIX stream transport in `$MB_XPC_DIR`/
+`/tmp/mb-xpc-<uid>` with a 16-byte handshake, length-prefixed frames and a
+1 MiB limit.  NULL is the only failure event; no XPC_TYPE_*/error objects,
+NSXPCConnection, authentication or run-loop source.  Guest tests:
+`tests/programs/agent-i/run-xpc-test.sh`; registration:
+`tests/programs/agent-i/apply_registration.py`.
+
 ## Next work items
 
 1. Expand AArch64 decoder: 64/32-bit immediate & register forms, load/store
