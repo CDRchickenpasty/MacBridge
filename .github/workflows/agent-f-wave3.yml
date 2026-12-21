@@ -14,6 +14,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Install toolchain and DejaVu font
         run: |
+          sudo rm -f /etc/apt/sources.list.d/*microsoft* /etc/apt/sources.list.d/azure* 2>/dev/null || true
           sudo apt-get update -qq
           sudo apt-get install -y make python3 gcc clang lld llvm libx11-dev xvfb x11-utils fonts-dejavu-core
       - name: Build ObjCApp.app and agent-d ObjC tests
@@ -64,11 +65,13 @@ jobs:
           echo "gcc suite rc=$rc_gcc"
           grep -nE '^(FAIL|SKIP)' suite-gcc.log | head -60
           tail -n 6 suite-gcc.log
+          echo "gcc comparisons: $(grep -c 'PASS.*JIT differential' suite-gcc.log)"
           rm -rf build
           CC=clang CLANG=clang bash tests/run.sh > suite-clang.log 2>&1; rc_clang=$?
           echo "clang suite rc=$rc_clang"
           grep -nE '^(FAIL|SKIP)' suite-clang.log | head -60
           tail -n 6 suite-clang.log
+          echo "clang comparisons: $(grep -c 'PASS.*JIT differential' suite-clang.log)"
           test "$rc_gcc" -eq 0 && test "$rc_clang" -eq 0
       - name: Upload logs
         if: always()
@@ -90,6 +93,7 @@ jobs:
           fetch-depth: 0
       - name: Install toolchain and DejaVu font
         run: |
+          sudo rm -f /etc/apt/sources.list.d/*microsoft* /etc/apt/sources.list.d/azure* 2>/dev/null || true
           sudo apt-get update -qq
           sudo apt-get install -y make python3 gcc clang lld llvm libx11-dev xvfb x11-utils fonts-dejavu-core
       - name: Re-validate base 054dec2 with Wave 3 registration
@@ -127,6 +131,7 @@ jobs:
           echo "fresh suite rc=$rc"
           grep -nE '^(FAIL|SKIP)' fresh.log | head -60
           tail -n 6 fresh.log
+          echo "fresh comparisons: $(grep -c 'PASS.*JIT differential' fresh.log)"
           mkdir -p "$GITHUB_WORKSPACE/fresh-logs"
           cp reg-*.log fresh.log xvfb.log "$GITHUB_WORKSPACE/fresh-logs/" 2>/dev/null || true
           exit $rc

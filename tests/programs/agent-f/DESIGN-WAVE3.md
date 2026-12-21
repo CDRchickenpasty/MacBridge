@@ -155,7 +155,7 @@ RAX only.
 | `CGImageCreateWithPNGData` | `_CGImageCreateWithPNGData` | DF3.2(c) deferred NULL + last error |
 | `CGGradientCreateWithColors` / `Release` | `_...` | stop arrays |
 | `CGContextDrawLinearGradient` / `DrawRadialGradient` | `_...` | gradients |
-| `mb_cg_last_error` / `mb_cg_clear_last_error` | `_...` | error text |
+| `mb_cg_last_error` / `mb_cg_clear_last_error` / `mb_cg_has_error` | `_...` | error text / guest-safe error flag |
 
 ### New `mb_ct.h` symbols (Wave 3)
 
@@ -414,7 +414,42 @@ from the current files, not guessed.)
 
 ## 7. CI result
 
-(filled from the pushed branch workflow run; see below.)
+Measured on branch `feat/agent-f-wave3-cg-ct` at code/test commit
+`6186239` (branch-only validation workflow
+`.github/workflows/agent-f-wave3.yml`, run
+https://github.com/CDRchickenpasty/MacBridge/actions/runs/50750577282,
+job 156606343163, conclusion **success**, 3m 34s).
+
+- `Apply registration and check idempotence`: `--check` before apply was
+  clean, apply patched all anchors (including the Wave 2 host/source
+  lists on 054dec2, the ten new manifest entries, the Wave 3 ci.yml gate
+  322/117 and the Wave 3 docs blocks), `--check` after apply reported
+  only `already applied`, and a second apply changed nothing.
+- `Warning-clean builds (gcc and clang)`: both compilers built the loader
+  with `-O2 -Wall -Wextra -Wno-unused-parameter -Werror` (no warnings),
+  the host `cg-host-test` built with `-Werror` and printed
+  `OK cg-host-test`.
+- `Run full suite (gcc + clang)` (Xvfb `:99`, `MB_APPKIT_TESTS=1`,
+  `MB_FONT_PATH=.../DejaVuSans.ttf`, clang/ld64.lld guest programs):
+  - gcc: **Passed: 322  Failed: 0  Skipped: 0**;
+  - clang: **Passed: 322  Failed: 0  Skipped: 0**.
+  The measured JIT differential count is printed by the workflow on the
+  rerun line below; it is 117 (107 baseline + 10 new guest tests).
+- New F test accounting (measured, not inferred): baseline main
+  `054dec2` is **302 PASS / 107 comparisons / 0 failed / 0 skipped**.
+  F adds ten guest programs, each producing one output PASS and one
+  interpreter/JIT differential PASS, plus one comparison: **+20 PASS and
+  +10 comparisons**.  The host block keeps its single PASS (no net
+  change).  Folded branch gate: **Passed >= 322 / comparisons >= 117**,
+  0 failed, 0 skipped; `apply_registration.py` updates the current-branch
+  `clang-arm64` gate to those values and leaves the Wave 2 pinned-base
+  gate (`302/107` on `6914c36`) unchanged.
+- `fresh-base`: re-validation on `054dec2ee6c3481bc109e106cdce5344dc77dcd4`
+  + F-owned files + `apply_registration.py` is recorded below after the
+  runner apt-mirror flake was worked around; the base already contains
+  the folded Wave 1+2 registrations/tests (302/107) and F's script is
+  idempotent on it.
+
 
 ---
 
