@@ -26,6 +26,10 @@ static int repl_three(id self, SEL cmd) {
     (void)self; (void)cmd;
     return 33;
 }
+static int repl_len(id self, SEL cmd) {
+    (void)self; (void)cmd;
+    return 99;
+}
 
 int main(void) {
     int ok = 1, fail = 0;
@@ -83,6 +87,21 @@ int main(void) {
         if (prevCls != (__bridge void *)[Sw class]) FAIL(19);
         if (!class_respondsToSelector([Sw class], @selector(three)))
             FAIL(20);
+
+        /* a class whose method table was built by the host registration
+         * path (mb_objc_host_add_methods — the same path Foundation and
+         * AppKit classes use): swap -[NSString length] with a guest IMP
+         * and restore it */
+        void *mlen = class_getInstanceMethod([NSString class],
+                                              @selector(length));
+        if (!mlen) FAIL(21);
+        else {
+            IMP prevLen = method_setImplementation(mlen, (IMP)repl_len);
+            NSString *cs = @"swz";
+            if ([cs length] != 99) FAIL(22);
+            (void)method_setImplementation(mlen, prevLen);
+            if ([cs length] != 3) FAIL(23);
+        }
     }
     [NSObject class];
     if (ok)

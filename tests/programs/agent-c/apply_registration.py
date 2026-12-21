@@ -28,10 +28,11 @@ Shared-file anchors:
     after the hello_bind block ending "fi"; both are below that line, so the
     three anchors are disjoint and order-independent.
     The hook parses run-agent-c.sh's "RESULT <name> PASS|FAIL ..." lines and
-    calls ok/bad itself: 18 PASS for the checks (17 guest tests + NSLog
-    deterministic digest) and 17 "PASS: JIT differential <name> ==
-    interpreter" lines for the interp/JIT comparisons, i.e. +35 PASS and
-    +17 comparisons in the standard tests/run.sh summary.
+    calls ok/bad itself: 32 PASS for the checks (31 guest tests + NSLog
+    deterministic digest) and 31 "PASS: JIT differential <name> ==
+    interpreter" lines for the interp/JIT comparisons, i.e. +63 PASS and
+    +31 comparisons over the pre-agent-C suite (Wave 3 adds 14 tests:
+    +28 PASS and +14 comparisons over the 302/107 baseline).
   * src/main.c and src/shims.c are untouched by agents A and B.
   * No g_sysmap entries are added (no Darwin syscalls), so no key overlap
     with agent A's 286, 301-309, 334, 360, 361, 372, 610, 611.
@@ -689,15 +690,15 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
 | KVO (single key) | CI-tested | automatic setter KVO via per-class `NSKVONotifying_<Class>`, New/Old/Initial/Prior options, change dictionary kind/old/new keys, context-specific removal; `agent-c-kvo-basic.m`, `agent-c-kvo-options.m` |
 | NSNotificationCenter / NSNotification / NSNotificationQueue | CI-tested | selector and block observations, name/object filtering, tokens, `userInfo`, synchronous queue enqueue; `agent-c-notification-selector.m`, `agent-c-notification-block.m` |
 | NSMethodSignature / NSInvocation | CI-tested | type-encoding parser, integer/pointer arguments (indices 2..5), x0 return, `invokeWithTarget:`, `retainArguments`, `performSelector:`; `agent-c-invocation.m` |
-| Method swizzling / replacement | CI-tested | `class_addMethod`, `class_replaceMethod`, `method_setImplementation`, `method_exchangeImplementations`, argument/return introspection, `object_setClass`; `agent-c-swizzle.m` |
+| Method swizzling / replacement | CI-tested | `class_addMethod`, `class_replaceMethod`, `method_setImplementation`, `method_exchangeImplementations`, argument/return introspection, `object_setClass`; mutates the same method table used by class registration (host-registered Foundation/AppKit-path class methods can be swapped and restored); `agent-c-swizzle.m` |
 | Class clusters / NS<->CF bridge | CI-tested | `__NSCFString`/`__NSCFArray`/`__NSCFDictionary`/`__NSCFNumber`/`__NSCFData` factories, cached NSString<->CFString/NSArray<->CFArray/NSNumber<->CFNumber/NSData<->CFData identity, type-ID mapping; `agent-c-bridging.m` |
 | `@synchronized` | CI-tested | per-object recursive mutex, nested regions and guest thread exclusion; `agent-c-sync.m` |
 | NSFastEnumeration | CI-tested | `countByEnumeratingWithState:objects:count:` on NSArray/NSDictionary with guest-arena batches; `agent-c-fastenum.m` |
 | NSProxy | CI-tested | root proxy class with `methodSignatureForSelector:`/`forwardInvocation:` forwarding through `invokeWithTarget:`; `agent-c-proxy.m` |
-| Struct/union `@property` synthesis | CI-tested | <=16-byte non-FP composites via a guest return trampoline (x0/x1) and host setter (x2/x3); `agent-c-struct-property.m` |
+| Struct/union `@property` synthesis | CI-tested | <=16-byte integer/pointer composites via a guest return trampoline (x0/x1) and host setter (x2/x3); **HFA structs (CGPoint/CGRect) are NOT synthesized** (no FP-field layout; use manual accessors); `agent-c-struct-property.m` |
 | `+initialize` thread safety | CI-tested | one initializer per class, other threads wait on the init condition before dispatch; `agent-c-initialize-thread.m` |
 | Weak zeroing stress | CI-tested | weak slots zeroed under concurrent allocate/release; `agent-c-weak-stress.m` |
-| Documented gaps (Wave 3) | explicit | collection KVO (Insertion/Removal/Replacement, indexes key) and dotted KVO key paths not observed; observers not retained; direct ivar KVO needs manual will/did; NSInvocation struct/float/double args, struct returns, >4 user arguments and object return retention; direct `CFGetTypeID` on an NS object, CFDictionary -> NS, CFBoolean/CFURL/CFDate; FP/HFA and >16-byte struct properties, array/vector properties; swizzling classifies IMPs outside the main image segments as host; notification queue/coalescing is synchronous; enumeration mutation not detected; NSProxy default `methodSignatureForSelector:` is nil |
+| Documented gaps (Wave 3) | explicit | collection KVO (Insertion/Removal/Replacement, indexes key) and dotted KVO key paths not observed; observers not retained; direct ivar KVO needs manual will/did; NSInvocation struct/float/double args, struct returns, >4 user arguments and object return retention; direct `CFGetTypeID` on an NS object, CFDictionary -> NS, CFBoolean/CFURL/CFDate; HFA structs (CGPoint/CGRect) are not synthesized as properties, nor are FP/HFA or >16-byte structs and array/vector properties; swizzling classifies IMPs outside the main image segments as host; notification queue/coalescing is synchronous; enumeration mutation not detected; NSProxy default `methodSignatureForSelector:` is nil |
 """
     replace_once(
         p("COMPATIBILITY.md"),
@@ -728,8 +729,11 @@ NS<->CF bridge, `src/objc_sync.c` the per-object recursive
 `@synchronized` table, `src/objc_fastenum.c` NSArray/NSDictionary
 enumeration batches in the guest arena, and `src/objc_proxy.c` NSProxy
 forwarding; `objc_class_register.c` serialises `+initialize` with a
-condition variable.  Known gaps are listed in COMPATIBILITY.md
-(Documented gaps (Wave 3)).
+condition variable; `objc_properties.c` synthesizes accessors for
+<=16-byte integer/pointer struct/union properties through a guest return
+trampoline page attached to the image being registered (HFA structs such
+as CGPoint/CGRect are skipped: no FP-field synthesis).  Known gaps are
+listed in COMPATIBILITY.md (Documented gaps (Wave 3)).
 
 """
     replace_once_marker(
@@ -747,11 +751,12 @@ automatic setter KVO, New/Old/Initial/Prior), NSNotificationCenter and
 NSNotificationQueue, NSMethodSignature/NSInvocation, method swizzling /
 replacement, `__NSCF*` class clusters + NS<->CF bridge, `@synchronized`,
 NSFastEnumeration, NSProxy forwarding, struct/union `@property` synthesis
-(<=16 bytes non-FP), `+initialize` thread safety.  Remaining gaps:
+(<=16 bytes non-FP; HFA structs such as CGPoint/CGRect are skipped),
+`+initialize` thread safety.  Remaining gaps:
 collection KVO and dotted KVO key paths, NSInvocation struct/float
 arguments and struct returns, direct CFGetTypeID on NS objects,
-CFDictionary -> NS, FP/HFA struct properties, enumeration mutation
-detection, notification queue coalescing.  Tests:
+CFDictionary -> NS, HFA (CGPoint/CGRect) and >16-byte struct properties,
+enumeration mutation detection, notification queue coalescing.  Tests:
 `tests/programs/agent-c/agent-c-kvc.m`, `agent-c-kvo-basic.m`,
 `agent-c-kvo-options.m`, `agent-c-notification-selector.m`,
 `agent-c-notification-block.m`, `agent-c-invocation.m`,
@@ -777,7 +782,8 @@ detection, notification queue coalescing.  Tests:
   replacement API, `__NSCF*` class clusters + cached NS<->CF bridge,
   `@synchronized` per-object recursive mutex, NSFastEnumeration for
   NSArray/NSDictionary, NSProxy forwarding, struct/union `@property`
-  synthesis (<=16 bytes non-FP), and `+initialize` thread safety; 14 new
+  synthesis (<=16 bytes non-FP; HFA CGPoint/CGRect skipped), and
+  `+initialize` thread safety; 14 new
   guest tests in `tests/programs/agent-c/` (`agent-c-kvc`,
   `agent-c-kvo-basic`, `agent-c-kvo-options`,
   `agent-c-notification-selector`, `agent-c-notification-block`,
@@ -787,7 +793,7 @@ detection, notification queue coalescing.  Tests:
 - known gaps (explicit, not silent): collection KVO and dotted KVO key
   paths, NSInvocation struct/float/double arguments and struct returns,
   direct `CFGetTypeID` on NS objects and CFDictionary -> NS,
-  FP/HFA and >16-byte struct properties, enumeration mutation detection,
+  HFA (CGPoint/CGRect) and >16-byte struct properties, enumeration mutation detection,
   notification queue coalescing, NSProxy default methodSignature nil.
 
 """
