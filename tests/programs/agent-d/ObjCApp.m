@@ -1,5 +1,7 @@
 #import "AppKit.h"
 
+static id g_delegate_keep;
+
 @interface MyDelegate : NSObject <NSApplicationDelegate> {
     NSWindow *_window;
 }
@@ -14,6 +16,7 @@
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
+    g_delegate_keep = self;
     NSWindow *w = [[NSWindow alloc]
         initWithContentRect:NSMakeRect(100, 100, 480, 320)
                   styleMask:(NSWindowStyleMaskTitled |

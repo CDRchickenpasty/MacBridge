@@ -251,6 +251,7 @@ static uint64_t a_window_init(ARGS6) {
                                            (unsigned long)a3, (int)a4);
     if (!win) return 0;
     w->window = win;
+    wrap_cache_add(g_window_cache, win, w);
     return U(self);
 }
 
@@ -338,6 +339,7 @@ static uint64_t a_view_init(ARGS6) {
     struct mb_nsview *v = (struct mb_nsview *)NSView_alloc_initWithFrame(&rect);
     if (!v) return 0;
     w->view = v;
+    wrap_cache_add(g_view_cache, v, w);
     return U(self);
 }
 
@@ -391,6 +393,7 @@ static uint64_t a_textfield_init(ARGS6) {
         NSTextField_alloc_initWithFrame(&rect);
     if (!v) return 0;
     w->view = v;
+    wrap_cache_add(g_view_cache, v, w);
     return U(self);
 }
 
@@ -404,6 +407,7 @@ static uint64_t a_textfield_label(ARGS6) {
     mb_objc_nsview_t *w = (mb_objc_nsview_t *)objc_alloc(cls);
     if (!w) return 0;
     w->view = v;
+    wrap_cache_add(g_view_cache, v, w);
     return U(objc_autorelease(w));
 }
 
