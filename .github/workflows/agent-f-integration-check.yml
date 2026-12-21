@@ -69,6 +69,7 @@ jobs:
           git fetch --no-tags --depth=1 origin feat/agent-c-objc-lang
           git archive FETCH_HEAD | tar -x -C /tmp/br-c
           cp /tmp/br-c/src/objc_*.c /tmp/br-c/src/objc_*.h /tmp/integ/src/ 2>/dev/null || true
+          cp /tmp/br-c/src/mb_blocks.h /tmp/integ/src/ 2>/dev/null || true
           [ -f /tmp/br-c/src/mb_objc.h ] && cp /tmp/br-c/src/mb_objc.h /tmp/integ/src/
           cp -R /tmp/br-c/src/foundation/. /tmp/integ/src/foundation/
           rm -rf /tmp/integ/tests/programs/agent-c && cp -R /tmp/br-c/tests/programs/agent-c /tmp/integ/tests/programs/
@@ -118,6 +119,26 @@ jobs:
           echo "=== integrated failures ==="
           grep -E '^FAIL' "$GITHUB_WORKSPACE/integ.log" | head -40 || true
           echo "=== end integrated ==="
+      - name: Collect results
+        if: always()
+        run: |
+          echo "=== COLLECT F-only check1 ==="
+          cat /tmp/f-check1.log 2>/dev/null || true
+          echo "=== COLLECT F-only check2 ==="
+          cat /tmp/f-check2.log 2>/dev/null || true
+          echo "=== COLLECT F-only summary ==="
+          grep -E '^Passed:' fonly.log 2>/dev/null || true
+          echo "F-only comparisons: $(grep -c 'PASS.*JIT differential' fonly.log 2>/dev/null)"
+          echo "=== COLLECT integrated check1 ==="
+          cat /tmp/f-integ-check1.log 2>/dev/null || true
+          echo "=== COLLECT integrated check2 ==="
+          cat /tmp/f-integ-check2.log 2>/dev/null || true
+          echo "=== COLLECT integrated second apply ==="
+          cat /tmp/f-integ-apply2.log 2>/dev/null || true
+          echo "=== COLLECT integrated summary ==="
+          grep -E '^Passed:' integ.log 2>/dev/null || true
+          echo "integrated comparisons: $(grep -c 'PASS.*JIT differential' integ.log 2>/dev/null)"
+          echo "=== END COLLECT ==="
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
