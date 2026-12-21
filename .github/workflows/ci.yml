@@ -24,7 +24,7 @@ jobs:
         distro: [ubuntu:22.04, ubuntu:24.04, debian:12, debian:13, archlinux:latest]
         compiler: [gcc, clang]
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Build and run loader tests
         run: |
           set -o pipefail
@@ -56,7 +56,7 @@ jobs:
     name: ASan+UBSan (gcc, ubuntu 24.04)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Build and test under sanitizers
         run: |
           set -o pipefail
@@ -85,7 +85,7 @@ jobs:
     name: Clang + LLVM ARM64 Mach-O programs
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Install clang + lld + llvm
         run: |
           sudo apt-get update -qq
@@ -193,7 +193,7 @@ jobs:
     name: ShellCheck + Python syntax
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Install tools
         run: sudo apt-get update -qq && sudo apt-get install -y shellcheck python3
       - name: ShellCheck
