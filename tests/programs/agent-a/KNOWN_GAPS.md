@@ -42,9 +42,11 @@ globally thread-safe beyond those.
 | Out-of-line / complex messages | `src/mb_mach_ipc.h`, `src/mach_ipc.c` | OOL descriptor structs are published ABI only and not implemented; complex messages are not interpreted (DA-E3 option a). |
 | Cross-process (task) ports, port sets, notification ports | `src/mach_ipc.c` | Deferred; port names are process-local (DA2 option b / DA-E3 option a). |
 | Worker-thread exit paths | `src/thread.c` | Detached threads are freed in `thread_finish()`; TLS destructors for the main thread are not run (loader does not tear down on process exit). |
+| Branch-only validation workflow | `.github/workflows/agent-a.yml` | Removed before merge; shared CI is the gate. |
 
 ## Verification
 
+- The temporary branch-only `.github/workflows/agent-a.yml` workflow has been removed; it no longer runs on branch pushes, PRs or main.
 - `tests/programs/agent-a/agent-a-jit-threads.c` — 5 rounds × 4 workers with
   distinct loops; interpreter == JIT; `MB_JIT=1 MB_JIT_STATS=1` last stats
   line shows worker `block_invocations` and `blocks_cached` (proof run in

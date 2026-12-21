@@ -457,7 +457,9 @@ no negative JIT block cache (PR #7 unmerged); concurrent receivers on
 one port name race between the peek and the consume; OOL/complex
 messages, cross-process ports and notification ports are deferred
 (DA-E3 option a). Thread-safety is claimed only for the locked JIT paths
-and the locked port table, not globally.
+and the locked port table, not globally. The temporary branch-only
+`.github/workflows/agent-a.yml` validation workflow has been removed
+before merge; shared CI is the merge gate.
 """
     compat_section = """## Threading, TLS and local Mach IPC (agent A)
 
@@ -474,6 +476,7 @@ and the locked port table, not globally.
 | Concurrent receivers on one port name | limited | race between the peek and the consuming recvmsg (pre-existing local bridge) |
 | `macho.c` stack-bounds window (`g_stack_lo/hi`) | limited | `mb_build_stack()` writes the process-wide window unlocked when workers start; worker stacks resolve through the synthetic segments |
 | `shims.c` exit globals (`mb_guest_exit_requested`/`mb_guest_exit_code`) | limited | unlocked; only the main guest exits in current tests |
+| Branch-only validation workflow | removed | `.github/workflows/agent-a.yml` removed before merge; shared CI gates the branch |
 
 Thread-safety is claimed only for the locked JIT paths (`src/arm64.c`)
 and the locked local port table (`src/mach_ipc.c`), not globally.
