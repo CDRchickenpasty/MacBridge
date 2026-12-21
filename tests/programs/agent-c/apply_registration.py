@@ -684,6 +684,121 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
         "CHANGELOG.md known gaps update",
     )
 
+    # ------------------------------------------------------------ Wave 3 docs
+    wave3_compat_rows = """| KVC (`valueForKey:` / `setValue:forKey:` + key paths) | CI-tested | getter/setter/ivar auto-discovery, `+accessInstanceVariablesDirectly`, NSNumber boxing, undefined-key methods, batch dictionary access; `tests/programs/agent-c/agent-c-kvc.m` |
+| KVO (single key) | CI-tested | automatic setter KVO via per-class `NSKVONotifying_<Class>`, New/Old/Initial/Prior options, change dictionary kind/old/new keys, context-specific removal; `agent-c-kvo-basic.m`, `agent-c-kvo-options.m` |
+| NSNotificationCenter / NSNotification / NSNotificationQueue | CI-tested | selector and block observations, name/object filtering, tokens, `userInfo`, synchronous queue enqueue; `agent-c-notification-selector.m`, `agent-c-notification-block.m` |
+| NSMethodSignature / NSInvocation | CI-tested | type-encoding parser, integer/pointer arguments (indices 2..5), x0 return, `invokeWithTarget:`, `retainArguments`, `performSelector:`; `agent-c-invocation.m` |
+| Method swizzling / replacement | CI-tested | `class_addMethod`, `class_replaceMethod`, `method_setImplementation`, `method_exchangeImplementations`, argument/return introspection, `object_setClass`; `agent-c-swizzle.m` |
+| Class clusters / NS<->CF bridge | CI-tested | `__NSCFString`/`__NSCFArray`/`__NSCFDictionary`/`__NSCFNumber`/`__NSCFData` factories, cached NSString<->CFString/NSArray<->CFArray/NSNumber<->CFNumber/NSData<->CFData identity, type-ID mapping; `agent-c-bridging.m` |
+| `@synchronized` | CI-tested | per-object recursive mutex, nested regions and guest thread exclusion; `agent-c-sync.m` |
+| NSFastEnumeration | CI-tested | `countByEnumeratingWithState:objects:count:` on NSArray/NSDictionary with guest-arena batches; `agent-c-fastenum.m` |
+| NSProxy | CI-tested | root proxy class with `methodSignatureForSelector:`/`forwardInvocation:` forwarding through `invokeWithTarget:`; `agent-c-proxy.m` |
+| Struct/union `@property` synthesis | CI-tested | <=16-byte non-FP composites via a guest return trampoline (x0/x1) and host setter (x2/x3); `agent-c-struct-property.m` |
+| `+initialize` thread safety | CI-tested | one initializer per class, other threads wait on the init condition before dispatch; `agent-c-initialize-thread.m` |
+| Weak zeroing stress | CI-tested | weak slots zeroed under concurrent allocate/release; `agent-c-weak-stress.m` |
+| Documented gaps (Wave 3) | explicit | collection KVO (Insertion/Removal/Replacement, indexes key) and dotted KVO key paths not observed; observers not retained; direct ivar KVO needs manual will/did; NSInvocation struct/float/double args, struct returns, >4 user arguments and object return retention; direct `CFGetTypeID` on an NS object, CFDictionary -> NS, CFBoolean/CFURL/CFDate; FP/HFA and >16-byte struct properties, array/vector properties; swizzling classifies IMPs outside the main image segments as host; notification queue/coalescing is synchronous; enumeration mutation not detected; NSProxy default `methodSignatureForSelector:` is nil |
+"""
+    replace_once(
+        p("COMPATIBILITY.md"),
+        "| Thread-safe weak references | CI-tested | weak/refcount tables "
+        "under the `mb_thread.h` mutex; `objc_loadWeakRetained` retains under "
+        "the lock; concurrent release/load/store/destroy test |\n",
+        "| Thread-safe weak references | CI-tested | weak/refcount tables "
+        "under the `mb_thread.h` mutex; `objc_loadWeakRetained` retains under "
+        "the lock; concurrent release/load/store/destroy test |\n"
+        + wave3_compat_rows,
+        "COMPATIBILITY.md Wave 3 rows",
+    )
+    wave3_arch = """## Wave 3 Objective-C runtime breadth (agent C)
+
+`src/objc_guest_call.c` re-enters the ARM64 engine for guest IMPs called
+from host code (KVC accessors, KVO observers, notification selectors and
+blocks, NSInvocation targets, NSProxy forwarding) through a synthetic
+trampoline page, capturing x0/x1/v0 and passing d0; nested calls keep
+every caller stack acceptable to `mem_ok()` by appending the seen stacks
+as segments to the main and active images.  `src/objc_kvc.c` implements
+KVC accessor/ivar discovery and key paths, `src/objc_kvo.c` the observer
+table and per-class `NSKVONotifying_<Class>` setter overrides,
+`src/foundation/ns_notification_center.c` NSNotification/Center/Queue,
+`src/objc_invocation.c` NSMethodSignature/NSInvocation,
+`src/objc_swizzle.c` method replacement/exchange/introspection,
+`src/objc_cluster.c` the `__NSCF*` class clusters and the cached
+NS<->CF bridge, `src/objc_sync.c` the per-object recursive
+`@synchronized` table, `src/objc_fastenum.c` NSArray/NSDictionary
+enumeration batches in the guest arena, and `src/objc_proxy.c` NSProxy
+forwarding; `objc_class_register.c` serialises `+initialize` with a
+condition variable.  Known gaps are listed in COMPATIBILITY.md
+(Documented gaps (Wave 3)).
+
+"""
+    replace_once_marker(
+        p("ARCHITECTURE.md"),
+        "## Wave 3 Objective-C runtime breadth (agent C)",
+        "## Objective-C Cocoa classes, IMP returns and ObjCApp (agent D)\n",
+        wave3_arch
+        + "## Objective-C Cocoa classes, IMP returns and ObjCApp (agent D)\n",
+        "ARCHITECTURE.md Wave 3 section",
+    )
+    wave3_roadmap = """## Objective-C runtime breadth (agent C, Wave 3)
+
+Landed: KVC (`valueForKey:`/`setValue:` + key paths), KVO (single key,
+automatic setter KVO, New/Old/Initial/Prior), NSNotificationCenter and
+NSNotificationQueue, NSMethodSignature/NSInvocation, method swizzling /
+replacement, `__NSCF*` class clusters + NS<->CF bridge, `@synchronized`,
+NSFastEnumeration, NSProxy forwarding, struct/union `@property` synthesis
+(<=16 bytes non-FP), `+initialize` thread safety.  Remaining gaps:
+collection KVO and dotted KVO key paths, NSInvocation struct/float
+arguments and struct returns, direct CFGetTypeID on NS objects,
+CFDictionary -> NS, FP/HFA struct properties, enumeration mutation
+detection, notification queue coalescing.  Tests:
+`tests/programs/agent-c/agent-c-kvc.m`, `agent-c-kvo-basic.m`,
+`agent-c-kvo-options.m`, `agent-c-notification-selector.m`,
+`agent-c-notification-block.m`, `agent-c-invocation.m`,
+`agent-c-swizzle.m`, `agent-c-bridging.m`, `agent-c-struct-property.m`,
+`agent-c-sync.m`, `agent-c-initialize-thread.m`,
+`agent-c-weak-stress.m`, `agent-c-fastenum.m`, `agent-c-proxy.m`.
+
+"""
+    replace_once_marker(
+        p("ROADMAP.md"),
+        "## Objective-C runtime breadth (agent C, Wave 3)",
+        "## Next work items\n",
+        wave3_roadmap + "## Next work items\n",
+        "ROADMAP.md Wave 3 section",
+    )
+    wave3_changelog = """- objc: Wave 3 runtime breadth (agent C): KVC (`valueForKey:`/
+  `setValue:` + key paths + `+accessInstanceVariablesDirectly`),
+  KVO (single-key observation, per-class `NSKVONotifying_<Class>`
+  setter overrides, New/Old/Initial/Prior and change dictionary keys),
+  NSNotificationCenter/NSNotification/NSNotificationQueue (selector +
+  block observations, tokens, userInfo), NSMethodSignature/NSInvocation
+  (subset b: integer/pointer args, x0 return), method swizzling and
+  replacement API, `__NSCF*` class clusters + cached NS<->CF bridge,
+  `@synchronized` per-object recursive mutex, NSFastEnumeration for
+  NSArray/NSDictionary, NSProxy forwarding, struct/union `@property`
+  synthesis (<=16 bytes non-FP), and `+initialize` thread safety; 14 new
+  guest tests in `tests/programs/agent-c/` (`agent-c-kvc`,
+  `agent-c-kvo-basic`, `agent-c-kvo-options`,
+  `agent-c-notification-selector`, `agent-c-notification-block`,
+  `agent-c-invocation`, `agent-c-swizzle`, `agent-c-bridging`,
+  `agent-c-struct-property`, `agent-c-sync`, `agent-c-initialize-thread`,
+  `agent-c-weak-stress`, `agent-c-fastenum`, `agent-c-proxy`).
+- known gaps (explicit, not silent): collection KVO and dotted KVO key
+  paths, NSInvocation struct/float/double arguments and struct returns,
+  direct `CFGetTypeID` on NS objects and CFDictionary -> NS,
+  FP/HFA and >16-byte struct properties, enumeration mutation detection,
+  notification queue coalescing, NSProxy default methodSignature nil.
+
+"""
+    replace_once_marker(
+        p("CHANGELOG.md"),
+        "- objc: Wave 3 runtime breadth (agent C):",
+        "## 0.3.6 (in development)\n\n",
+        "## 0.3.6 (in development)\n\n" + wave3_changelog,
+        "CHANGELOG.md Wave 3 entry",
+    )
+
     print("registration check passed (dry run)" if CHECK
           else "registration applied successfully")
 

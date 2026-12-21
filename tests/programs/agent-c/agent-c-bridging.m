@@ -15,7 +15,7 @@ int main(void) {
         NSString *s = [NSString stringWithFormat:@"hi %d", 7];
         if (!s || ![s isEqualToString:@"hi 7"]) FAIL(1);
         if (![s isKindOfClass:[NSString class]]) FAIL(2);
-        if (object_getClass(s) == (void *)[NSString class]) FAIL(3);
+        if (object_getClass(s) == (__bridge void *)[NSString class]) FAIL(3);
         if (object_getClass(s) != objc_getClass("__NSCFString")) FAIL(4);
 
         NSArray *a = [NSArray arrayWithObject:s];

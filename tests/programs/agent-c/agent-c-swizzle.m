@@ -85,8 +85,8 @@ int main(void) {
                             (IMP)repl_three, "i16@0:8"))
             FAIL(18);
 
-        Class prevCls = (Class)object_setClass(s, [Sw class]);
-        if (prevCls != [Sw class]) FAIL(19);
+        void *prevCls = object_setClass(s, [Sw class]);
+        if (prevCls != (__bridge void *)[Sw class]) FAIL(19);
         if (!class_respondsToSelector([Sw class], @selector(three)))
             FAIL(20);
     }
