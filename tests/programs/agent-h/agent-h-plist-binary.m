@@ -58,8 +58,7 @@ int main(void) {
                         ob[1] == 'y');
         }
 
-        NSData *trunc = [NSData dataWithBytes:[data bytes]
-                                      length:[data length] - 20];
+        NSData *trunc = [NSData dataWithBytes:[data bytes] length:24];
         NSError *terr = nil;
         NSUInteger tfmt = 0;
         id tparsed = [NSPropertyListSerialization

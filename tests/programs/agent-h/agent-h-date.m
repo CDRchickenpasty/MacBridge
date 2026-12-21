@@ -8,7 +8,7 @@ int main(void) {
         int now_ok = (now != nil && tn > 1000000000.0 && tn < 4000000000.0);
         NSString *nd = [now description];
         const char *nds = [nd UTF8String];
-        int desc_ok = (nd != nil && nds != NULL &&
+        int desc_ok = (nd != nil && nds != 0 &&
                        nds[0] >= '2' && nds[0] <= '2' &&
                        [nd length] == 25);
 
