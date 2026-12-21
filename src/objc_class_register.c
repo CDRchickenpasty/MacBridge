@@ -508,8 +508,14 @@ int mb_objc_prepare_initialize(uint64_t receiver, mb_lookup_out_t *out) {
 /* ------------------------------------------------------ image registration */
 
 static void *g_bootstrap_image;
+/* Image whose classes are being registered right now: dyld registers the
+ * main image's ObjC metadata during link, before mb_appkit_set_link_ctx /
+ * mb_objc_bootstrap, so segment appends made while synthesizing (the
+ * struct-getter trampoline page) fall back to this image. */
+static void *g_reg_image;
 
 void *mb_objc_bootstrap_image(void) { return g_bootstrap_image; }
+void *mb_objc_registration_image(void) { return g_reg_image; }
 
 /* Per-image registration: walk protocols -> selrefs -> classes
  * (superclass-first through mb_objc_register_info's recursion) ->
@@ -590,8 +596,11 @@ int mb_objc_register_image(void *handle_or_img) {
     uint64_t cat = 0, catc = 0;
     if (mb_objc_catlist(handle_or_img, resolved, &cat, &catc) != 0)
         return MB_ERR_FORMAT;
+    void *prev_reg_image = g_reg_image;
+    g_reg_image = resolved ? resolved : handle_or_img;
     int rc = mb_objc_register_sections_full(cl, clc, sr, src, pl, plc,
                                             cat, catc);
+    g_reg_image = prev_reg_image;
     if (rc != MB_OK) return rc;
     if (g_nimg_regs < 32) {
         g_img_regs[g_nimg_regs].handle = handle_or_img;

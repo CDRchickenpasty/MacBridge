@@ -295,6 +295,7 @@ int mb_objc_register_protocols(void *protolist);
 
 /* Image registration helper: the image passed to mb_objc_bootstrap. */
 void *mb_objc_bootstrap_image(void);
+void *mb_objc_registration_image(void);
 
 /* Image registration helpers (objc_class_register.c). */
 int mb_objc_register_sections(uint64_t classlist, uint64_t classlist_count,

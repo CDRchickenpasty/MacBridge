@@ -87,7 +87,9 @@ int mb_objc_add_image_segment(void *addr, size_t size, int prot,
     if (!addr || !size) return -1;
     void *lctx_v = mb_appkit_get_link_ctx();
     mb_link_ctx_t *ctx = lctx_v ? (mb_link_ctx_t *)lctx_v : NULL;
-    mb_image_t *img = ctx ? ctx->img : (mb_image_t *)mb_objc_bootstrap_image();
+    mb_image_t *img = ctx && ctx->img ? ctx->img
+                                      : (mb_image_t *)mb_objc_bootstrap_image();
+    if (!img) img = (mb_image_t *)mb_objc_registration_image();
     if (!img) return -1;
     uint64_t va = (uint64_t)(uintptr_t)addr;
     uint64_t sz = (uint64_t)size;
