@@ -92,6 +92,12 @@ jobs:
               imp_rc=$?
               echo "IMP returns rc=$imp_rc: $(cat /tmp/imp.log 2>/dev/null || true)" >> /tmp/report.txt
             fi
+            if [ -x tests/fixtures/agent-d/objc/agent-d-super-init ]; then
+              echo "--- super-init debug ---" >> /tmp/report.txt
+              MB_OBJC_DEBUG=1 MB_JIT=0 build/mb-loader \
+                tests/fixtures/agent-d/objc/agent-d-super-init 2>&1 | \
+                head -100 >> /tmp/report.txt
+            fi
           fi
       - name: Report (intentional sentinel failure for log extraction)
         if: always()

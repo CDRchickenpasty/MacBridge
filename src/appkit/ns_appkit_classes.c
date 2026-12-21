@@ -94,24 +94,72 @@ static void *unwrap_responder(void *self) {
     return NULL;
 }
 
+#define MB_WRAP_CACHE 96
+typedef struct {
+    void *cptr;
+    void *wrapper;
+} mb_wrap_entry_t;
+static mb_wrap_entry_t g_view_cache[MB_WRAP_CACHE];
+static mb_wrap_entry_t g_window_cache[MB_WRAP_CACHE];
+static mb_wrap_entry_t g_app_cache[MB_WRAP_CACHE];
+
+static void *wrap_cache_find(mb_wrap_entry_t *cache, void *cptr) {
+    for (size_t i = 0; i < MB_WRAP_CACHE; i++)
+        if (cache[i].cptr == cptr) return cache[i].wrapper;
+    return NULL;
+}
+
+static void wrap_cache_add(mb_wrap_entry_t *cache, void *cptr, void *wrapper) {
+    for (size_t i = 0; i < MB_WRAP_CACHE; i++) {
+        if (!cache[i].cptr) {
+            cache[i].cptr = cptr;
+            cache[i].wrapper = wrapper;
+            objc_retain(wrapper);
+            return;
+        }
+    }
+}
+
 static void *wrap_view(struct mb_nsview *v) {
     if (!v) return NULL;
+    void *cached = wrap_cache_find(g_view_cache, v);
+    if (cached) return cached;
     void *cls = objc_getClass(v->is_textfield ? "NSTextField" : "NSView");
     if (!cls) return NULL;
     mb_objc_nsview_t *w = (mb_objc_nsview_t *)objc_alloc(cls);
     if (!w) return NULL;
     w->view = v;
+    wrap_cache_add(g_view_cache, v, w);
     return objc_autorelease(w);
 }
 
 static void *wrap_window(struct mb_nswindow *win) {
     if (!win) return NULL;
+    void *cached = wrap_cache_find(g_window_cache, win);
+    if (cached) return cached;
     void *cls = objc_getClass("NSWindow");
     if (!cls) return NULL;
     mb_objc_nswindow_t *w = (mb_objc_nswindow_t *)objc_alloc(cls);
     if (!w) return NULL;
     w->window = win;
+    wrap_cache_add(g_window_cache, win, w);
     return objc_autorelease(w);
+}
+
+static void *wrap_app(struct mb_nsapplication *app) {
+    if (!app) return NULL;
+    if (g_app_wrapper) return g_app_wrapper;
+    void *cached = wrap_cache_find(g_app_cache, app);
+    if (cached) { g_app_wrapper = cached; return cached; }
+    void *cls = objc_getClass("NSApplication");
+    if (!cls) return NULL;
+    mb_objc_nsapplication_t *w =
+        (mb_objc_nsapplication_t *)objc_alloc(cls);
+    if (!w) return NULL;
+    w->app = app;
+    wrap_cache_add(g_app_cache, app, w);
+    g_app_wrapper = w;
+    return w;
 }
 
 static void *wrap_appkit_ptr(void *p) {
@@ -121,15 +169,8 @@ static void *wrap_appkit_ptr(void *p) {
     if (h->kind == MB_NS_KIND_VIEW) return wrap_view((struct mb_nsview *)p);
     if (h->kind == MB_NS_KIND_WINDOW)
         return wrap_window((struct mb_nswindow *)p);
-    if (h->kind == MB_NS_KIND_APPLICATION) {
-        void *cls = objc_getClass("NSApplication");
-        if (!cls) return NULL;
-        mb_objc_nsapplication_t *w =
-            (mb_objc_nsapplication_t *)objc_alloc(cls);
-        if (!w) return NULL;
-        w->app = (struct mb_nsapplication *)p;
-        return objc_autorelease(w);
-    }
+    if (h->kind == MB_NS_KIND_APPLICATION)
+        return wrap_app((struct mb_nsapplication *)p);
     return NULL;
 }
 

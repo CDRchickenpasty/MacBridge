@@ -86,7 +86,12 @@ int mb_appkit_guest_imp_call(uint64_t fn, uint64_t self, uint64_t selector,
 
     mb_image_t *src = ctx->img;
     size_t base_n = src->nsegs;
-    mb_seg_map_t *segs = (mb_seg_map_t *)calloc(base_n + 2, sizeof(*segs));
+    uint64_t outer_lo = 0, outer_hi = 0;
+    mb_stack_bounds(&outer_lo, &outer_hi);
+    int add_stack = outer_lo && outer_hi > outer_lo;
+    size_t extra_segs = add_stack ? 3 : 2;
+    mb_seg_map_t *segs = (mb_seg_map_t *)calloc(base_n + extra_segs,
+                                                sizeof(*segs));
     if (!segs) {
         munmap(stub_page, MB_STUB_PAGE);
         munmap(ret_page, MB_RET_PAGE);
@@ -110,10 +115,23 @@ int mb_appkit_guest_imp_call(uint64_t fn, uint64_t self, uint64_t selector,
     ss->maxprot = 7;
     ss->initprot = 5;
     ss->mapped = 1;
+    if (add_stack) {
+        /* The outer guest stack holds the guest arena (ObjC objects) and the
+         * FP snapshot; mb_a64_run() replaces the process-wide stack bounds
+         * during re-entry, so keep the outer stack mapped as a segment. */
+        mb_seg_map_t *os = &segs[base_n + 2];
+        memset(os, 0, sizeof(*os));
+        memcpy(os->segname, "__MB_OBJC_OSTK", 15);
+        os->vmaddr = outer_lo;
+        os->vmsize = outer_hi - outer_lo;
+        os->maxprot = 3;
+        os->initprot = 3;
+        os->mapped = 1;
+    }
 
     mb_image_t fake = *src;
     fake.segs = segs;
-    fake.nsegs = base_n + 2;
+    fake.nsegs = base_n + extra_segs;
     fake.entry_kind = MB_ENTRY_UNIXTHREAD;
     fake.entry = (uint64_t)(uintptr_t)stub_page;
     memset(&fake.thread, 0, sizeof(fake.thread));
