@@ -316,7 +316,7 @@ definitions win in every registered tree.
 | `tests/programs/agent-g/agent-g-throw-across-frames.m` | 38 | throw across nested helpers with `@autoreleasepool` cleanups |
 | `tests/programs/agent-g/agent-g-nested-rethrow.m` | 33 | catch and `@throw;` to an outer catch |
 | `tests/programs/agent-g/agent-g-nsexception-catch.m` | 41 | NSException class catch and `[r raise]` (host IMP through the msgsend stub) |
-| `tests/programs/agent-g/run-agent-g.sh` | 132 | host test build/run (glob sources incl. cg/ct), guest compile/link/run (interp + JIT), RESULT lines |
+| `tests/programs/agent-g/run-agent-g.sh` | 131 | host test build/run (glob sources incl. cg/ct), guest compile/link/run (interp + JIT), RESULT lines |
 | `tests/programs/agent-g/apply_registration.py` | 425 | idempotent `--check`/apply registration script (anchored edits, multi-state/accepted-state and presence-based helpers) |
 | `tests/programs/agent-g/extract_section.py` | 65 | Mach-O section lister / hex dump (T1 tool) |
 | `tests/programs/agent-g/t1_probe.m` | 37 | T1 inventory probe |
