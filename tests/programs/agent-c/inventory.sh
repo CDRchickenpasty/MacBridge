@@ -126,6 +126,7 @@ int test_varargs(NSString *s) {
 EOF
 
 cat > "$TMP/kvc.m" <<'EOF'
+typedef signed char BOOL;
 __attribute__((objc_root_class))
 @interface NSObject { Class isa; }
 + (id)alloc;
@@ -138,6 +139,10 @@ __attribute__((objc_root_class))
 - (void)setValue:(id)value forUndefinedKey:(id)key;
 - (void)setNilValueForKey:(id)key;
 + (BOOL)accessInstanceVariablesDirectly;
+@end
+@interface NSString : NSObject
+@end
+@interface NSConstantString : NSString
 @end
 @protocol NSKeyValueCoding
 - (id)valueForKey:(id)key;
@@ -175,6 +180,10 @@ __attribute__((objc_root_class))
 - (void)addObserver:(id)observer forKeyPath:(id)keyPath options:(unsigned long)options context:(void *)context;
 - (void)removeObserver:(id)observer forKeyPath:(id)keyPath;
 - (void)removeObserver:(id)observer forKeyPath:(id)keyPath context:(void *)context;
+@end
+@interface NSString : NSObject
+@end
+@interface NSConstantString : NSString
 @end
 @interface KVOObj : NSObject { int _value; }
 @property (nonatomic, assign) int value;
@@ -233,7 +242,7 @@ __attribute__((objc_root_class))
 @end
 typedef struct {
     unsigned long state;
-    id *itemsPtr;
+    id __unsafe_unretained *itemsPtr;
     unsigned long *mutationsPtr;
     unsigned long extra[5];
 } NSFastEnumerationState;
@@ -420,7 +429,9 @@ int use_invocation(Adder *a) {
     [inv setReturnValue:&r];
     [inv getArgument:&x atIndex:2];
     [a performSelector:(void *)"ping"];
-    [a performSelector:(void *)"add:with:" withObject:(id)1 withObject:(id)2];
+    [a performSelector:(void *)"add:with:"
+             withObject:(__bridge id)(void *)&x
+             withObject:(__bridge id)(void *)&y];
     return (int)n + (int)rl + (int)(long)rt + (int)(long)at +
            (int)(long)(__bridge void *)[inv target] +
            (int)(long)[inv selector] +
@@ -445,6 +456,10 @@ __attribute__((objc_root_class))
 @end
 @interface NSMethodSignature : NSObject
 @end
+@interface NSInvocation : NSObject
+- (void)invokeWithTarget:(id)target;
+- (void)performSelector:(void *)sel withObject:(id)obj;
+@end
 @interface MyProxy : NSProxy {
     id _target;
 }
@@ -455,8 +470,8 @@ __attribute__((objc_root_class))
 - (void *)methodSignatureForSelector:(void *)sel {
     return [super methodSignatureForSelector:sel];
 }
-- (void)forwardInvocation:(id)inv {
-    [inv performSelector:(void *)"invokeWithTarget:" withObject:_target];
+- (void)forwardInvocation:(NSInvocation *)inv {
+    [inv invokeWithTarget:_target];
 }
 @end
 int use_proxy(MyProxy *p) {
@@ -532,13 +547,13 @@ done
 section "sync: use_sync disassembly (objc_sync_enter/exit calls)"
 if have llvm-objdump && [ -f "$TMP/sync.o" ]; then
   llvm-objdump -d --no-show-raw-insn "$TMP/sync.o" 2>/dev/null |
-    awk '/<_use_sync>:/{p=1} p{print} p&&/^$/{exit}' | head -60
+    awk '/use_sync>:/{p=1} p{print} p&&/^$/{exit}' | head -60
 fi
 
 section "fastenum: sum_array disassembly (countByEnumerating + mutation)"
 if have llvm-objdump && [ -f "$TMP/fastenum.o" ]; then
   llvm-objdump -d --no-show-raw-insn "$TMP/fastenum.o" 2>/dev/null |
-    awk '/<_sum_array>:/{p=1} p{print} p&&/^$/{exit}' | head -80
+    awk '/sum_array>:/{p=1} p{print} p&&/^$/{exit}' | head -80
   llvm-objdump -s -j __DATA,__objc_selrefs "$TMP/fastenum.o" 2>/dev/null | head -12
 fi
 
