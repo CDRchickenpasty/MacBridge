@@ -3,8 +3,10 @@
  *
  * Contract owner: agent H (NSFileManager, NSURL, NSData file operations,
  * NSPropertyListSerialization, NSJSONSerialization, NSUserDefaults, NSBundle,
- * NSDate, NSRegularExpression).  Status (T3): published interface; the
- * implementation lands in T4-T6 after owner signoff on DH-E1..DH-E6.
+ * NSDate, NSRegularExpression).  Wave 2 T3 published interface landed in
+ * T4-T6 after owner signoff on DH-E1..DH-E6; the Wave 3 keyed archiving /
+ * Foundation breadth additions below are declarations only (T3) and land
+ * in T4-T7 after owner signoff on DH3.1..DH3.7.
  *
  * Classes are host-created ObjC classes (superclass NSObject from agent C's
  * minimal Foundation) registered through the runtime; guest ObjC code sends
@@ -57,13 +59,34 @@ extern void *NSRegularExpression_class(void);
  * JSON null as the NSNull singleton. */
 extern void *NSNull_class(void);
 
+/* Wave 3 keyed archiving: NSKeyedArchiver/NSKeyedUnarchiver accessors
+ * and the C top-entry helpers are published in mb_keyed_archiver.h. */
+extern void *NSValue_class(void);
+extern void *NSIndexSet_class(void);
+extern void *NSDateFormatter_class(void);
+extern void *NSNumberFormatter_class(void);
+extern void *NSLocale_class(void);
+extern void *NSTimeZone_class(void);
+extern void *NSCalendar_class(void);
+extern void *NSDateComponents_class(void);
+extern void *NSProcessInfo_class(void);
+extern void *NSFileHandle_class(void);
+extern void *NSTimer_class(void);
+extern void *NSURLRequest_class(void);
+extern void *NSMutableURLRequest_class(void);
+extern void *NSURLResponse_class(void);
+extern void *NSHTTPURLResponse_class(void);
+extern void *NSURLSession_class(void);
+extern void *NSURLSessionTask_class(void);
+
 /* Idempotent registration of the classes above and the two NSData file
  * methods; safe before/after mb_objc_bootstrap(). */
 void mb_foundation_io_init(void);
 
 /* Look up one of agent H's class objects by name (NSFileManager, NSURL,
  * NSPropertyListSerialization, NSJSONSerialization, NSUserDefaults, NSBundle,
- * NSDate, NSRegularExpression, NSNull).  Returns NULL for other names. */
+ * NSDate, NSRegularExpression, NSNull, plus the Wave 3 classes and
+ * NSKeyedArchiver/NSKeyedUnarchiver).  Returns NULL for other names. */
 void *mb_foundation_io_class_named(const char *name);
 
 /* Mach-O import resolver for agent H: `_OBJC_CLASS_$_<name>`,
@@ -113,6 +136,58 @@ enum {
     NSMatchingWithTransparentBounds = 1u << 3,
     NSMatchingWithoutAnchoringBounds = 1u << 4
 };
+
+/* Wave 3: formatter styles, calendar units, URL task states and URL
+ * error codes (Apple values so guest code passes the same numbers). */
+enum {
+    NSNumberFormatterNoStyle = 0,
+    NSNumberFormatterDecimalStyle = 1,
+    NSNumberFormatterCurrencyStyle = 2,
+    NSNumberFormatterPercentStyle = 3,
+    NSNumberFormatterScientificStyle = 4,
+    NSNumberFormatterSpellOutStyle = 5
+};
+
+enum {
+    NSCalendarUnitEra = 1u << 1,
+    NSCalendarUnitYear = 1u << 2,
+    NSCalendarUnitMonth = 1u << 3,
+    NSCalendarUnitDay = 1u << 4,
+    NSCalendarUnitHour = 1u << 5,
+    NSCalendarUnitMinute = 1u << 6,
+    NSCalendarUnitSecond = 1u << 7,
+    NSCalendarUnitWeekday = 1u << 9
+};
+
+enum {
+    NSURLSessionTaskStateRunning = 0,
+    NSURLSessionTaskStateSuspended = 1,
+    NSURLSessionTaskStateCanceling = 2,
+    NSURLSessionTaskStateCompleted = 3
+};
+
+enum {
+    NSURLErrorUnknown = -1,
+    NSURLErrorCancelled = -999,
+    NSURLErrorBadURL = -1000,
+    NSURLErrorTimedOut = -1001,
+    NSURLErrorUnsupportedURL = -1002,
+    NSURLErrorCannotFindHost = -1003,
+    NSURLErrorCannotConnectToHost = -1004,
+    NSURLErrorNetworkConnectionLost = -1005
+};
+
+/* Key strings accepted by NSLocale -objectForKey:. */
+#define MBFIO_LOCALE_IDENTIFIER "NSLocaleIdentifier"
+#define MBFIO_LOCALE_LANGUAGE_CODE "NSLocaleLanguageCode"
+#define MBFIO_LOCALE_COUNTRY_CODE "NSLocaleCountryCode"
+#define MBFIO_LOCALE_DECIMAL_SEPARATOR "NSLocaleDecimalSeparator"
+#define MBFIO_LOCALE_GROUPING_SEPARATOR "NSLocaleGroupingSeparator"
+#define MBFIO_LOCALE_CURRENCY_SYMBOL "NSLocaleCurrencySymbol"
+#define MBFIO_LOCALE_CURRENCY_CODE "NSLocaleCurrencyCode"
+/* NSURLSession error domain and the Gregorian calendar identifier. */
+#define MBFIO_URL_ERROR_DOMAIN "NSURLErrorDomain"
+#define MBFIO_CALENDAR_GREGORIAN "gregorian"
 
 /* ------------------------------------------------- C helper API (tests) */
 
@@ -172,6 +247,18 @@ typedef struct {
 
 size_t mb_fio_regex_count(const mb_fio_regex_request_t *request);
 
+/* Wave 3: guest re-entry link context installed by main.c through the
+ * registration script (custom NSCoding callbacks, URLSession completion
+ * handlers, NSTimer guest targets).  mb_foundation_io_call_guest runs a
+ * guest ARM64 function with x0..x3 on a copied link context and an
+ * MB_ENTRY_UNIXTHREAD fake image (LR = MB_SHIM_RETURN_PC).  Returns 1
+ * on success and stores x0 in *ret_out when non-NULL; returns 0 when
+ * no link context is installed. */
+void mb_foundation_io_set_link_ctx(void *link_ctx);
+int mb_foundation_io_call_guest(uint64_t fn, uint64_t x0, uint64_t x1,
+                                uint64_t x2, uint64_t x3,
+                                uint64_t *ret_out);
+
 #ifdef MB_FOUNDATION_IO_IMPL
 /* Implementation-only declarations for agent H's new Foundation files.
  * Define MB_FOUNDATION_IO_IMPL before including this header and include
@@ -202,6 +289,10 @@ typedef struct {
 typedef struct {
     void *isa;
     char *path;
+    char *scheme;
+    char *host;
+    char *query;
+    long port;
 } mb_h_io_url_t;
 
 typedef struct {
@@ -294,6 +385,42 @@ int mb_h_io_json_emit_bytes(void *obj, uint64_t options, uint8_t **out,
 char *mb_h_io_bundle_path_cstr(void);
 int mb_h_io_regex_check_pattern(const char *pattern, unsigned options,
                                 char *err, size_t errlen);
+
+/* Wave 3 per-module registration (H-owned implementation files). */
+void *mb_h_io_register_value(void);
+void *mb_h_io_register_index_set(void);
+void *mb_h_io_register_date_formatter(void);
+void *mb_h_io_register_number_formatter(void);
+void *mb_h_io_register_locale(void);
+void *mb_h_io_register_timezone(void);
+void *mb_h_io_register_calendar(void);
+void *mb_h_io_register_date_components(void);
+void *mb_h_io_register_process_info(void);
+void *mb_h_io_register_file_handle(void);
+void *mb_h_io_register_timer(void);
+void mb_h_io_register_nsrunloop_additions(void);
+void *mb_h_io_register_url_request(void);
+void *mb_h_io_register_mutable_url_request(void);
+void *mb_h_io_register_url_response(void);
+void *mb_h_io_register_http_url_response(void);
+void *mb_h_io_register_url_session(void);
+void *mb_h_io_register_url_session_task(void);
+void *mb_h_io_keyed_register_archiver(void);
+void *mb_h_io_keyed_register_unarchiver(void);
+
+/* Wave 3 internal accessors (implemented in ns_value.c /
+ * ns_index_set.c; used by the keyed archiver and formatters). */
+int mb_h_io_is_value(void *obj);
+int mb_h_io_value_get(void *obj, const uint8_t **bytes, size_t *size,
+                      const char **type);
+void *mb_h_io_value_new_raw(const char *type, const uint8_t *bytes,
+                            size_t size);
+int mb_h_io_value_type_size(const char *type, size_t *size_out);
+int mb_h_io_is_indexset(void *obj);
+/* ranges points to count pairs of {location, length} (uint64_t). */
+int mb_h_io_indexset_ranges(void *obj, const uint64_t **ranges,
+                            size_t *count);
+void *mb_h_io_indexset_new(const uint64_t *ranges, size_t count);
 #endif
 
 #ifdef __cplusplus
