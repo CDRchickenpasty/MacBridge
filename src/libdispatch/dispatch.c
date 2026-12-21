@@ -141,6 +141,7 @@ struct mb_dq_job {
 
 static void *g_link_ctx;
 static uint64_t g_outer_lo, g_outer_hi;
+static int g_outer_seg_installed;
 static int g_arena_primed;
 static int g_inited;
 static pthread_mutex_t g_init_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -318,6 +319,33 @@ static void dq_segname(char dst[17], const char *src) {
     memcpy(dst, src, n);
 }
 
+/* Keep the outer (main) stack window valid for mem_ok() after dispatch
+ * workers re-enter mb_a64_run() and mb_build_stack() moves the
+ * process-wide stack bounds.  The worker's fake image already carries an
+ * outer-stack segment; installing the same segment on the main image
+ * keeps C's FP snapshot and guest arena valid on the main thread too. */
+static void dq_install_outer_segment(void) {
+    if (g_outer_seg_installed || !g_outer_lo || !g_link_ctx) return;
+    mb_link_ctx_t *ctx = (mb_link_ctx_t *)g_link_ctx;
+    if (!ctx->img) return;
+    mb_image_t *img = ctx->img;
+    size_t n = img->nsegs;
+    mb_seg_map_t *segs = (mb_seg_map_t *)realloc(img->segs,
+                                                 (n + 1) * sizeof(*segs));
+    if (!segs) return;
+    img->segs = segs;
+    mb_seg_map_t *os = &segs[n];
+    memset(os, 0, sizeof(*os));
+    dq_segname(os->segname, "__MB_DISP_OSTK");
+    os->vmaddr = g_outer_lo;
+    os->vmsize = g_outer_hi - g_outer_lo;
+    os->maxprot = 3;
+    os->initprot = 3;
+    os->mapped = 1;
+    img->nsegs = n + 1;
+    g_outer_seg_installed = 1;
+}
+
 static int dq_guest_call(uint64_t fn, uint64_t x0, uint64_t x1) {
     if (!fn) return 0;
     if (!g_link_ctx) {
@@ -335,7 +363,8 @@ static int dq_guest_call(uint64_t fn, uint64_t x0, uint64_t x1) {
 
     mb_image_t *src = ctx->img;
     size_t base = src->nsegs;
-    int add_outer = g_outer_lo && g_outer_hi > g_outer_lo;
+    int add_outer = !g_outer_seg_installed && g_outer_lo &&
+                    g_outer_hi > g_outer_lo;
     size_t extra = add_outer ? 2 : 1;
     mb_seg_map_t *segs = (mb_seg_map_t *)calloc(base + extra, sizeof(*segs));
     if (!segs) {
@@ -499,6 +528,7 @@ static void dq_ensure_init(void) {
 static void dispatch_api_enter(void) {
     dq_ensure_init();
     dq_snapshot_outer();
+    dq_install_outer_segment();
     dq_prime_arena();
 }
 
