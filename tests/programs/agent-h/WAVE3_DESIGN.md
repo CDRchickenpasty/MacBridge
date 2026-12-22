@@ -1259,8 +1259,16 @@ NSInvocation paths are used.
   deleted or edited outside `apply_registration.py`; PR #7 is not
   touched; the temporary branch workflow
   `.github/workflows/agent-h-wave-3.yml` is deleted before the PR head.
-- PR checks (vs `main` `054dec2`, shared `ci.yml` + `code-quality.yml`
-  + `build.yml`): recorded in the addendum below once the PR is open.
+- PR #32 checks (commit `2956af1`, vs `main` `054dec2`): **15/15
+  passed** — 10 build-and-test matrix jobs (ubuntu 22.04/24.04,
+  debian 12/13, archlinux × gcc/clang; ~51-68 s each), ASan+UBSan
+  (gcc, ubuntu 24.04; 1m 3s), Clang + LLVM ARM64 Mach-O programs
+  (2m 23s), ShellCheck + Python syntax (11 s), cppcheck +
+  warnings-as-errors (1m 13s), Build release artifacts (x86-64)
+  (1m 19s).  On the unregistered PR tree the Wave 3 tests are gated
+  off by `run-agent-h.sh`, so shared `ci.yml` keeps its strict
+  302/107 assertions; registered-tree numbers remain 326/119 as
+  recorded above.
 
 ---
 
@@ -1446,3 +1454,72 @@ ProcessInfo symbol quote (`src/shims.c` 533-535):
   if (strcmp(name, "_environ") == 0) return &environ;
   `mb_shims_set_args(guest_argc, guest_argv)` is called in `main.c`
   before `mb_a64_run`; `_environ` falls back to the host `environ`.
+
+
+---
+
+## 11. Addendum (final record)
+
+- **Status**: T1-T9 complete; owner signoff received for DH3.1..DH3.7.
+  PR #32, branch `feat/agent-h-wave-3` -> `main` `054dec2`; changes
+  are agent H-owned files, tests, the registration script and this
+  document only (no workflow added in the PR; shared `ci.yml`,
+  `code-quality.yml`, `build.yml` workflows unchanged).
+- **Implementation record**: `ns_keyed_archiver.c` (bplist00 reader/
+  writer, NSKeyedArchiver, guest re-entry trampoline),
+  `ns_keyed_unarchiver.c` (NSKeyedUnarchiver, custom `initWithCoder:`,
+  NSSecureCoding, dictionary fallback), `ns_value.c`/`ns_index_set.c`,
+  `ns_locale.c`/`ns_timezone.c`/`ns_calendar.c`/`ns_date_formatter.c`/
+  `ns_number_formatter.c`, `ns_process_info.c`, `ns_file_handle.c`,
+  `ns_timer.c` + `ns_runloop_additions.c`, `ns_url_session.c` +
+  `ns_url.c` extension, `ns_bundle.c` en.lproj pass, `ns_plist.c` (H
+  bplist00 reader first, D CF fallback single/used), `ns_json.c`
+  options, `ns_file_manager.c` registration/lookup tables;
+  `src/mb_foundation_io.h` / `src/mb_keyed_archiver.h` manifests; 12
+  tests + `http_fixture.py` + `run-agent-h.sh`;
+  `apply_registration.py` main.c hook; this document.  No
+  A/B/C/D/E/F/G/I file edited.
+- **Keyed archive graph quote** (section 2.4 format):
+  "Top level: binary property list (bplist00) whose root is a dict
+   with: `$version`: integer 100000.  `$archiver`: string
+   `"NSKeyedArchiver"`.  `$top`: dict mapping root/entry keys to UIDs.
+   `$objects`: array; index 0 is the string `"$null"`.  Object
+   references are bplist UIDs (0x8) indexing into `$objects`; UID 0 is
+   nil."  Inline NSString -> bplist string; NSNumber -> bplist bool/
+  integer/real; NSDate -> bplist date (CFAbsoluteTime + 978307200);
+  NSData -> bplist data; containers use `$class` UID plus `NS.objects`
+  / `NS.keys`+`NS.objects` / `NS.string`; class-info dict `$classname`
+  + `$classes`; custom classes encode through `encodeWithCoder:`
+  (scalars inline, nested objects as UIDs).
+- **D nib contract quote**: see section 10
+  ("mb_fio_keyed_unarchive_top() decodes a whole keyed archive ...
+   H does not know AppKit classes.").
+- **ProcessInfo symbol quote**: see section 10 (`_NXArgc`/`_NXArgv`/
+  `_environ` via `mb_shim_lookup`, `mb_shims_set_args` in `main.c`
+  before `mb_a64_run`; `_environ` falls back to host `environ`).
+- **Attribution**:
+  - D: `CFRunLoopTimerCreate`/`CFRunLoopAddTimer`/
+    `CFRunLoopRemoveTimer`/`CFRunLoopTimerInvalidate` host API (NSTimer;
+    no guest FP ABI claim); `mb_appkit_nib_available()` / nib loading
+    remain D-owned (H supplies the keyed graph and
+    `mb_fio_keyed_archive_available()`); H calls no AppKit class.
+  - C: `mb_objc.h` runtime/ARC, `mb_a64_run`, `mb_objc_lookup_imp`,
+    `mb_objc_guest_alloc` guest arena and the host-class path; no C
+    file edited; no KVC/KVO/NSInvocation/NSNotificationCenter.
+  - Loader/shims (shared, via script): `_NXArgc`/`_NXArgv`/`_environ`
+    data symbols and `mb_shims_set_args`; `src/main.c` link-ctx hook
+    only through `apply_registration.py`.
+  - Runner/fixture: Linux host sockets (`getaddrinfo`, `poll`,
+    `socket`, `connect`, `send`, `recv`) and `http_fixture.py`
+    loopback server - not C/A; no E dispatch, no I XPC, no A
+    by-value CG, no B loader change.
+- **PR checks**: **15/15 passed** on PR #32, commit `2956af1`
+  (10 build-and-test matrix jobs ubuntu 22.04/24.04, debian 12/13,
+  archlinux × gcc/clang; ASan+UBSan; Clang + LLVM ARM64 Mach-O
+  programs 2m 23s; ShellCheck + Python syntax; cppcheck +
+  warnings-as-errors; Build release artifacts).  On the unregistered
+  PR tree the Wave 3 tests are gated off by `run-agent-h.sh` (no
+  `mb_foundation_io_set_link_ctx` in `main.c` until
+  `apply_registration.py` runs), so shared `ci.yml` keeps its strict
+  302/107 assertions; registered-tree numbers remain 326/119 as
+  recorded in section 7.
