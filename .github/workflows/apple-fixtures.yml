@@ -1,0 +1,98 @@
+name: apple-fixtures
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tools/apple-fixtures/**'
+      - '.github/workflows/apple-fixtures.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Build CLI and app with Apple tools
+        shell: bash
+        run: |
+          mkdir -p dist/SampleAppleApp.app/Contents/MacOS
+          sdk="$(xcrun --sdk macosx --show-sdk-path)"
+          {
+            uname -m
+            xcrun --sdk macosx clang --version
+            xcrun --sdk macosx ld -version_details
+            echo "$sdk"
+          } | tee dist/toolchain.txt
+          grep -q '^Apple clang version ' dist/toolchain.txt
+          flags=(-target arm64-apple-macos11.0 -isysroot "$sdk" -fobjc-arc -O2 -Wall -Wextra -v)
+          xcrun --sdk macosx clang "${flags[@]}" -framework Foundation \
+            tools/apple-fixtures/hello.m -o dist/hello-apple
+          app=dist/SampleAppleApp.app/Contents
+          xcrun --sdk macosx clang "${flags[@]}" -framework AppKit -framework Foundation \
+            tools/apple-fixtures/SampleAppleApp.m -o "$app/MacOS/SampleAppleApp"
+          plutil -convert binary1 -o "$app/Info.plist" tools/apple-fixtures/Info.plist
+          plutil -lint "$app/Info.plist"
+
+      - name: Verify Mach-O fixtures
+        shell: bash
+        run: |
+          verify() {
+            local binary="$1"
+            local name="$2"
+            local architecture
+            file "$binary"
+            architecture="$(lipo -info "$binary")"
+            echo "$architecture"
+            [[ "$architecture" == "Non-fat file: $binary is architecture: arm64" ]]
+
+            otool -L "$binary" | tee "dist/otool-$name.txt"
+            awk '
+              BEGIN {
+                allowed["/usr/lib/libSystem.B.dylib"] = 1
+                allowed["/usr/lib/libobjc.A.dylib"] = 1
+                allowed["/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"] = 1
+                allowed["/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"] = 1
+                allowed["/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"] = 1
+              }
+              NR == 1 { next }
+              $1 in allowed { dependencies++; next }
+              { print "Unexpected install name: " $1 > "/dev/stderr"; invalid = 1 }
+              END { exit (invalid || dependencies == 0) }
+            ' "dist/otool-$name.txt"
+            otool -l "$binary" > "dist/load-commands-$name.txt"
+            grep -A5 -E 'cmd LC_(BUILD_VERSION|DYLD_CHAINED_FIXUPS|DYLD_INFO_ONLY|CODE_SIGNATURE)$' \
+              "dist/load-commands-$name.txt"
+            grep -q 'cmd LC_BUILD_VERSION$' "dist/load-commands-$name.txt"
+          }
+          { verify dist/hello-apple cli
+            verify dist/SampleAppleApp.app/Contents/MacOS/SampleAppleApp app
+          } | tee dist/verification.txt
+
+      - name: Package fixtures with executable permissions
+        run: |
+          tar -C dist -czf apple-fixtures.tar.gz hello-apple SampleAppleApp.app \
+            toolchain.txt verification.txt otool-cli.txt otool-app.txt \
+            load-commands-cli.txt load-commands-app.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: apple-fixtures
+          path: apple-fixtures.tar.gz
+          if-no-files-found: error
+
+      - name: Run both fixtures on macOS
+        shell: bash
+        run: |
+          dist/hello-apple | tee dist/native-cli.txt
+          grep -Fx 'OK apple-cli' dist/native-cli.txt
+          python3 - <<'PY'
+          import subprocess
+
+          subprocess.run(
+              ["dist/SampleAppleApp.app/Contents/MacOS/SampleAppleApp"],
+              check=True,
+              timeout=15,
+          )
+          PY
