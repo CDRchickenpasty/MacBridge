@@ -275,7 +275,7 @@ are not inferred).
 | `tests/programs/agent-a/agent-a-libsystem-audit.c` | 114 | guest test: libSystem additions + weak imports |
 | `tests/programs/agent-a/build.sh` | 27 | adds the six new programs to the local fixture build |
 | `tests/programs/agent-a/apply_registration.py` | 658 | manifest/run.sh loop/docs requests (idempotent, 054dec2-aware) |
-| `tests/programs/agent-a/SHIM_ABI_DESIGN.md` | 333 | this report |
+| `tests/programs/agent-a/SHIM_ABI_DESIGN.md` | 455 | this report |
 | `tests/programs/agent-a/SHIM_GAP_AUDIT.md` | 137 | T1 gap audit |
 | `tests/programs/agent-a/KNOWN_GAPS.md` | 89 | Wave 3 explicit gaps |
 | `.github/workflows/agent-a-wave3.yml` | 206 | temporary branch-only validation workflow (removed before the PR is ready) |
@@ -312,7 +312,55 @@ Wave 3 manifest/loop/docs patches, `--check` after apply printed no
 
 ## 7. CI result
 
-(placeholder — filled from the pushed branch run)
+Measured on branch `feat/agent-a-shim-abi` at code/test commit `1319782`
+(branch-only validation workflow `.github/workflows/agent-a-wave3.yml`,
+run https://github.com/CDRchickenpasty/MacBridge/actions/runs/50953711702,
+job 157299158944, **success**, 2m 35s):
+
+- `Apply registration and check idempotence`: `--check` before apply
+  showed only the six new manifest entries and the Wave 3 loop/docs
+  patches (`agent A loop new tests`, `ARCHITECTURE.md`/`COMPATIBILITY.md`/
+  `CHANGELOG.md` Wave 3); apply, `--check` after apply had no
+  `would patch`, and a second apply printed no `patched` lines; manifest
+  `^agent-a-` count 12, 0 duplicate names; one 12-test loop line;
+  `_CGContextFillRect`/`_os_log_create`/`_sin`/`_strlcpy`/
+  `___isPlatformVersionAtLeast` table entries present once; `MB-STUB`
+  grep 0.
+- `Warning-clean builds (gcc and clang)`: both compilers built
+  `mb-loader` with `-O2 -Wall -Wextra -Wno-unused-parameter -Werror`
+  (no warnings).
+- `Full suite on the branch tree (registered gate)` (gcc, Xvfb `:99`,
+  `MB_APPKIT_TESTS=1`, clang/ld64.lld guest programs): **Passed: 326
+  Failed: 0 Skipped: 0**, **113 comparison PASS lines**.
+- `os_log stderr, MB_OSLOG=0 and platform probe checks`: the six exact
+  `mb-oslog: ...` lines were found (including `%{public}@` printed as a
+  C string, `_os_log_impl`/`_os_log_error_impl` raw format and the
+  default-handle line), `MB_OSLOG=0` produced no `mb-oslog:` line while
+  still printing `OK agent-a-oslog`, and `agent-a-platform` printed
+  `OK agent-a-platform`.
+- `Registration re-validation on main 054dec2 with Wave 1+2 scripts`:
+  on a scratch copy of `054dec2` + A's overlay (`src/arm64.c`,
+  `src/shims.c`, `src/mb_shim_abi.h`, `tests/programs/agent-a/`), every
+  Wave 1+2 script's `--check` output is byte-identical to the plain
+  `054dec2` run (normalized paths), so A's overlay changes no earlier
+  script's applied state.  Pre-existing (unchanged by A): agent C's
+  script already exits 1 on plain `054dec2` (its `src/main.c` include
+  anchor drifted when later agents added includes) and agent I's script
+  prints six `skip ... anchor not present` optional `ci.yml` lines.
+  My script was then applied on the scratch copy: `--check` before apply
+  listed the expected patches, apply, `--check` after (no `would patch`),
+  second apply (no `patched`); manifest `^agent-a-` count 12, 0 duplicate
+  names, one 12-test loop line; `make` + `tests/run.sh` reported
+  **Passed: 326 Failed: 0 Skipped: 0** and **113 comparison PASS lines**.
+- New A test accounting (measured, not inferred): six new guest programs
+  × (manifest output PASS + manifest JIT differential PASS + agent A loop
+  interpreter PASS + agent A loop JIT PASS) = **N_A = +24 checks**;
+  **M_A = +6 comparisons** (one per program).  Folded gate for the
+  coordinator: **Passed >= 326 / comparisons >= 113**, 0 failed, 0
+  skipped (baseline `054dec2` 302/107).  The branch `ci.yml` gate was
+  not edited (coordinator-owned); the branch-local workflow used the
+  326/113 gate.  The temporary workflow is removed in the final branch
+  commit, so the PR diff carries no branch workflow.
 
 ## 8. Known gaps
 
@@ -373,6 +421,19 @@ the script, never on the branch):
 
 ## 10. Downstream readiness
 
+* **Agent B (install-name mapping, replacement libSystem dylib)**:
+  `src/shims.c` stays the source of truth for guest bind resolution
+  (`ctx.lookup_shim(name)` -> `mb_shim_lookup(name)`: `g_shims` then the
+  FP/ABI table, then CF/AppKit/CG/CT/dispatch/XPC/data/foundation_io).
+  A replacement `libSystem.B` dylib/install-name mapping should re-export
+  these same libSystem names to the same shim addresses rather than
+  define a second body: no symbol added by this wave is defined in a
+  replacement dylib (all 21 INT names, the os_log family and the 31 libm
+  names exist only in A's table), so there is no double definition and
+  no double-lookup ambiguity.  `_dlopen`/`_dlsym`/`_dlclose` wrap B's
+  `mb_dyld_dlopen`/`_dlsym`/`_dlclose` (no duplicate dyld symbols).
+  XPC names stay agent I's and libdispatch names agent E's; A added no
+  XPC or dispatch symbol.
 * **Agent F (CG/CT)**: existing pointer-form guest tests keep their
   symbol names and pass through the dual-form adapters unchanged; no F
   file is edited.  The Apple by-value names now translate into F's core.
