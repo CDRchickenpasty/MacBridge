@@ -1113,8 +1113,9 @@ static uint64_t a_view_draw_rect(ARGS6) {
     struct mb_nsview *v = unwrap_view(P(self));
     if (!v) return 0;
     v->uses_draw_rect = 1;
-    NSRect rect = rect_from_fp();
-    NSView_setFrame(v, &rect);
+    /* The default NSView -drawRect: draws nothing; the 5x7 X11 renderer
+     * paints text/control subviews after the CG blit.  Do not call
+     * NSView_setFrame here (it would trigger a recursive redraw). */
     void *ctx = mb_appkit_current_cg_context();
     if (ctx) {
         mb_appkit_trace("drawRect view %lu has CG context", v->trace_id);

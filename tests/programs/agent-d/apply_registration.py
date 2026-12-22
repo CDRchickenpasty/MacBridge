@@ -51,6 +51,10 @@ Anchors checked against the A, B and C registration scripts:
   ARCHITECTURE before `## Design rules`, COMPATIBILITY appended at EOF,
   CHANGELOG before `## 0.3.5 (in development)`, and ROADMAP before
   `## Next work items`; no duplicate old D block is reinserted on reruns.
+- Wave 3 tests/run.sh block: a separate marker-checked insert before the
+  final summary echo (`# ---- agent D Wave 3 ObjC AppKit tests (X11 + Xvfb)`),
+  so it lands after main's existing T8 agent-d ObjC block; it starts its
+  own Xvfb and runs the Wave 3 guest tests with interpreter/JIT diffs.
 """
 import os
 import sys
@@ -162,6 +166,31 @@ def main():
             raise SystemExit(f"unexpected argument: {arg}")
     root = os.path.abspath(root if root is not None else ".")
     p = lambda *parts: os.path.join(root, *parts)
+
+    # 0. src/macho.c: add the stack-bounds setter used by the ObjC bridge
+    # re-entry adapter (ns_objc_bridge_returns.c saves and restores the
+    # suspended guest engine's stack bounds around a nested mb_a64_run).
+    replace_once(
+        p("src", "macho.c"),
+        "void mb_stack_bounds(uint64_t *lo, uint64_t *hi) {\n"
+        "    if (lo) *lo = g_stack_lo;\n"
+        "    if (hi) *hi = g_stack_hi;\n"
+        "}\n",
+        "void mb_stack_bounds(uint64_t *lo, uint64_t *hi) {\n"
+        "    if (lo) *lo = g_stack_lo;\n"
+        "    if (hi) *hi = g_stack_hi;\n"
+        "}\n"
+        "\n"
+        "/* Restore bounds saved before a nested mb_a64_run (agent D\n"
+        " * ObjC bridge re-entry): the suspended outer engine must keep\n"
+        " * accepting addresses on its own stack after the nested guest\n"
+        " * IMP returns. */\n"
+        "void mb_stack_set_bounds(uint64_t lo, uint64_t hi) {\n"
+        "    g_stack_lo = lo;\n"
+        "    g_stack_hi = hi;\n"
+        "}\n",
+        "macho.c mb_stack_set_bounds",
+    )
 
     # 1. Makefile: SRCS/HDRS, -lX11 and the subdirectory object rule.
     d_srcs = (

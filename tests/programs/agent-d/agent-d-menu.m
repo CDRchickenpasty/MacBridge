@@ -20,7 +20,7 @@ int main(void) {
                                          action:@selector(click:)
                                   keyEquivalent:@"1"];
         NSMenuItem *two = [menu addItemWithTitle:@"Two"
-                                         action:NULL
+                                         action:(SEL)0
                                   keyEquivalent:@""];
         CK(one != nil && two != nil, "items");
         CK([menu numberOfItems] == 2, "count");
