@@ -543,6 +543,18 @@ def main():
       if [[ -z ${DISPLAY:-} ]] || ! xdpyinfo >/dev/null 2>&1; then
         bad "agent-d Wave 3 ObjC tests: X11 display unavailable (Xvfb guard)"
       else
+        NIB_BUNDLE="$BUILD/agent-d/NibFixture.bundle"
+        NIB_NIB="$NIB_BUNDLE/Contents/Resources/DNibFixture.nib"
+        if [[ -f "$HERE/src/mb_keyed_archiver.h" ]]; then
+          if command -v python3 >/dev/null 2>&1 && \\
+             mkdir -p "$NIB_BUNDLE/Contents/Resources" && \\
+             python3 "$HERE/tests/programs/agent-d/gen_nib_fixture.py" \\
+               "$NIB_NIB"; then
+            ok "generate agent-d nib fixture (H keyed archive)"
+          else
+            bad "generate agent-d nib fixture (python3/plistlib)"
+          fi
+        fi
         for t in agent-d-controls agent-d-menu agent-d-runloop \\
                  agent-d-drawrect agent-d-nib agent-d-app-with-nib \\
                  agent-d-delegate-full agent-d-wm; do
@@ -551,8 +563,19 @@ def main():
             bad "agent-d Wave 3 ObjC test missing: $BIN_T"
             continue
           fi
-          out0=$(timeout 5 env MB_JIT=0 "$BIN" "$BIN_T" 2>&1); rc0=$?
-          out1=$(timeout 5 env -u MB_NO_JIT MB_JIT=1 "$BIN" "$BIN_T" 2>&1); rc1=$?
+          if [[ $t == agent-d-nib || $t == agent-d-app-with-nib ]]; then
+            out0=$(timeout 5 env MB_JIT=0 \\
+                     MB_D_NIB_FIXTURE="$NIB_NIB" \\
+                     MB_BUNDLE_PATH="$NIB_BUNDLE" \\
+                     "$BIN" "$BIN_T" 2>&1); rc0=$?
+            out1=$(timeout 5 env -u MB_NO_JIT MB_JIT=1 \\
+                     MB_D_NIB_FIXTURE="$NIB_NIB" \\
+                     MB_BUNDLE_PATH="$NIB_BUNDLE" \\
+                     "$BIN" "$BIN_T" 2>&1); rc1=$?
+          else
+            out0=$(timeout 5 env MB_JIT=0 "$BIN" "$BIN_T" 2>&1); rc0=$?
+            out1=$(timeout 5 env -u MB_NO_JIT MB_JIT=1 "$BIN" "$BIN_T" 2>&1); rc1=$?
+          fi
           if [[ $rc0 == 0 && $out0 == *"OK $t"* ]]; then
             ok "$t interpreter"
           else
@@ -1001,9 +1024,25 @@ def main():
         "editable NSTextField + NSTextFieldDelegate, NSTextView, NSAlert\n"
         "(transient titled modal window), NSWindowController, NSPanel,\n"
         "NSScrollView, NSProgressIndicator, NSTabView/NSTabViewItem and in-app\n"
-        "NSMenu/NSMenuItem.  `src/appkit/ns_nib_loader.c` consumes H's weak\n"
-        "`mb_fio_keyed_unarchive_top` contract (`mb_appkit_nib_available()` is 0\n"
-        "on main 054dec2; nib tests are H-attributed).\n"
+        "NSMenu/NSMenuItem.  `src/appkit/ns_nib_loader.c` consumes agent H's\n"
+        "published `mb_keyed_archiver.h` contract when its header is present\n"
+        "(`__has_include`): `mb_fio_keyed_archive_available()`/availability,\n"
+        "the new `mb_fio_keyed_unarchive_top(bytes, len, &keys, &objects,\n"
+        "&count, &errp)` top-level API and `mb_fio_keyed_free_top()`.  It walks\n"
+        "the decoded Foundation graph without reparsing `$objects`, builds D\n"
+        "AppKit objects (window/panel/view/controls, menus, alert, window\n"
+        "controller, tab view item) through the existing wrapper caches, wires\n"
+        "NSNib outlet/control connectors after the object pass, returns the\n"
+        "top-level `NSArray` (connectors omitted) and passes unknown class\n"
+        "dictionaries through; an unknown connector selector is an explicit\n"
+        "error.  Without H's header the old weak contract stays compiled so\n"
+        "`mb_appkit_nib_available()` is 0 on main 054dec2 and the nib tests\n"
+        "remain H-attributed.  `tests/programs/agent-d/gen_nib_fixture.py`\n"
+        "writes the bplist00 fixture (`$top` window/field/button/menu + four\n"
+        "NSNibOutletConnector entries, class dicts without `initWithCoder:`,\n"
+        "NSValue rects and NSArray subviews/items); the Wave 3 test block\n"
+        "generates it under `build/agent-d/NibFixture.bundle/Contents/Resources`\n"
+        "and points the two nib tests at it (path and bundle lookup).\n"
         "`src/appkit/x11_backend.c` sets real WM hints (WM_NAME, _NET_WM_NAME\n"
         "UTF8_STRING, WM_CLASS, WM_NORMAL_HINTS, WM_PROTOCOLS/WM_DELETE_WINDOW),\n"
         "maps Xkb keycodes to Apple keycodes (Q/Q -> 12 + meta Cmd-Q via the\n"
@@ -1035,7 +1074,7 @@ def main():
         "| NSAlert / NSWindowController / NSPanel | implemented | transient modal window + one X11 pump; nib-name init guarded by H; floating flag |\n"
         "| NSScrollView / NSProgressIndicator / NSTabView(+Item) | implemented | documentView + vertical flag; determinate/indeterminate; add/select/count |\n"
         "| NSMenu / NSMenuItem (in-app) | implemented | title/items/action/enabled/submenu; no X11/global menu bar |\n"
-        "| Nib loader (`mb_appkit_nib_available`, `mb_nib_load_named/path`) | attributed to H | weak `mb_fio_keyed_unarchive_top` contract; H's NSKeyedUnarchiver absent on main 054dec2 |\n"
+        "| Nib loader (`mb_appkit_nib_available`, `mb_nib_load_named/path`) | implemented with H Wave 3, attributed on main 054dec2 | H `mb_fio_keyed_unarchive_top`/`mb_fio_keyed_free_top` graph walk; builds NSWindow/NSPanel/views/controls/NSMenu/NSMenuItem/NSAlert/NSWindowController/NSTabViewItem, wires NSNib outlet/control connectors; generated bplist00 fixture; unknown class dicts pass through, unknown connector selector errors |\n"
         "| Real X11 WM hints + Q keycode/Cmd-Q + WM_DELETE + resize | implemented | WM_CLASS/WM_NORMAL_HINTS/WM_PROTOCOLS/_NET_WM_NAME; Xvfb hints checked, real-WM decorations attributed |\n"
         "| ObjC guest NSView subclass drawRect → F pointer-form CG | implemented | content view drawRect over white backdrop; dirty rect in FP snapshot; 5x7 text over blit; no by-value CG shims |\n"
         "| Run-loop pump (`mb_appkit_runloop_pump`) | implemented | E main-queue pump + CFRunLoopRunInMode + X11 fd/timers on the main thread |\n"
@@ -1052,12 +1091,15 @@ def main():
         "- appkit-wave3 (agent D): NSControl/NSButton, editable NSTextField\n"
         "  delegate, NSTextView, NSAlert, NSWindowController, NSPanel,\n"
         "  NSScrollView, NSProgressIndicator, NSTabView, in-app NSMenu/NSMenuItem,\n"
-        "  guarded NSKeyedUnarchiver nib loader (weak H contract; attributed on\n"
-        "  main), real X11 WM hints + Xkb/Apple keycode Cmd-Q + WM_DELETE/resize,\n"
-        "  NSView subclass drawRect → F pointer-form CG with 5x7 text over the\n"
-        "  blit, and main-thread run-loop pump (E main queue + CFRunLoop + X11\n"
-        "  fd).  Guest subclass superclass unwrapping and nested-callback\n"
-        "  stack-bounds restore (`macho.c` setter request).  Details:\n"
+        "  nib loader against H's published `mb_keyed_archiver.h` contract\n"
+        "  (`mb_fio_keyed_unarchive_top`/`mb_fio_keyed_free_top`, graph walk,\n"
+        "  AppKit object build and NSNib connector wiring; H-attributed when\n"
+        "  H's header is absent), generated bplist00 nib fixture, real X11 WM\n"
+        "  hints + Xkb/Apple keycode Cmd-Q + WM_DELETE/resize, NSView subclass\n"
+        "  drawRect → F pointer-form CG with 5x7 text over the blit, and\n"
+        "  main-thread run-loop pump (E main queue + CFRunLoop + X11 fd).\n"
+        "  Guest subclass superclass unwrapping and nested-callback stack-bounds\n"
+        "  restore (`macho.c` setter request).  Details:\n"
         "  `tests/programs/agent-d/WAVE3_APPKIT_DESIGN.md`.\n"
         "\n"
     )

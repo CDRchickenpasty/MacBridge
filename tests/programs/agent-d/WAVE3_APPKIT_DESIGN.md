@@ -252,8 +252,23 @@ format the D nib loader will require from H:
   `NSNibControlConnector` with `NSSource`/`NSDestination`/`NSLabel`/
   `NSKey`; D resolves listed selector names (`setDelegate:`,
   `setContentView:`, `setTarget:`, `setAction:`, `setTitle:`, `addItem:`,
-  `setWindow:`) through the existing AppKit class-method tables; unknown
-  selectors are explicit errors, not silent nil.
+  `setWindow:`, `setSubmenu:`, plus the outlet-name aliases
+  `delegate`/`contentView`/`target`/`action`/`title`/`window`/`submenu`/
+  `items`) through the existing AppKit class-method tables; unknown
+  selectors are explicit errors, not silent nil.  Connectors found in
+  `$top` or in an object's `NSConnections` array are wired after the
+  object pass and omitted from the returned top-level array.
+- H's actual Wave 3 header (`src/mb_keyed_archiver.h`, PR #32) publishes
+  `int mb_fio_keyed_archive_available(void)`, the top-entry helper
+  `int mb_fio_keyed_unarchive_top(const uint8_t *bytes, size_t len,
+  void ***out_keys, void ***out_objects, size_t *out_count, void **errp)`
+  and `void mb_fio_keyed_free_top(void **keys, void **objects,
+  size_t count)`.  It decodes class dicts without `-initWithCoder:` as
+  `NSMutableDictionary` with `$classname` plus the decoded keys (and no
+  `$class` entry); unknown class names (including the `NSNib*Connector`
+  classes) use the same dictionary fallback.  D's loader consumes this
+  contract, never parses `$objects` a second time, and keeps the old weak
+  contract compiled only when `mb_keyed_archiver.h` is absent.
 - Limits: no storyboard scene/segue graph, no Auto Layout constraints, no
   bindings/KVC, no custom-class nib decoding beyond the concrete list, no
   archived NSAttributedString/rich text, no NSImage/NIB image archive.
@@ -348,19 +363,46 @@ shim table (not added to the public `mb_appkit.h` manifest).
 
 - **Nib loader (T9, DD3.1 a):** `src/appkit/ns_nib_loader.c` publishes
   `mb_appkit_nib_available()` and `mb_nib_load_named()` /
-  `mb_nib_load_path()`.  The H contract is consumed weakly and quoted
-  verbatim:
-  `void *mb_fio_keyed_unarchive_top(const uint8_t *bytes, size_t len, const char *root_key, char *err, size_t errlen);`
-  It returns H's Foundation graph (NSArray/NSDictionary via `$top`, with a
-  dictionary fallback for unknown `$classname` entries) or NULL with a
-  message in `err`.  On main `054dec2` the weak symbol is absent, so
-  availability is 0 and the nib/app-with-nib tests print the explicit H
-  attribution (`OK agent-d-nib (H attributed: NSKeyedUnarchiver absent)`,
-  `OK agent-d-app-with-nib (H attributed: NSKeyedUnarchiver absent)`); the
-  loader locates `<name>.nib`,
+  `mb_nib_load_path()`.  When H's Wave 3 header is present
+  (`__has_include("mb_keyed_archiver.h")`) it consumes H's published
+  contract:
+  `int mb_fio_keyed_unarchive_top(const uint8_t *bytes, size_t len, void ***out_keys, void ***out_objects, size_t *out_count, void **errp);`
+  `void mb_fio_keyed_free_top(void **keys, void **objects, size_t count);`
+  `mb_appkit_nib_available()` returns
+  `mb_fio_keyed_archive_available()` (1 once H's
+  `mb_foundation_io_init()` ran; `mb_shims_init()` from H's registration
+  script calls it before guest code).  The loader reads the nib bytes,
+  calls `mb_fio_keyed_unarchive_top`, reads the `$top` keys/objects and
+  builds D AppKit objects from H's `$classname` fallback dictionaries:
+  NSWindow/NSPanel (`NSFrame`/`NSContentRect`, `NSWindowStyleMask`,
+  `NSBackingStoreType`, `NSTitle`, `NSFloatingPanel`),
+  NSView/NSControl/NSButton/NSTextField/NSTextView/NSScrollView/
+  NSProgressIndicator/NSTabView (`NSFrame`, `NSSubviews`, class keys),
+  NSTabViewItem, NSMenu/NSMenuItem (`NSTitle`, `NSItems`, `NSAction`,
+  `NSTarget`, `NSSubmenu`, `NSEnabled`), NSAlert
+  (`NSMessageText`/`NSInformativeText`/`NSButtons`) and
+  NSWindowController (`NSWindowNibName`/`NSWindow`).  Every built object
+  is wrapped through the existing `ns_appkit_classes.c` caches so shared
+  UID references keep one ObjC identity.  A second pass resolves
+  `NSNibOutletConnector`/`NSNibControlConnector` entries found in `$top`
+  or `NSConnections` (`NSSource`/`NSDestination`/`NSLabel`) to
+  `setContentView:`, `setDelegate:`, `setTarget:`, `setAction:`,
+  `setTitle:`, `addItem:`, `setWindow:` and `setSubmenu:`; unknown
+  connector selectors are explicit load errors.  The result is an H
+  `NSArray` of the top-level objects (connectors applied and omitted;
+  unknown `$classname` dictionaries pass through untouched); the +1 top
+  arrays are released with `mb_fio_keyed_free_top()`.  When H's header is
+  absent (main `054dec2`, raw D branch) the old weak
+  `void *mb_fio_keyed_unarchive_top(bytes, len, root_key, err, errlen)`
+  contract stays compiled, availability is 0, and the nib/app-with-nib
+  tests print the explicit H attribution
+  (`OK agent-d-nib (H attributed: NSKeyedUnarchiver absent)`,
+  `OK agent-d-app-with-nib (H attributed: NSKeyedUnarchiver absent)`).
+  The loader locates `<name>.nib`,
   `$MB_BUNDLE_PATH/Contents/Resources/<name>.nib` and
-  `Contents/Resources/<name>.nib` once H lands.  D never parses `$objects`
-  a second time.
+  `Contents/Resources/<name>.nib`.  Real Apple nibs whose objects use
+  custom classes/other archive keys outside the listed subset are not
+  claimed; see section 8.
 - **Run loop (T7, DD3.6):** `src/cf/cf_runloop_dispatch.c` implements the
   single main-thread pump:
   `int mb_appkit_runloop_pump(int wait_ms)` calls E's
@@ -507,10 +549,20 @@ guest tests add N_D = 17 checks and M_D = 8 JIT differential comparisons):
   bridge; `mb_appkit_current_cg_context()` is non-NULL, F's
   `CGContextFillRect` runs and `CGContextGetWidth/Height` report 200x140.
   Passed.
-- `agent-d-nib`, `agent-d-app-with-nib` (H-attributed) — on main
-  `054dec2` `mb_appkit_nib_available()` is 0 (H's NSKeyedUnarchiver is
-  absent), so both print the explicit H attribution and pass; no "nibs
-  work" claim is made.
+- `agent-d-nib`, `agent-d-app-with-nib` — on main `054dec2`
+  `mb_appkit_nib_available()` is 0 (H's NSKeyedUnarchiver is absent), so
+  both print the explicit H attribution and pass.  With H's Wave 3 header
+  and implementation present the Wave 3 test block generates the bplist00
+  fixture `build/agent-d/NibFixture.bundle/Contents/Resources/DNibFixture.nib`
+  (`gen_nib_fixture.py`) and passes `MB_D_NIB_FIXTURE`/`MB_BUNDLE_PATH`;
+  both tests load it (direct path and bundle lookup), assert the parsed
+  graph (4 top-level objects: NSWindow title `DNibWindow`, content view,
+  NSTextField `NibLabel` non-editable under the view with delegate ==
+  window, NSButton `NibButton` under the view with target == window and
+  action == `nibAction:`, NSMenu `DNibMenu` with one enabled `DNibItem`
+  action == `nibMenuAction:`; shared UID identity preserved) and print
+  `OK agent-d-nib` / `OK agent-d-app-with-nib`.  See section 7 for the
+  H+D scratch validation counts.
 - `agent-d-delegate-full` (D-owned) — closing the last window inside the
   run loop calls `applicationWillFinishLaunching:`,
   `applicationDidFinishLaunching:`,
@@ -558,11 +610,17 @@ validation workflow is removed from the final branch head.
 ## 8. Known gaps
 
 - **No X11 menu bar** (DD3.2 b); in-app NSMenu only; no Apple menu parity.
-- **No NSKeyedUnarchiver in main `054dec2`**; nib loading (T9) consumes
-  H's weak `mb_fio_keyed_unarchive_top` contract and is guarded, so the
-  nib and app-with-nib tests are attributed to H.  Storyboards, Auto
-  Layout constraints, bindings/KVC, rich text archives and custom-class
-  nib decoding are not claimed.
+- **No NSKeyedUnarchiver in main `054dec2`**; nib loading (T9) uses H's
+  published Wave 3 `mb_keyed_archiver.h` contract when that header is
+  present and keeps the old weak contract when it is absent, so the nib
+  and app-with-nib tests are H-attributed on main.  Storyboards, Auto
+  Layout constraints, bindings/KVC, rich text archives, custom-class
+  `initWithCoder:` decoding, real Apple nib keys outside the listed
+  subset (e.g. `NSWindowTemplate`, `NSCustomView`, `IBNSLayoutConstraint`,
+  images/fonts/cells) and full `NSNibConnector` variants are not claimed;
+  unknown `$classname` dictionaries pass through (top level) or are
+  traced/skipped (nested), and an unknown connector selector is an
+  explicit load error.  D does not parse `$objects` a second time.
 - **No Auto Layout/CoreAnimation/Metal**; no NSGraphicsContext/CTM/
   clipping layer.  drawRect is one ObjC→F CG pass for the content view
   (a guest custom content view or the default no-op NSView; guest
@@ -617,9 +675,13 @@ dry-runs; the second apply run is a no-op).  Requests:
 - `tests/run.sh`: the Wave 3 block
   `# ---- agent D Wave 3 ObjC AppKit tests (X11 + Xvfb)` is inserted
   before the final summary echo (after main's existing T8 agent-d block),
-  starts its own Xvfb, runs the eight Wave 3 guest tests under a 5 s
-  timeout with interpreter/JIT differentials, and separately checks the
-  wm Cmd-Q trace (`MB_APPKIT_TRACE=1 MB_APPKIT_AUTOTERMINATE_MS=1500`).
+  starts its own Xvfb, generates the nib fixture with `gen_nib_fixture.py`
+  under `build/agent-d/NibFixture.bundle/Contents/Resources` when H's
+  `src/mb_keyed_archiver.h` is present, runs the eight Wave 3 guest tests
+  under a 5 s timeout with interpreter/JIT differentials (passing
+  `MB_D_NIB_FIXTURE`/`MB_BUNDLE_PATH` to the two nib tests), and
+  separately checks the wm Cmd-Q trace (`MB_APPKIT_TRACE=1
+  MB_APPKIT_AUTOTERMINATE_MS=1500`).
 - `tests/programs/agent-d/build-objc-tests.sh`: build all 11 ObjC guest
   tests (the original 3 + 8 Wave 3).
 - `tests/programs.manifest`: unchanged (`cf_core O2`).
