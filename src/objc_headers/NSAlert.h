@@ -7,7 +7,10 @@
 
 #import "NSString.h"
 
-@interface NSAlert : NSObject
+@interface NSAlert : NSObject {
+@package
+    void *_mb_reserved; /* underlying C object pointer (wrapper layout) */
+}
 - (void)setMessageText:(NSString *)message;
 - (NSString *)messageText;
 - (void)setInformativeText:(NSString *)text;

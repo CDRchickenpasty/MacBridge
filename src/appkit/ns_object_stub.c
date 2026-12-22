@@ -12,6 +12,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+
 static const mb_appkit_objc_bridge_t *g_bridge;
 
 void mb_appkit_set_objc_bridge(const mb_appkit_objc_bridge_t *bridge) {
@@ -187,6 +190,14 @@ static const appkit_shim_entry_t g_appkit_shims[] = {
     AK_F(mb_appkit_nib_available), AK_F(mb_nib_load_named),
     AK_F(mb_nib_load_path), AK_F(mb_appkit_runloop_pump),
     AK_F(mb_appkit_current_cg_context),
+    /* Read-only Xlib queries for the DD3.4 a WM-hint/resize/event tests;
+     * libX11 is already linked for the X11 backend. */
+    AK_F(XOpenDisplay), AK_F(XCloseDisplay), AK_F(XDefaultRootWindow),
+    AK_F(XInternAtom), AK_F(XQueryTree), AK_F(XFree),
+    AK_F(XFetchName), AK_F(XGetClassHint), AK_F(XGetWMNormalHints),
+    AK_F(XGetWMProtocols), AK_F(XGetTextProperty),
+    AK_F(XKeysymToKeycode), AK_F(XSendEvent), AK_F(XSync),
+    AK_F(XResizeWindow),
     AK_D(NSApp)
 };
 

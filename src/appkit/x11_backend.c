@@ -11,6 +11,7 @@
 #include "x11_backend.h"
 #include "ns_objc_bridge_returns.h"
 #include "../mb_cg.h"
+#include "../objc_internal.h"
 
 #include <poll.h>
 #include <stdio.h>
@@ -308,6 +309,19 @@ static int guest_draw_rect(struct mb_nswindow *w, int width, int height) {
     w->cg_pixels = pixels;
     w->cg_width = (size_t)width;
     w->cg_height = (size_t)height;
+    /* White backdrop, matching the X11 clear; the guest drawRect paints
+     * over it through F's pointer-form CG context. */
+    memset(pixels, 0xFF, bytes);
+    /* The guest's -drawRect: takes NSRect in d0-d3; the nested engine call
+     * does not load FP registers, so publish the dirty rect in the guest FP
+     * snapshot that the host adapters read (DD3.7). */
+    mb_fp_snapshot_t *fp = mb_objc_fp_snapshot();
+    if (fp) {
+        fp->d[0] = 0.0;
+        fp->d[1] = 0.0;
+        fp->d[2] = (double)width;
+        fp->d[3] = (double)height;
+    }
     CGContextRef ctx = CGContextCreateWithBitmap((size_t)width, (size_t)height,
                                                   stride, pixels);
     if (!ctx) return 0;
@@ -363,12 +377,13 @@ void mb_x11_redraw_window(struct mb_nswindow *w) {
                    (unsigned)width, (unsigned)height);
     XSetForeground(g_dpy, g_gc, g_black);
     if (guest_draw_rect(w, width, height)) {
-        /* The guest drawRect produced F CG pixels; blit them.  If the guest
-         * did not draw, the window remains cleared (documented). */
+        /* The guest drawRect produced F CG pixels over the white backdrop;
+         * blit them, then let the 5x7 X11 renderer draw text and control
+         * subviews on top (Wave 1/2 TestApp/ObjCApp rendering stays). */
         blit_rgba(w, width, height);
-    } else if (w->content_view) {
-        draw_view(w->content_view, w, height, 0.0, 0.0);
     }
+    if (w->content_view)
+        draw_view(w->content_view, w, height, 0.0, 0.0);
     XFlush(g_dpy);
 }
 

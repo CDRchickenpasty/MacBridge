@@ -496,6 +496,77 @@ def main():
         "tests/run.sh agent-d ObjC block",
     )
 
+    wave3_objc_block = """  # ---- agent D Wave 3 ObjC AppKit tests (X11 + Xvfb)
+  if [[ ${MB_APPKIT_TESTS:-0} == 1 && ${MB_OBJC_TESTS:-1} != 0 ]]; then
+    if ! is_x86_64; then
+      bad "agent-d Wave 3 ObjC tests require an x86_64 host"
+    elif ! command -v clang >/dev/null 2>&1 || ! command -v ld64.lld >/dev/null 2>&1; then
+      skip "agent-d Wave 3 ObjC tests (clang/ld64.lld not installed)"
+    else
+      started_xvfb=0
+      XVFB_PID=
+      if [[ -z ${DISPLAY:-} ]] || ! xdpyinfo >/dev/null 2>&1; then
+        if command -v Xvfb >/dev/null 2>&1; then
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >"$BUILD/xvfb-wave3.log" 2>&1 &
+          XVFB_PID=$!
+          started_xvfb=1
+          export DISPLAY=:99
+          for _ in $(seq 1 50); do
+            xdpyinfo >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+        fi
+      fi
+      if [[ -z ${DISPLAY:-} ]] || ! xdpyinfo >/dev/null 2>&1; then
+        bad "agent-d Wave 3 ObjC tests: X11 display unavailable (Xvfb guard)"
+      else
+        for t in agent-d-controls agent-d-menu agent-d-runloop \\
+                 agent-d-drawrect agent-d-nib agent-d-app-with-nib \\
+                 agent-d-delegate-full agent-d-wm; do
+          BIN_T="$FIX/agent-d/objc/$t"
+          if [[ ! -x "$BIN_T" ]]; then
+            bad "agent-d Wave 3 ObjC test missing: $BIN_T"
+            continue
+          fi
+          out0=$(MB_JIT=0 MB_APPKIT_TRACE=1 MB_APPKIT_AUTOTERMINATE_MS=1500 \\
+                   "$BIN" "$BIN_T" 2>&1); rc0=$?
+          out1=$(env -u MB_NO_JIT MB_JIT=1 MB_APPKIT_TRACE=1 \\
+                   MB_APPKIT_AUTOTERMINATE_MS=1500 "$BIN" "$BIN_T" 2>&1); rc1=$?
+          if [[ $rc0 == 0 && $out0 == *"OK $t"* ]]; then
+            ok "$t interpreter"
+          else
+            bad "$t interpreter (rc=$rc0): $out0"
+          fi
+          if [[ $rc1 == 0 && $out0 == "$out1" ]]; then
+            ok "JIT differential $t == interpreter"
+          else
+            bad "JIT differential $t: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
+          fi
+          if [[ $t == agent-d-wm && $rc0 == 0 ]]; then
+            if [[ $out0 == *"terminate source=cmd-q"* ]]; then
+              ok "agent-d-wm Cmd-Q through X11 Q keycode/responder chain"
+            else
+              bad "agent-d-wm Cmd-Q trace missing: $out0"
+            fi
+          fi
+        done
+      fi
+      if [[ $started_xvfb == 1 ]]; then
+        kill "$XVFB_PID" 2>/dev/null || true
+        wait "$XVFB_PID" 2>/dev/null || true
+      fi
+    fi
+  fi
+
+"""
+    insert_once(
+        p("tests", "run.sh"),
+        "# ---- agent D Wave 3 ObjC AppKit tests (X11 + Xvfb)",
+        run_summary_anchor,
+        wave3_objc_block,
+        "tests/run.sh Wave 3 agent-d ObjC block",
+    )
+
     # 3. tests/programs.manifest: one deterministic O2 entry.
     ensure_manifest(
         p("tests", "programs.manifest"),

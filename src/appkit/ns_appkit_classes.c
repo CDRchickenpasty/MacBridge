@@ -61,10 +61,18 @@ static NSRect rect_from_fp(void) {
     return r;
 }
 
+/* Match obj's class or any superclass by name.  Guest subclasses of the
+ * AppKit classes (for example a custom NSView with -drawRect:) therefore
+ * unwrap and dispatch through the same C object as their AppKit superclass. */
 static int class_is_named(void *obj, const char *want) {
     if (!obj || !want) return 0;
-    const char *n = class_getName(object_getClass(obj));
-    return n && strcmp(n, want) == 0;
+    void *cls = object_getClass(obj);
+    for (int depth = 0; cls && depth < 64; depth++) {
+        const char *n = class_getName(cls);
+        if (n && strcmp(n, want) == 0) return 1;
+        cls = class_getSuperclass(cls);
+    }
+    return 0;
 }
 
 static int class_is_any(void *obj, const char *const *names) {
@@ -415,19 +423,19 @@ static uint64_t a_view_init(ARGS6) {
     mb_objc_nsview_t *w = (mb_objc_nsview_t *)P(self);
     if (!w || w->view) return U(self);
     NSRect rect = rect_from_fp();
-    const char *cn = class_getName(object_getClass(P(self)));
+    void *s = P(self);
     struct mb_nsview *v = NULL;
-    if (cn && strcmp(cn, "NSButton") == 0)
+    if (class_is_named(s, "NSButton"))
         v = (struct mb_nsview *)NSButton_alloc_initWithFrame(&rect);
-    else if (cn && strcmp(cn, "NSTextView") == 0)
+    else if (class_is_named(s, "NSTextView"))
         v = (struct mb_nsview *)NSTextView_alloc_initWithFrame(&rect);
-    else if (cn && strcmp(cn, "NSScrollView") == 0)
+    else if (class_is_named(s, "NSScrollView"))
         v = (struct mb_nsview *)NSScrollView_alloc_initWithFrame(&rect);
-    else if (cn && strcmp(cn, "NSProgressIndicator") == 0)
+    else if (class_is_named(s, "NSProgressIndicator"))
         v = (struct mb_nsview *)NSProgressIndicator_alloc_initWithFrame(&rect);
-    else if (cn && strcmp(cn, "NSTabView") == 0)
+    else if (class_is_named(s, "NSTabView"))
         v = (struct mb_nsview *)NSTabView_alloc_initWithFrame(&rect);
-    else if (cn && strcmp(cn, "NSTextField") == 0)
+    else if (class_is_named(s, "NSTextField"))
         v = (struct mb_nsview *)NSTextField_alloc_initWithFrame(&rect);
     else
         v = (struct mb_nsview *)NSView_alloc_initWithFrame(&rect);

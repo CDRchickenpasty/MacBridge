@@ -10,7 +10,10 @@
 
 @class NSMenu;
 
-@interface NSMenuItem : NSObject
+@interface NSMenuItem : NSObject {
+@package
+    void *_mb_reserved; /* underlying C object pointer (wrapper layout) */
+}
 - (instancetype)initWithTitle:(NSString *)title
                        action:(SEL)action
                 keyEquivalent:(NSString *)charCode;
@@ -26,7 +29,10 @@
 - (BOOL)isEnabled;
 @end
 
-@interface NSMenu : NSObject
+@interface NSMenu : NSObject {
+@package
+    void *_mb_reserved; /* underlying C object pointer (wrapper layout) */
+}
 - (instancetype)initWithTitle:(NSString *)title;
 - (void)setTitle:(NSString *)title;
 - (NSString *)title;

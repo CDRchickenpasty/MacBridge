@@ -17,7 +17,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y make python3 gcc clang lld llvm libx11-dev xvfb x11-utils >/dev/null
-      - name: Apply D registration and compile
+      - name: Apply D registration, compile and run tests
         run: |
           set -uo pipefail
           set +e
@@ -28,13 +28,27 @@ jobs:
           python3 tests/programs/agent-d/apply_registration.py --check . > /tmp/reg-check.log 2>&1; rc_check=$?
           python3 tests/programs/agent-d/apply_registration.py . > /tmp/reg.log 2>&1; rc_reg=$?
           make > /tmp/make.log 2>&1; rc_make=$?
+          bash tests/programs/agent-d/build-test-app.sh > /tmp/ta.log 2>&1; rc_ta=$?
           bash tests/programs/agent-d/build-objc-app.sh > /tmp/oa.log 2>&1; rc_oa=$?
           bash tests/programs/agent-d/build-objc-tests.sh > /tmp/ot.log 2>&1; rc_ot=$?
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp > /tmp/xvfb.log 2>&1 &
+          XPID=$!
+          export DISPLAY=:99
+          export MB_APPKIT_TESTS=1
+          for i in $(seq 1 50); do
+            xdpyinfo -display :99 >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          bash tests/run.sh > /tmp/run.log 2>&1; rc_run=$?
+          kill $XPID 2>/dev/null || true
           {
-            echo "APPLY check=$rc_check apply=$rc_reg make=$rc_make ObjCApp=$rc_oa ObjCTests=$rc_ot"
-            echo "--- reg tail ---"; tail -20 /tmp/reg.log
+            echo "APPLY check=$rc_check apply=$rc_reg make=$rc_make TestApp=$rc_ta ObjCApp=$rc_oa ObjCTests=$rc_ot RUN=$rc_run"
+            echo "--- reg tail ---"; tail -25 /tmp/reg.log
             echo "--- make tail ---"; tail -35 /tmp/make.log
-            echo "--- objc tests tail ---"; tail -35 /tmp/ot.log
+            echo "--- test-app tail ---"; tail -20 /tmp/ta.log
+            echo "--- objc tests tail ---"; tail -40 /tmp/ot.log
             echo "--- objc app tail ---"; tail -20 /tmp/oa.log
+            echo "--- run FAIL lines ---"; grep -n "^FAIL:" /tmp/run.log | tail -40
+            echo "--- run tail ---"; tail -200 /tmp/run.log
           } > /tmp/compile-report.txt
           cat /tmp/compile-report.txt

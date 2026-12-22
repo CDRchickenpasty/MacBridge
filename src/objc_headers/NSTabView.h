@@ -10,7 +10,10 @@
 
 @class NSTabView;
 
-@interface NSTabViewItem : NSObject
+@interface NSTabViewItem : NSObject {
+@package
+    void *_mb_reserved; /* underlying C object pointer (wrapper layout) */
+}
 - (instancetype)initWithIdentifier:(id)identifier;
 - (void)setLabel:(NSString *)label;
 - (NSString *)label;
