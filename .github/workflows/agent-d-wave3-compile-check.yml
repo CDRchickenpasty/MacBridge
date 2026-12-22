@@ -46,27 +46,12 @@ jobs:
           FIX=/tmp/tree/tests/fixtures
           {
             echo "APPLY check=$rc_check apply=$rc_reg rerun=$rc_reg2 make=$rc_make TestApp=$rc_ta ObjCApp=$rc_oa ObjCTests=$rc_ot RUN=$rc_run"
-            echo "--- reg tail ---"; tail -25 /tmp/reg.log
-            echo "--- reg2 tail ---"; tail -10 /tmp/reg2.log
+            echo "--- reg2 tail ---"; tail -5 /tmp/reg2.log
             echo "--- reg check ---"; cat /tmp/reg-check.log
-            echo "--- make tail ---"; tail -35 /tmp/make.log
-            echo "--- test-app tail ---"; tail -20 /tmp/ta.log
-            echo "--- objc tests tail ---"; tail -40 /tmp/ot.log
-            echo "--- objc app tail ---"; tail -20 /tmp/oa.log
-            echo "--- run FAIL lines ---"; grep -n "^FAIL:" /tmp/run.log | tail -40
-            echo "--- run tail ---"; tail -200 /tmp/run.log
-            OBJDUMP=$(command -v llvm-objdump || command -v llvm-objdump-18 || true)
-            if [[ -n "$OBJDUMP" ]]; then
-              "$OBJDUMP" -d "$FIX/agent-d/objc/agent-d-wm" > /tmp/wm.dis 2>&1 || true
-              echo "--- wm disasm 0x100001330 ---"
-              grep -n -B10 -A10 "100001330:" /tmp/wm.dis | head -80
-              echo "--- wm disasm symbols ---"
-              grep -n -E "applicationDidFinish|DWmView|drawRect|find_app_window|check_hints" /tmp/wm.dis | head -30
-            fi
-            for t in agent-d-controls agent-d-wm; do
-              echo "--- debug $t ---"
-              timeout 10 env MB_JIT=0 MB_APPKIT_TRACE=1 MB_OBJC_DEBUG=1 \
-                MB_APPKIT_AUTOTERMINATE_MS=800 "$BIN" "$FIX/agent-d/objc/$t" 2>&1 | tail -40
-            done
+            echo "--- make tail ---"; tail -15 /tmp/make.log
+            echo "--- objc tests tail ---"; tail -8 /tmp/ot.log
+            echo "--- run FAIL lines ---"; grep -n "^FAIL:" /tmp/run.log | tail -20
+            echo "--- run tail ---"; tail -80 /tmp/run.log
+            echo "--- JIT differential count ---"; grep -c "JIT differential" /tmp/run.log
           } > /tmp/compile-report.txt
           cat /tmp/compile-report.txt
