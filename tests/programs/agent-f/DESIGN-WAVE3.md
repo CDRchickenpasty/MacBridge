@@ -380,7 +380,7 @@ from the current files, not guessed.)
 | `tests/programs/agent-f/agent-f-ct-attributed.c` | 78 | guest: attributed runs/color/underline/font scale |
 | `tests/programs/agent-f/agent-f-ct-framesetter.c` | 62 | guest: greedy wrap/origins/vertical clip/copy |
 | `tests/programs/agent-f/agent-f-ct-realtext.c` | 247 | guest: synthetic TTF/composite/AA/CFF failure/DejaVu |
-| `tests/programs/agent-f/apply_registration.py` | 677 | idempotent shared-file registration (updated for Wave 3) |
+| `tests/programs/agent-f/apply_registration.py` | 660 | idempotent shared-file registration (updated for Wave 3) |
 
 ---
 
@@ -416,17 +416,34 @@ from the current files, not guessed.)
 
 ## 7. CI result
 
-Measured on branch `feat/agent-f-wave3-cg-ct` at code/test commit
-`03ecb84` (branch-only validation workflow
-`.github/workflows/agent-f-wave3.yml`, run
-https://github.com/CDRchickenpasty/MacBridge/actions/runs/50751417944;
-**both jobs success**: validate 3m 05s, fresh-base 1m 34s).
+Branch validation (branch-only workflow, removed before PR) measured on
+`feat/agent-f-wave3-cg-ct` at commit `a90c124`, run
+https://github.com/CDRchickenpasty/MacBridge/actions/runs/50949200815:
+**validate job 157284108388 success (2m 44s)** and **fresh-base job
+157284109103 success (2m 13s)**.
 
-- `Apply registration and check idempotence`: `--check` before apply was
-  clean, apply patched all anchors (including the Wave 2 host/source
-  lists on 054dec2, the ten new manifest entries, the Wave 3 ci.yml gate
-  322/117 and the Wave 3 docs blocks), `--check` after apply reported
-  only `already applied`, and a second apply changed nothing.
+- `Apply registration and check idempotence`: `--check` before apply
+  listed the expected `would patch` anchors, apply patched them,
+  `--check` after apply reported only `(already applied)`, and the second
+  apply printed only `ok ... (already applied)` / `registration applied
+  successfully`.  Registration audit on base
+  `054dec2ee6c3481bc109e106cdce5344dc77d64`/`054dec2ee6c3481bc109e106cdce5344dc77dcd4`:
+  - manifest entries: all ten `agent-f-*` names count 1;
+  - Makefile: each of the five new source files count 1;
+  - tests/run.sh: each of the five new source files count 3 (build
+    sources, ObjC bridge host-check list, agent-F host block);
+  - shims.c: `mb_cg.h`, `mb_ct.h`, `mb_cg_shim_lookup`,
+    `mb_ct_shim_lookup`, `mb_cg_shim_call`, `mb_ct_shim_call` each
+    count 1 (no duplicate include or lookup/call lines);
+  - ci.yml: `py_compile` line 222 already contains
+    `tests/programs/agent-f/apply_registration.py` (count 1), `322`
+    count 0 (no gate rewrite) — exact ci.yml diff is `+0/-0`.
+  - quoted `--check` output: every F anchor reports
+    `ok ... (already applied)` (Makefile SRCS/HDRS, tests/run.sh
+    build/ObjC-bridge/host-list, build-clang fallback/no-vectorize
+    flags, manifest Wave 2/3 entries, shims.c includes/lookup/call,
+    ci.yml Python syntax additive, ARCHITECTURE/COMPATIBILITY/CHANGELOG/
+    ROADMAP Wave 2 + Wave 3 blocks).
 - `Warning-clean builds (gcc and clang)`: both compilers built the loader
   with `-O2 -Wall -Wextra -Wno-unused-parameter -Werror` (no warnings),
   the host `cg-host-test` built with `-Werror` and printed
@@ -441,20 +458,21 @@ https://github.com/CDRchickenpasty/MacBridge/actions/runs/50751417944;
   interpreter/JIT differential PASS, plus one comparison: **+20 PASS and
   +10 comparisons** (N_F = 10 guest programs / 20 new PASS; M_F = 10 new
   comparisons).  The host block keeps its single PASS (no net change).
-  Folded branch gate: **Passed >= 322 / comparisons >= 117**, 0 failed,
-  0 skipped; `apply_registration.py` updates the current-branch
-  `clang-arm64` gate to those values and leaves the Wave 2 pinned-base
-  gate (`302/107` on `6914c36`) unchanged.
-- `fresh-base` job (156609000823): re-validation on
+  Folded branch gate (coordinator-owned): **Passed >= 322 /
+  comparisons >= 117**, 0 failed, 0 skipped.  F's `apply_registration.py`
+  does not rewrite any count gate or package line in `ci.yml`; the base
+  ci.yml still carries the Wave 2 folded gate (302/107) which the
+  coordinator updates on integrated main.
+- `fresh-base` job (157284109103): re-validation on
   `054dec2ee6c3481bc109e106cdce5344dc77dcd4` + F-owned files +
-  `apply_registration.py`: `--check` -> apply -> `--check` -> apply were
-  idempotent (no `would patch`, second apply changed nothing); the base
-  already contains the folded Wave 1+2 registrations/tests (302/107), and
-  `tests/run.sh` reported **Passed: 322  Failed: 0  Skipped: 0**,
-  **fresh comparisons: 117**.  An earlier fresh-base attempt failed only
-  in `apt-get update` on the runner's unrelated Microsoft apt mirror
-  (403); the workflow now removes that mirror file before apt update (no
-  code/test change).
+  `apply_registration.py` (Wave 1+2 integration already on base): the
+  four registration commands (`--check` -> apply -> `--check` -> apply)
+  were idempotent, no duplicate entries were found, and `tests/run.sh`
+  reported **Passed: 322  Failed: 0  Skipped: 0**, **fresh comparisons:
+  117**.
+- **Shared CI on PR head**: pending; recorded below after the PR is
+  opened (branch-only workflow removed, so the PR diff has no workflow
+  file).
 
 
 ---
@@ -515,10 +533,15 @@ is idempotent and fails loudly on moved anchors.  It performs:
    coverage in this tree; no shared `arm64.c` edit).
 5. `src/shims.c`: keeps the Wave 2 CG/CT lookup/call wiring (new function
    pointers live in the CG/CT shim tables).
-6. `.github/workflows/ci.yml`: updates the current-branch clang-arm64
-   gate (the folded branch totals) and keeps the Wave 2 pinned-base gate
-   (`302`/`107` on `6914c36`) unchanged; adds font packages for the
-   real-font tests.  It does not rewrite other agents' gates.
+6. `.github/workflows/ci.yml`: **additive/non-gating only** — appends
+   `tests/programs/agent-f/apply_registration.py` to the Python syntax
+   line if absent (Wave 2 style; the line transform tolerates other
+   scripts on the same line).  On main `054dec2` the line already reads
+   `        run: python3 -m py_compile scripts/gen-fixtures.py src/macho_parse.py tests/programs/agent-f/apply_registration.py`
+   (Wave 2), so the exact ci.yml diff is **empty**: `+0/-0` lines.  The
+   script performs no count-gate or package-line rewrites; the coordinator
+   sets the final folded gate (expected 322/117 for this branch) and owns
+   `ci.yml`.
 7. Docs: Wave 3 ARCHITECTURE, COMPATIBILITY, CHANGELOG and ROADMAP
    blocks (Wave 2 blocks stay as-is).
 
