@@ -218,49 +218,7 @@ PASS: clang-compiled agent-a-ct-byvalue-O2 prints OK
 PASS: clang-compiled agent-a-oslog-O2 prints OK
 PASS: clang-compiled agent-a-platform-O2 prints OK
 PASS: clang-compiled agent-a-libsystem-audit-O2 prints OK
-FAIL: clang-compiled agent-f-cg-path-O2 prints OK: rc=12, wanted output containing 'OK agent-f-cg-path', got: FAIL agent-f-cg-path 12
---- trace tail for clang-compiled agent-f-cg-path-O2 prints OK (/home/runner/work/MacBridge/MacBridge/tests/fixtures/clang/agent-f-cg-path-O2) ---
-  pc=100001434 insn=91000529 x0=1 x1=10000183a x2=1 x8=c nzcv=2
-  pc=100001438 insn=35ffffcb x0=1 x1=10000183a x2=1 x8=c nzcv=2
-  pc=10000143c insn=d1000522 x0=1 x1=10000183a x2=1 x8=c nzcv=2
-  pc=100001440 insn=91003be1 x0=1 x1=10000183a x2=1 x8=c nzcv=2
-  pc=100001444 insn=52800090 x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-  pc=100001448 insn=72a04010 x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-  pc=10000144c insn=52800020 x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-  pc=100001450 insn=d4001001 x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-1  pc=100001454 insn=d2800009 x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=0
-  pc=100001458 insn=7100290a x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=0
-  pc=10000145c insn=1a8a310a x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-  pc=100001460 insn=321c054a x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-  pc=100001464 insn=39002fea x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-  pc=100001468 insn=5280014a x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-  pc=10000146c insn=7800c3ea x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-  pc=100001470 insn=91002fea x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-  pc=100001474 insn=3869694b x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-  pc=100001478 insn=91000529 x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-  pc=10000147c insn=35ffffcb x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-  pc=100001474 insn=3869694b x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-  pc=100001478 insn=91000529 x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-  pc=10000147c insn=35ffffcb x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-  pc=100001474 insn=3869694b x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-  pc=100001478 insn=91000529 x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-  pc=10000147c insn=35ffffcb x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-  pc=100001480 insn=d1000522 x0=1 x1=7f23c863d2de x2=1 x8=c nzcv=2
-  pc=100001484 insn=91002fe1 x0=1 x1=7f23c863d2de x2=2 x8=c nzcv=2
-  pc=100001488 insn=52800090 x0=1 x1=7f23c863d2db x2=2 x8=c nzcv=2
-  pc=10000148c insn=72a04010 x0=1 x1=7f23c863d2db x2=2 x8=c nzcv=2
-  pc=100001490 insn=52800020 x0=1 x1=7f23c863d2db x2=2 x8=c nzcv=2
-  pc=100001494 insn=d4001001 x0=1 x1=7f23c863d2db x2=2 x8=c nzcv=2
-2
-  pc=100001498 insn=2a0803e0 x0=2 x1=7f23c863d2db x2=2 x8=c nzcv=0
-  pc=10000149c insn=52800030 x0=c x1=7f23c863d2db x2=2 x8=c nzcv=0
-  pc=1000014a0 insn=72a04010 x0=c x1=7f23c863d2db x2=2 x8=c nzcv=0
-  pc=1000014a4 insn=d2800001 x0=c x1=7f23c863d2db x2=2 x8=c nzcv=0
-  pc=1000014a8 insn=d2800002 x0=c x1=0 x2=2 x8=c nzcv=0
-  pc=1000014ac insn=d4001001 x0=c x1=0 x2=0 x8=c nzcv=0
-mb-loader: arm64 engine exit 12 after 15724 instructions
-mb-loader: guest exited 12
---- end trace ---
+PASS: clang-compiled agent-f-cg-path-O2 prints OK
 PASS: clang-compiled agent-f-cg-dash-O2 prints OK
 PASS: clang-compiled agent-f-cg-clip-O2 prints OK
 PASS: clang-compiled agent-f-cg-ctm-O2 prints OK
@@ -337,7 +295,7 @@ PASS: JIT differential agent-a-ct-byvalue-O2 == interpreter
 PASS: JIT differential agent-a-oslog-O2 == interpreter
 PASS: JIT differential agent-a-platform-O2 == interpreter
 PASS: JIT differential agent-a-libsystem-audit-O2 == interpreter
-FAIL: JIT differential agent-f-cg-path-O2 == interpreter: interp(rc=12,out=FAIL agent-f-cg-path 12) jit(rc=12,out=FAIL agent-f-cg-path 12)
+PASS: JIT differential agent-f-cg-path-O2 == interpreter
 PASS: JIT differential agent-f-cg-dash-O2 == interpreter
 PASS: JIT differential agent-f-cg-clip-O2 == interpreter
 PASS: JIT differential agent-f-cg-ctm-O2 == interpreter
@@ -672,4 +630,4 @@ PASS: agent-d-wm interpreter
 PASS: JIT differential agent-d-wm == interpreter
 PASS: agent-d-wm Cmd-Q through X11 Q keycode/responder chain
 
-Passed: 419  Failed: 2  Skipped: 0
+Passed: 421  Failed: 0  Skipped: 0
