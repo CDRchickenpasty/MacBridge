@@ -122,7 +122,10 @@ void *mb_generic_unwrap(void *self, const char *class_name) {
 }
 
 static void *unwrap_generic(void *self, const char *class_name) {
-    return mb_generic_unwrap(self, class_name);
+    if (!self || !class_name || !class_is_any(self, g_generic_class_names))
+        return NULL;
+    if (!class_is_named(self, class_name)) return NULL;
+    return ((mb_objc_generic_t *)self)->ptr;
 }
 
 static void *unwrap_responder(void *self) {
