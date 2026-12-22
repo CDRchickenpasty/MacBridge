@@ -1431,6 +1431,8 @@ int mb_objc_register_appkit_classes(void) {
  * translation unit so the branch builds with the existing Makefile source
  * list before the coordinator applies the registration script; each file
  * keeps its own guarded includes. */
+#define MB_WAVE3_UNITY 1
 #include "ns_wave3_controls.c"
 #include "ns_nib_loader.c"
 #include "../cf/cf_runloop_dispatch.c"
+#undef MB_WAVE3_UNITY

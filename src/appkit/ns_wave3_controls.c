@@ -1,7 +1,12 @@
 /*
  * ns_wave3_controls.c — Wave 3 AppKit controls, menus, alerts, controllers
  * and tab/scroll/progress views (agent D, DD3.3 / DD3.2).
+ *
+ * Compiled by ns_appkit_classes.c through the MB_WAVE3_UNITY include; a
+ * standalone wildcard build sees an empty translation unit (no duplicate
+ * definitions).
  */
+#ifdef MB_WAVE3_UNITY
 #define _GNU_SOURCE
 #include "ns_appkit_internal.h"
 
@@ -721,3 +726,4 @@ void mb_appkit_set_current_cg_context(void *ctx) {
 void *mb_appkit_current_cg_context(void) {
     return g_current_cg_context;
 }
+#endif /* MB_WAVE3_UNITY */

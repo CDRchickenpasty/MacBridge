@@ -13,7 +13,11 @@
  * It returns a Foundation graph (NSArray/NSDictionary via the $top object
  * with a dictionary fallback for unknown $classname entries) or NULL with a
  * NUL-terminated message in err.  D never parses $objects a second time.
+ *
+ * Compiled by ns_appkit_classes.c through the MB_WAVE3_UNITY include; a
+ * standalone wildcard build sees an empty translation unit.
  */
+#ifdef MB_WAVE3_UNITY
 #define _GNU_SOURCE
 #include "ns_appkit_internal.h"
 
@@ -119,3 +123,4 @@ void *mb_nib_load_named(const char *nib_name, void *owner) {
     snprintf(path, sizeof(path), "Contents/Resources/%s.nib", nib_name);
     return load_file(path, owner, "named");
 }
+#endif /* MB_WAVE3_UNITY */

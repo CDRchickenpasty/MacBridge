@@ -5,7 +5,11 @@
  * (src/mb_dispatch.h).  This D-owned CFRunLoop source helper drains it
  * alongside CFRunLoop timers/fd sources (the X11 fd is registered by
  * NSApplication_run).  No E file is edited and no worker thread is created.
+ *
+ * Compiled by ns_appkit_classes.c through the MB_WAVE3_UNITY include; a
+ * standalone wildcard build sees an empty translation unit.
  */
+#ifdef MB_WAVE3_UNITY
 #define _GNU_SOURCE
 #include "../mb_appkit.h"
 #include "../mb_cf.h"
@@ -31,3 +35,4 @@ int mb_appkit_runloop_pump(int wait_ms) {
     items += mb_dispatch_main_queue_pump();
     return items;
 }
+#endif /* MB_WAVE3_UNITY */
