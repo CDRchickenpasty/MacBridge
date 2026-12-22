@@ -212,6 +212,11 @@ jobs:
           make clean >/dev/null 2>&1
           make CFLAGS="-std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefined -fno-omit-frame-pointer" \
                LDFLAGS="-fsanitize=address,undefined" > /tmp/san-make.log 2>&1; rc_sm=$?
+          bash tests/programs/agent-d/build-objc-tests.sh > /tmp/san-ot.log 2>&1; rc_sot=$?
+          mkdir -p /tmp/san/build/agent-d/NibFixture.bundle/Contents/Resources
+          python3 tests/programs/agent-d/gen_nib_fixture.py \
+            /tmp/san/build/agent-d/NibFixture.bundle/Contents/Resources/DNibFixture.nib \
+            > /tmp/san-gen.log 2>&1; rc_sgen=$?
           Xvfb :97 -screen 0 1024x768x24 -nolisten tcp > /tmp/xvfb97.log 2>&1 &
           X97=$!
           export DISPLAY=:97
@@ -234,11 +239,12 @@ jobs:
                       /tmp/san/tests/fixtures/agent-d/objc/agent-d-app-with-nib 2>&1); rc_app=$?
           kill $X97 2>/dev/null || true
           {
-            echo "SAN make=$rc_sm nib=$rc_nib appnib=$rc_app"
+            echo "SAN make=$rc_sm objctests=$rc_sot gen=$rc_sgen nib=$rc_nib appnib=$rc_app"
             echo "--- san make tail ---"; tail -8 /tmp/san-make.log
+            echo "--- san objc tests tail ---"; tail -4 /tmp/san-ot.log
             echo "--- san agent-d-nib ---"; echo "$out_nib"
             echo "--- san agent-d-app-with-nib ---"; echo "$out_app"
           } > /tmp/san-report.txt 2>&1
           cat /tmp/san-report.txt
-          [[ $rc_sm == 0 && $rc_nib == 0 && $rc_app == 0 ]] || exit 1
+          [[ $rc_sm == 0 && $rc_sot == 0 && $rc_sgen == 0 && $rc_nib == 0 && $rc_app == 0 ]] || exit 1
           [[ "$out_nib" == *"OK agent-d-nib"* && "$out_app" == *"OK agent-d-app-with-nib"* ]] || exit 1
