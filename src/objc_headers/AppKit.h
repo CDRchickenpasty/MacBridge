@@ -26,4 +26,13 @@
 #import "NSProgressIndicator.h"
 #import "NSTabView.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* D-owned CG bridge helper available to an ObjC drawRect implementation. */
+void *mb_appkit_current_cg_context(void);
+#ifdef __cplusplus
+}
+#endif
+
 #endif /* MB_OBJC_APPKIT_H */

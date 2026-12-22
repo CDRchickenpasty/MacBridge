@@ -35,6 +35,11 @@ typedef struct {
     struct mb_nsapplication *app;
 } mb_objc_nsapplication_t;
 
+typedef struct {
+    void *isa;
+    void *ptr;
+} mb_objc_generic_t;
+
 #define ARGS6 uint64_t self, uint64_t sel, uint64_t a2, uint64_t a3, \
               uint64_t a4, uint64_t a5
 #define UNUSED6 (void)sel; (void)a2; (void)a3; (void)a4; (void)a5
@@ -62,18 +67,36 @@ static int class_is_named(void *obj, const char *want) {
     return n && strcmp(n, want) == 0;
 }
 
+static int class_is_any(void *obj, const char *const *names) {
+    for (size_t i = 0; names[i]; i++)
+        if (class_is_named(obj, names[i])) return 1;
+    return 0;
+}
+
+static const char *const g_view_class_names[] = {
+    "NSView", "NSControl", "NSButton", "NSTextField", "NSTextView",
+    "NSScrollView", "NSProgressIndicator", "NSTabView", NULL
+};
+
+static const char *const g_window_class_names[] = {
+    "NSWindow", "NSPanel", NULL
+};
+
+static const char *const g_generic_class_names[] = {
+    "NSMenu", "NSMenuItem", "NSAlert", "NSWindowController",
+    "NSTabViewItem", NULL
+};
+
 static struct mb_nswindow *unwrap_window(void *self) {
     if (!self) return NULL;
-    if (class_is_named(self, "NSWindow"))
+    if (class_is_any(self, g_window_class_names))
         return ((mb_objc_nswindow_t *)self)->window;
     return NULL;
 }
 
 static struct mb_nsview *unwrap_view(void *self) {
     if (!self) return NULL;
-    if (!class_is_named(self, "NSView") &&
-        !class_is_named(self, "NSTextField"))
-        return NULL;
+    if (!class_is_any(self, g_view_class_names)) return NULL;
     return ((mb_objc_nsview_t *)self)->view;
 }
 
@@ -82,6 +105,16 @@ static struct mb_nsapplication *unwrap_app(void *self) {
     if (class_is_named(self, "NSApplication"))
         return ((mb_objc_nsapplication_t *)self)->app;
     return NULL;
+}
+
+void *mb_generic_unwrap(void *self, const char *class_name) {
+    if (!self || !class_name || !class_is_named(self, class_name))
+        return NULL;
+    return ((mb_objc_generic_t *)self)->ptr;
+}
+
+static void *unwrap_generic(void *self, const char *class_name) {
+    return mb_generic_unwrap(self, class_name);
 }
 
 static void *unwrap_responder(void *self) {
@@ -102,6 +135,7 @@ typedef struct {
 static mb_wrap_entry_t g_view_cache[MB_WRAP_CACHE];
 static mb_wrap_entry_t g_window_cache[MB_WRAP_CACHE];
 static mb_wrap_entry_t g_app_cache[MB_WRAP_CACHE];
+static mb_wrap_entry_t g_generic_cache[MB_WRAP_CACHE];
 
 static void *wrap_cache_find(mb_wrap_entry_t *cache, void *cptr) {
     for (size_t i = 0; i < MB_WRAP_CACHE; i++)
@@ -120,11 +154,28 @@ static void wrap_cache_add(mb_wrap_entry_t *cache, void *cptr, void *wrapper) {
     }
 }
 
+static void *wrap_new_object(void *cptr, const char *class_name,
+                             mb_wrap_entry_t *cache) {
+    if (!cptr || !class_name) return NULL;
+    void *cached = wrap_cache_find(cache, cptr);
+    if (cached) return cached;
+    void *cls = objc_getClass(class_name);
+    if (!cls) return NULL;
+    mb_objc_generic_t *w = (mb_objc_generic_t *)objc_alloc(cls);
+    if (!w) return NULL;
+    w->ptr = cptr;
+    wrap_cache_add(cache, cptr, w);
+    return objc_autorelease(w);
+}
+
 static void *wrap_view(struct mb_nsview *v) {
     if (!v) return NULL;
     void *cached = wrap_cache_find(g_view_cache, v);
     if (cached) return cached;
-    void *cls = objc_getClass(v->is_textfield ? "NSTextField" : "NSView");
+    const char *name = v->view_class ? v->view_class :
+                       (v->is_textfield ? "NSTextField" : "NSView");
+    void *cls = objc_getClass(name);
+    if (!cls) cls = objc_getClass("NSView");
     if (!cls) return NULL;
     mb_objc_nsview_t *w = (mb_objc_nsview_t *)objc_alloc(cls);
     if (!w) return NULL;
@@ -137,13 +188,27 @@ static void *wrap_window(struct mb_nswindow *win) {
     if (!win) return NULL;
     void *cached = wrap_cache_find(g_window_cache, win);
     if (cached) return cached;
-    void *cls = objc_getClass("NSWindow");
+    void *cls = objc_getClass(win->is_panel ? "NSPanel" : "NSWindow");
+    if (!cls) cls = objc_getClass("NSWindow");
     if (!cls) return NULL;
     mb_objc_nswindow_t *w = (mb_objc_nswindow_t *)objc_alloc(cls);
     if (!w) return NULL;
     w->window = win;
     wrap_cache_add(g_window_cache, win, w);
     return objc_autorelease(w);
+}
+
+void *mb_appkit_objc_wrap_view(struct mb_nsview *v) {
+    return wrap_view(v);
+}
+
+void *mb_appkit_objc_wrap_window(struct mb_nswindow *w) {
+    return wrap_window(w);
+}
+
+void *mb_appkit_objc_wrap_new(void *cptr, const char *class_name) {
+    if (!cptr || !class_name) return NULL;
+    return wrap_new_object(cptr, class_name, g_generic_cache);
 }
 
 static void *wrap_app(struct mb_nsapplication *app) {
@@ -171,6 +236,16 @@ static void *wrap_appkit_ptr(void *p) {
         return wrap_window((struct mb_nswindow *)p);
     if (h->kind == MB_NS_KIND_APPLICATION)
         return wrap_app((struct mb_nsapplication *)p);
+    if (h->kind == MB_NS_KIND_MENU)
+        return wrap_new_object(p, "NSMenu", g_generic_cache);
+    if (h->kind == MB_NS_KIND_MENUITEM)
+        return wrap_new_object(p, "NSMenuItem", g_generic_cache);
+    if (h->kind == MB_NS_KIND_ALERT)
+        return wrap_new_object(p, "NSAlert", g_generic_cache);
+    if (h->kind == MB_NS_KIND_WINDOWCONTROLLER)
+        return wrap_new_object(p, "NSWindowController", g_generic_cache);
+    if (h->kind == MB_NS_KIND_TABVIEWITEM)
+        return wrap_new_object(p, "NSTabViewItem", g_generic_cache);
     return NULL;
 }
 
@@ -246,9 +321,13 @@ static uint64_t a_window_init(ARGS6) {
     mb_objc_nswindow_t *w = (mb_objc_nswindow_t *)P(self);
     if (!w || w->window) return U(self);
     NSRect rect = rect_from_fp();
-    struct mb_nswindow *win = (struct mb_nswindow *)
-        NSWindow_alloc_initWithContentRect(&rect, (unsigned long)a2,
-                                           (unsigned long)a3, (int)a4);
+    struct mb_nswindow *win;
+    if (class_is_named(P(self), "NSPanel"))
+        win = (struct mb_nswindow *)NSPanel_alloc_initWithContentRect(
+            &rect, (unsigned long)a2, (unsigned long)a3, (int)a4);
+    else
+        win = (struct mb_nswindow *)NSWindow_alloc_initWithContentRect(
+            &rect, (unsigned long)a2, (unsigned long)a3, (int)a4);
     if (!win) return 0;
     w->window = win;
     wrap_cache_add(g_window_cache, win, w);
@@ -336,7 +415,22 @@ static uint64_t a_view_init(ARGS6) {
     mb_objc_nsview_t *w = (mb_objc_nsview_t *)P(self);
     if (!w || w->view) return U(self);
     NSRect rect = rect_from_fp();
-    struct mb_nsview *v = (struct mb_nsview *)NSView_alloc_initWithFrame(&rect);
+    const char *cn = class_getName(object_getClass(P(self)));
+    struct mb_nsview *v = NULL;
+    if (cn && strcmp(cn, "NSButton") == 0)
+        v = (struct mb_nsview *)NSButton_alloc_initWithFrame(&rect);
+    else if (cn && strcmp(cn, "NSTextView") == 0)
+        v = (struct mb_nsview *)NSTextView_alloc_initWithFrame(&rect);
+    else if (cn && strcmp(cn, "NSScrollView") == 0)
+        v = (struct mb_nsview *)NSScrollView_alloc_initWithFrame(&rect);
+    else if (cn && strcmp(cn, "NSProgressIndicator") == 0)
+        v = (struct mb_nsview *)NSProgressIndicator_alloc_initWithFrame(&rect);
+    else if (cn && strcmp(cn, "NSTabView") == 0)
+        v = (struct mb_nsview *)NSTabView_alloc_initWithFrame(&rect);
+    else if (cn && strcmp(cn, "NSTextField") == 0)
+        v = (struct mb_nsview *)NSTextField_alloc_initWithFrame(&rect);
+    else
+        v = (struct mb_nsview *)NSView_alloc_initWithFrame(&rect);
     if (!v) return 0;
     w->view = v;
     wrap_cache_add(g_view_cache, v, w);
@@ -488,6 +582,541 @@ static uint64_t a_resp_set_next(ARGS6) {
     return 0;
 }
 
+/* ------------------------------------------------------- Wave 3 controls/menus */
+
+static uint64_t a_control_set_target(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    if (v) NSControl_setTarget(v, P(a2));
+    return 0;
+}
+
+static uint64_t a_control_target(ARGS6) {
+    UNUSED6;
+    struct mb_nsview *v = unwrap_view(P(self));
+    return U(v ? NSControl_target(v) : NULL);
+}
+
+static uint64_t a_control_set_action(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    if (v) NSControl_setAction(v, P(a2));
+    return 0;
+}
+
+static uint64_t a_control_action(ARGS6) {
+    UNUSED6;
+    struct mb_nsview *v = unwrap_view(P(self));
+    return U(v ? NSControl_action(v) : NULL);
+}
+
+static uint64_t a_control_set_enabled(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    if (v) NSControl_setEnabled(v, (int)a2);
+    return 0;
+}
+
+static uint64_t a_control_is_enabled(ARGS6) {
+    UNUSED6;
+    struct mb_nsview *v = unwrap_view(P(self));
+    return v ? (uint64_t)NSControl_isEnabled(v) : 0;
+}
+
+static uint64_t a_button_with_title(ARGS6) {
+    (void)sel; (void)a5;
+    struct mb_nsview *v = (struct mb_nsview *)NSButton_buttonWithTitle(
+        P(a2), P(a3), P(a4));
+    return U(wrap_view(v));
+}
+
+static uint64_t a_button_set_title(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    if (v) NSButton_setTitle(v, P(a2));
+    return 0;
+}
+
+static uint64_t a_button_title(ARGS6) {
+    UNUSED6;
+    struct mb_nsview *v = unwrap_view(P(self));
+    return U(v ? NSButton_title(v) : NULL);
+}
+
+static uint64_t a_button_perform_click(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    if (v) NSButton_performClick(v, P(a2));
+    return 0;
+}
+
+static uint64_t a_textfield_set_delegate(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    if (v) NSTextField_setDelegate(v, P(a2));
+    return 0;
+}
+
+static uint64_t a_textfield_delegate(ARGS6) {
+    UNUSED6;
+    struct mb_nsview *v = unwrap_view(P(self));
+    return U(v ? NSTextField_delegate(v) : NULL);
+}
+
+static uint64_t a_textview_set_string(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    if (v) NSTextView_setString(v, P(a2));
+    return 0;
+}
+
+static uint64_t a_textview_string(ARGS6) {
+    UNUSED6;
+    struct mb_nsview *v = unwrap_view(P(self));
+    return U(v ? NSTextView_string(v) : NULL);
+}
+
+static uint64_t a_textview_set_editable(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    if (v) NSTextView_setEditable(v, (int)a2);
+    return 0;
+}
+
+static uint64_t a_textview_is_editable(ARGS6) {
+    UNUSED6;
+    struct mb_nsview *v = unwrap_view(P(self));
+    return v ? (uint64_t)NSTextView_isEditable(v) : 0;
+}
+
+static uint64_t a_alert_init(ARGS6) {
+    UNUSED6;
+    mb_objc_generic_t *w = (mb_objc_generic_t *)P(self);
+    if (!w) return 0;
+    if (!w->ptr) {
+        w->ptr = NSAlert_alloc_init();
+        if (w->ptr) wrap_cache_add(g_generic_cache, w->ptr, w);
+    }
+    return U(self);
+}
+
+static uint64_t a_alert_set_message(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    void *a = unwrap_generic(P(self), "NSAlert");
+    if (a) NSAlert_setMessageText(a, P(a2));
+    return 0;
+}
+
+static uint64_t a_alert_message(ARGS6) {
+    UNUSED6;
+    void *a = unwrap_generic(P(self), "NSAlert");
+    return U(a ? NSAlert_messageText(a) : NULL);
+}
+
+static uint64_t a_alert_set_informative(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    void *a = unwrap_generic(P(self), "NSAlert");
+    if (a) NSAlert_setInformativeText(a, P(a2));
+    return 0;
+}
+
+static uint64_t a_alert_informative(ARGS6) {
+    UNUSED6;
+    void *a = unwrap_generic(P(self), "NSAlert");
+    return U(a ? NSAlert_informativeText(a) : NULL);
+}
+
+static uint64_t a_alert_add_button(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    void *a = unwrap_generic(P(self), "NSAlert");
+    return a ? (uint64_t)NSAlert_addButtonWithTitle(a, P(a2)) : 0;
+}
+
+static uint64_t a_alert_run_modal(ARGS6) {
+    UNUSED6;
+    void *a = unwrap_generic(P(self), "NSAlert");
+    return a ? (uint64_t)NSAlert_runModal(a) : 0;
+}
+
+static uint64_t a_wc_init_nib(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    mb_objc_generic_t *w = (mb_objc_generic_t *)P(self);
+    if (!w) return 0;
+    if (!w->ptr) {
+        w->ptr = NSWindowController_alloc_initWithWindowNibName(P(a2));
+        if (w->ptr) wrap_cache_add(g_generic_cache, w->ptr, w);
+    }
+    return U(self);
+}
+
+static uint64_t a_wc_init_window(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    mb_objc_generic_t *w = (mb_objc_generic_t *)P(self);
+    if (!w) return 0;
+    if (!w->ptr) {
+        w->ptr = NSWindowController_alloc_initWithWindowNibName(NULL);
+        if (w->ptr) wrap_cache_add(g_generic_cache, w->ptr, w);
+    }
+    if (w->ptr) NSWindowController_initWithWindow(w->ptr,
+                                                  unwrap_window(P(a2)));
+    return U(self);
+}
+
+static uint64_t a_wc_window(ARGS6) {
+    UNUSED6;
+    void *c = unwrap_generic(P(self), "NSWindowController");
+    return U(c ? wrap_window(NSWindowController_window(c)) : NULL);
+}
+
+static uint64_t a_wc_set_window(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    void *c = unwrap_generic(P(self), "NSWindowController");
+    if (c) NSWindowController_setWindow(c, unwrap_window(P(a2)));
+    return 0;
+}
+
+static uint64_t a_wc_show_window(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    void *c = unwrap_generic(P(self), "NSWindowController");
+    if (c) NSWindowController_showWindow(c, P(a2));
+    return 0;
+}
+
+static uint64_t a_wc_close(ARGS6) {
+    UNUSED6;
+    void *c = unwrap_generic(P(self), "NSWindowController");
+    if (c) NSWindowController_close(c);
+    return 0;
+}
+
+static uint64_t a_panel_set_floating(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    struct mb_nswindow *w = unwrap_window(P(self));
+    if (w) NSPanel_setFloatingPanel(w, (int)a2);
+    return 0;
+}
+
+static uint64_t a_panel_is_floating(ARGS6) {
+    UNUSED6;
+    struct mb_nswindow *w = unwrap_window(P(self));
+    return w ? (uint64_t)NSPanel_isFloatingPanel(w) : 0;
+}
+
+static uint64_t a_scroll_set_doc(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    if (v) NSScrollView_setDocumentView(v, unwrap_view(P(a2)));
+    return 0;
+}
+
+static uint64_t a_scroll_doc(ARGS6) {
+    UNUSED6;
+    struct mb_nsview *v = unwrap_view(P(self));
+    return U(v ? wrap_view(NSScrollView_documentView(v)) : NULL);
+}
+
+static uint64_t a_scroll_set_vertical(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    if (v) NSScrollView_setHasVerticalScroller(v, (int)a2);
+    return 0;
+}
+
+static uint64_t a_scroll_vertical(ARGS6) {
+    UNUSED6;
+    struct mb_nsview *v = unwrap_view(P(self));
+    return v ? (uint64_t)NSScrollView_hasVerticalScroller(v) : 0;
+}
+
+static uint64_t a_progress_set_indeterminate(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    if (v) NSProgressIndicator_setIndeterminate(v, (int)a2);
+    return 0;
+}
+
+static uint64_t a_progress_indeterminate(ARGS6) {
+    UNUSED6;
+    struct mb_nsview *v = unwrap_view(P(self));
+    return v ? (uint64_t)NSProgressIndicator_isIndeterminate(v) : 0;
+}
+
+static uint64_t a_progress_set_double(ARGS6) {
+    (void)sel; (void)a2; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    const mb_fp_snapshot_t *fp = mb_objc_fp_snapshot();
+    double value = fp ? fp->d[0] : 0.0;
+    if (v) NSProgressIndicator_setDoubleValue(v, value);
+    return 0;
+}
+
+static double a_progress_double(ARGS6) {
+    UNUSED6;
+    struct mb_nsview *v = unwrap_view(P(self));
+    return v ? NSProgressIndicator_doubleValue(v) : 0.0;
+}
+
+static uint64_t a_progress_set_min(ARGS6) {
+    (void)sel; (void)a2; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    const mb_fp_snapshot_t *fp = mb_objc_fp_snapshot();
+    if (v) NSProgressIndicator_setMinValue(v, fp ? fp->d[0] : 0.0);
+    return 0;
+}
+
+static double a_progress_min(ARGS6) {
+    UNUSED6;
+    struct mb_nsview *v = unwrap_view(P(self));
+    return v ? NSProgressIndicator_minValue(v) : 0.0;
+}
+
+static uint64_t a_progress_set_max(ARGS6) {
+    (void)sel; (void)a2; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    const mb_fp_snapshot_t *fp = mb_objc_fp_snapshot();
+    if (v) NSProgressIndicator_setMaxValue(v, fp ? fp->d[0] : 0.0);
+    return 0;
+}
+
+static double a_progress_max(ARGS6) {
+    UNUSED6;
+    struct mb_nsview *v = unwrap_view(P(self));
+    return v ? NSProgressIndicator_maxValue(v) : 0.0;
+}
+
+static uint64_t a_progress_start(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    if (v) NSProgressIndicator_startAnimation(v, P(a2));
+    return 0;
+}
+
+static uint64_t a_progress_stop(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    if (v) NSProgressIndicator_stopAnimation(v, P(a2));
+    return 0;
+}
+
+static uint64_t a_tabitem_init(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    mb_objc_generic_t *w = (mb_objc_generic_t *)P(self);
+    if (!w) return 0;
+    if (!w->ptr) {
+        w->ptr = NSTabViewItem_alloc_initWithIdentifier(P(a2));
+        if (w->ptr) wrap_cache_add(g_generic_cache, w->ptr, w);
+    }
+    return U(self);
+}
+
+static uint64_t a_tabitem_set_label(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    void *it = unwrap_generic(P(self), "NSTabViewItem");
+    if (it) NSTabViewItem_setLabel(it, P(a2));
+    return 0;
+}
+
+static uint64_t a_tabitem_label(ARGS6) {
+    UNUSED6;
+    void *it = unwrap_generic(P(self), "NSTabViewItem");
+    return U(it ? NSTabViewItem_label(it) : NULL);
+}
+
+static uint64_t a_tabitem_set_view(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    void *it = unwrap_generic(P(self), "NSTabViewItem");
+    if (it) NSTabViewItem_setView(it, unwrap_view(P(a2)));
+    return 0;
+}
+
+static uint64_t a_tabitem_view(ARGS6) {
+    UNUSED6;
+    void *it = unwrap_generic(P(self), "NSTabViewItem");
+    return U(it ? wrap_view(NSTabViewItem_view(it)) : NULL);
+}
+
+static uint64_t a_tabview_add_item(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    if (v) NSTabView_addTabViewItem(v,
+        unwrap_generic(P(a2), "NSTabViewItem"));
+    return 0;
+}
+
+static uint64_t a_tabview_select(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    if (v) NSTabView_selectTabViewItemAtIndex(v, (long)a2);
+    return 0;
+}
+
+static uint64_t a_tabview_index(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    return v ? (uint64_t)NSTabView_indexOfTabViewItem(v,
+        unwrap_generic(P(a2), "NSTabViewItem")) : (uint64_t)-1;
+}
+
+static uint64_t a_tabview_count(ARGS6) {
+    UNUSED6;
+    struct mb_nsview *v = unwrap_view(P(self));
+    return v ? (uint64_t)NSTabView_numberOfTabViewItems(v) : 0;
+}
+
+static uint64_t a_menu_init(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    mb_objc_generic_t *w = (mb_objc_generic_t *)P(self);
+    if (!w) return 0;
+    if (!w->ptr) {
+        w->ptr = NSMenu_alloc_initWithTitle(P(a2));
+        if (w->ptr) wrap_cache_add(g_generic_cache, w->ptr, w);
+    }
+    return U(self);
+}
+
+static uint64_t a_menu_set_title(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    void *m = unwrap_generic(P(self), "NSMenu");
+    if (m) NSMenu_setTitle(m, P(a2));
+    return 0;
+}
+
+static uint64_t a_menu_title(ARGS6) {
+    UNUSED6;
+    void *m = unwrap_generic(P(self), "NSMenu");
+    return U(m ? NSMenu_title(m) : NULL);
+}
+
+static uint64_t a_menu_add_title(ARGS6) {
+    (void)sel; (void)a5;
+    void *m = unwrap_generic(P(self), "NSMenu");
+    if (!m) return 0;
+    return U(wrap_new_object(NSMenu_addItemWithTitle(m, P(a2), P(a3), P(a4)),
+                             "NSMenuItem", g_generic_cache));
+}
+
+static uint64_t a_menu_add_item(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    void *m = unwrap_generic(P(self), "NSMenu");
+    if (m) NSMenu_addItem(m, unwrap_generic(P(a2), "NSMenuItem"));
+    return 0;
+}
+
+static uint64_t a_menu_remove_all(ARGS6) {
+    UNUSED6;
+    void *m = unwrap_generic(P(self), "NSMenu");
+    if (m) NSMenu_removeAllItems(m);
+    return 0;
+}
+
+static uint64_t a_menu_count(ARGS6) {
+    UNUSED6;
+    void *m = unwrap_generic(P(self), "NSMenu");
+    return m ? (uint64_t)NSMenu_numberOfItems(m) : 0;
+}
+
+static uint64_t a_menu_item_at(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    void *m = unwrap_generic(P(self), "NSMenu");
+    if (!m) return 0;
+    return U(wrap_new_object(NSMenu_itemAtIndex(m, (long)a2),
+                             "NSMenuItem", g_generic_cache));
+}
+
+static uint64_t a_menuitem_init(ARGS6) {
+    (void)sel; (void)a5;
+    mb_objc_generic_t *w = (mb_objc_generic_t *)P(self);
+    if (!w) return 0;
+    if (!w->ptr) {
+        w->ptr = NSMenuItem_alloc_initWithTitle(P(a2), P(a3), P(a4));
+        if (w->ptr) wrap_cache_add(g_generic_cache, w->ptr, w);
+    }
+    return U(self);
+}
+
+static uint64_t a_menuitem_set_title(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    void *it = unwrap_generic(P(self), "NSMenuItem");
+    if (it) NSMenuItem_setTitle(it, P(a2));
+    return 0;
+}
+
+static uint64_t a_menuitem_title(ARGS6) {
+    UNUSED6;
+    void *it = unwrap_generic(P(self), "NSMenuItem");
+    return U(it ? NSMenuItem_title(it) : NULL);
+}
+
+static uint64_t a_menuitem_set_action(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    void *it = unwrap_generic(P(self), "NSMenuItem");
+    if (it) NSMenuItem_setAction(it, P(a2));
+    return 0;
+}
+
+static uint64_t a_menuitem_action(ARGS6) {
+    UNUSED6;
+    void *it = unwrap_generic(P(self), "NSMenuItem");
+    return U(it ? NSMenuItem_action(it) : NULL);
+}
+
+static uint64_t a_menuitem_set_target(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    void *it = unwrap_generic(P(self), "NSMenuItem");
+    if (it) NSMenuItem_setTarget(it, P(a2));
+    return 0;
+}
+
+static uint64_t a_menuitem_target(ARGS6) {
+    UNUSED6;
+    void *it = unwrap_generic(P(self), "NSMenuItem");
+    return U(it ? NSMenuItem_target(it) : NULL);
+}
+
+static uint64_t a_menuitem_set_submenu(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    void *it = unwrap_generic(P(self), "NSMenuItem");
+    if (it) NSMenuItem_setSubmenu(it, unwrap_generic(P(a2), "NSMenu"));
+    return 0;
+}
+
+static uint64_t a_menuitem_submenu(ARGS6) {
+    UNUSED6;
+    void *it = unwrap_generic(P(self), "NSMenuItem");
+    return U(it ? wrap_new_object(NSMenuItem_submenu(it), "NSMenu",
+                                  g_generic_cache) : NULL);
+}
+
+static uint64_t a_menuitem_set_enabled(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    void *it = unwrap_generic(P(self), "NSMenuItem");
+    if (it) NSMenuItem_setEnabled(it, (int)a2);
+    return 0;
+}
+
+static uint64_t a_menuitem_is_enabled(ARGS6) {
+    UNUSED6;
+    void *it = unwrap_generic(P(self), "NSMenuItem");
+    return it ? (uint64_t)NSMenuItem_isEnabled(it) : 0;
+}
+
+static uint64_t a_view_draw_rect(ARGS6) {
+    (void)sel; (void)a2; (void)a3; (void)a4; (void)a5;
+    struct mb_nsview *v = unwrap_view(P(self));
+    if (!v) return 0;
+    v->uses_draw_rect = 1;
+    NSRect rect = rect_from_fp();
+    NSView_setFrame(v, &rect);
+    void *ctx = mb_appkit_current_cg_context();
+    if (ctx) {
+        mb_appkit_trace("drawRect view %lu has CG context", v->trace_id);
+    } else {
+        mb_appkit_trace("drawRect view %lu (CG context unavailable)",
+                        v->trace_id);
+    }
+    return 0;
+}
+
 /* --------------------------------------------------------------- registration */
 
 #define AM(sel, types, fn) { sel, types, (void *)(uintptr_t)(fn) }
@@ -509,7 +1138,29 @@ static const mb_objc_class_method_t g_nsview_methods[] = {
     AM("superview", "@16@0:8", a_view_superview),
     AM("setFrame:", "v48@0:8{NSRect={NSPoint=dd}{NSSize=dd}}16",
        a_view_set_frame),
-    AM("setNeedsDisplay:", "v20@0:8c16", a_view_set_needs_display)
+    AM("setNeedsDisplay:", "v20@0:8c16", a_view_set_needs_display),
+    AM("drawRect:", "v48@0:8{NSRect={NSPoint=dd}{NSSize=dd}}16",
+       a_view_draw_rect)
+};
+
+static const mb_objc_class_method_t g_nscontrol_methods[] = {
+    AM("setTarget:", "v24@0:8@16", a_control_set_target),
+    AM("target", "@16@0:8", a_control_target),
+    AM("setAction:", "v24@0:8:16", a_control_set_action),
+    AM("action", ":16@0:8", a_control_action),
+    AM("setEnabled:", "v20@0:8c16", a_control_set_enabled),
+    AM("isEnabled", "c16@0:8", a_control_is_enabled)
+};
+
+static const mb_objc_class_method_t g_nsbutton_methods[] = {
+    AM("setTitle:", "v24@0:8@16", a_button_set_title),
+    AM("title", "@16@0:8", a_button_title),
+    AM("performClick:", "v24@0:8@16", a_button_perform_click)
+};
+
+static const mb_objc_class_method_t g_nsbutton_class_methods[] = {
+    AM("buttonWithTitle:target:action:", "@40@0:8@16@24:32",
+       a_button_with_title)
 };
 
 static const mb_objc_class_method_t g_nstextfield_methods[] = {
@@ -518,11 +1169,106 @@ static const mb_objc_class_method_t g_nstextfield_methods[] = {
     AM("setStringValue:", "v24@0:8@16", a_textfield_set_string_value),
     AM("stringValue", "@16@0:8", a_textfield_string_value),
     AM("setEditable:", "v20@0:8c16", a_textfield_set_editable),
-    AM("isEditable", "c16@0:8", a_textfield_is_editable)
+    AM("isEditable", "c16@0:8", a_textfield_is_editable),
+    AM("setDelegate:", "v24@0:8@16", a_textfield_set_delegate),
+    AM("delegate", "@16@0:8", a_textfield_delegate)
 };
 
 static const mb_objc_class_method_t g_nstextfield_class_methods[] = {
     AM("labelWithString:", "@24@0:8@16", a_textfield_label)
+};
+
+static const mb_objc_class_method_t g_nstextview_methods[] = {
+    AM("setString:", "v24@0:8@16", a_textview_set_string),
+    AM("string", "@16@0:8", a_textview_string),
+    AM("setEditable:", "v20@0:8c16", a_textview_set_editable),
+    AM("isEditable", "c16@0:8", a_textview_is_editable)
+};
+
+static const mb_objc_class_method_t g_nsalert_methods[] = {
+    AM("init", "@16@0:8", a_alert_init),
+    AM("setMessageText:", "v24@0:8@16", a_alert_set_message),
+    AM("messageText", "@16@0:8", a_alert_message),
+    AM("setInformativeText:", "v24@0:8@16", a_alert_set_informative),
+    AM("informativeText", "@16@0:8", a_alert_informative),
+    AM("addButtonWithTitle:", "q24@0:8@16", a_alert_add_button),
+    AM("runModal", "q16@0:8", a_alert_run_modal)
+};
+
+static const mb_objc_class_method_t g_nswindowcontroller_methods[] = {
+    AM("initWithWindowNibName:", "@24@0:8@16", a_wc_init_nib),
+    AM("initWithWindow:", "@24@0:8@16", a_wc_init_window),
+    AM("window", "@16@0:8", a_wc_window),
+    AM("setWindow:", "v24@0:8@16", a_wc_set_window),
+    AM("showWindow:", "v24@0:8@16", a_wc_show_window),
+    AM("close", "v16@0:8", a_wc_close)
+};
+
+static const mb_objc_class_method_t g_nspanel_methods[] = {
+    AM("setFloatingPanel:", "v20@0:8c16", a_panel_set_floating),
+    AM("isFloatingPanel", "c16@0:8", a_panel_is_floating)
+};
+
+static const mb_objc_class_method_t g_nsscrollview_methods[] = {
+    AM("setDocumentView:", "v24@0:8@16", a_scroll_set_doc),
+    AM("documentView", "@16@0:8", a_scroll_doc),
+    AM("setHasVerticalScroller:", "v20@0:8c16", a_scroll_set_vertical),
+    AM("hasVerticalScroller", "c16@0:8", a_scroll_vertical)
+};
+
+static const mb_objc_class_method_t g_nsprogress_methods[] = {
+    AM("setIndeterminate:", "v20@0:8c16", a_progress_set_indeterminate),
+    AM("isIndeterminate", "c16@0:8", a_progress_indeterminate),
+    AM("setDoubleValue:", "v24@0:8d16", a_progress_set_double),
+    AM("doubleValue", "d16@0:8", a_progress_double),
+    AM("setMinValue:", "v24@0:8d16", a_progress_set_min),
+    AM("minValue", "d16@0:8", a_progress_min),
+    AM("setMaxValue:", "v24@0:8d16", a_progress_set_max),
+    AM("maxValue", "d16@0:8", a_progress_max),
+    AM("startAnimation:", "v24@0:8@16", a_progress_start),
+    AM("stopAnimation:", "v24@0:8@16", a_progress_stop)
+};
+
+static const mb_objc_class_method_t g_nstabview_methods[] = {
+    AM("addTabViewItem:", "v24@0:8@16", a_tabview_add_item),
+    AM("selectTabViewItemAtIndex:", "v24@0:8q16", a_tabview_select),
+    AM("indexOfTabViewItem:", "q24@0:8@16", a_tabview_index),
+    AM("numberOfTabViewItems", "q16@0:8", a_tabview_count)
+};
+
+static const mb_objc_class_method_t g_nstabviewitem_methods[] = {
+    AM("initWithIdentifier:", "@24@0:8@16", a_tabitem_init),
+    AM("setLabel:", "v24@0:8@16", a_tabitem_set_label),
+    AM("label", "@16@0:8", a_tabitem_label),
+    AM("setView:", "v24@0:8@16", a_tabitem_set_view),
+    AM("view", "@16@0:8", a_tabitem_view)
+};
+
+static const mb_objc_class_method_t g_nsmenu_methods[] = {
+    AM("initWithTitle:", "@24@0:8@16", a_menu_init),
+    AM("setTitle:", "v24@0:8@16", a_menu_set_title),
+    AM("title", "@16@0:8", a_menu_title),
+    AM("addItemWithTitle:action:keyEquivalent:", "@40@0:8@16:24@32",
+       a_menu_add_title),
+    AM("addItem:", "v24@0:8@16", a_menu_add_item),
+    AM("removeAllItems", "v16@0:8", a_menu_remove_all),
+    AM("numberOfItems", "q16@0:8", a_menu_count),
+    AM("itemAtIndex:", "@24@0:8q16", a_menu_item_at)
+};
+
+static const mb_objc_class_method_t g_nsmenuitem_methods[] = {
+    AM("initWithTitle:action:keyEquivalent:", "@40@0:8@16:24@32",
+       a_menuitem_init),
+    AM("setTitle:", "v24@0:8@16", a_menuitem_set_title),
+    AM("title", "@16@0:8", a_menuitem_title),
+    AM("setAction:", "v24@0:8:16", a_menuitem_set_action),
+    AM("action", ":16@0:8", a_menuitem_action),
+    AM("setTarget:", "v24@0:8@16", a_menuitem_set_target),
+    AM("target", "@16@0:8", a_menuitem_target),
+    AM("setSubmenu:", "v24@0:8@16", a_menuitem_set_submenu),
+    AM("submenu", "@16@0:8", a_menuitem_submenu),
+    AM("setEnabled:", "v20@0:8c16", a_menuitem_set_enabled),
+    AM("isEnabled", "c16@0:8", a_menuitem_is_enabled)
 };
 
 static const mb_objc_class_method_t g_nswindow_methods[] = {
@@ -581,6 +1327,11 @@ static void *create_appkit_class(const char *name, const char *super_name,
     return cls;
 }
 
+static int add_methods(void *cls, const mb_objc_class_method_t *m, size_t n,
+                       int is_class) {
+    return cls && (!n || mb_objc_class_bridge_add_methods(cls, m, n, is_class));
+}
+
 int mb_objc_register_appkit_classes(void) {
     if (g_appkit_registered) return 1;
     if (!mb_objc_register_foundation_classes()) return 0;
@@ -588,41 +1339,72 @@ int mb_objc_register_appkit_classes(void) {
     if (wrap_size < sizeof(mb_objc_nsview_t)) wrap_size = sizeof(mb_objc_nsview_t);
     if (wrap_size < sizeof(mb_objc_nsapplication_t))
         wrap_size = sizeof(mb_objc_nsapplication_t);
+    if (wrap_size < sizeof(mb_objc_generic_t))
+        wrap_size = sizeof(mb_objc_generic_t);
 
     void *nsresponder = create_appkit_class("NSResponder", "NSObject", wrap_size);
     void *nsevent = create_appkit_class("NSEvent", "NSObject", wrap_size);
     void *nsview = create_appkit_class("NSView", "NSResponder", wrap_size);
-    void *nstextfield = create_appkit_class("NSTextField", "NSView", wrap_size);
+    void *nscontrol = create_appkit_class("NSControl", "NSView", wrap_size);
+    void *nsbutton = create_appkit_class("NSButton", "NSControl", wrap_size);
+    void *nstextfield = create_appkit_class("NSTextField", "NSControl", wrap_size);
+    void *nstextview = create_appkit_class("NSTextView", "NSView", wrap_size);
+    void *nsscroll = create_appkit_class("NSScrollView", "NSView", wrap_size);
+    void *nsprogress = create_appkit_class("NSProgressIndicator", "NSView", wrap_size);
+    void *nstabview = create_appkit_class("NSTabView", "NSView", wrap_size);
+    void *nstabitem = create_appkit_class("NSTabViewItem", "NSObject", wrap_size);
+    void *nsalert = create_appkit_class("NSAlert", "NSObject", wrap_size);
+    void *nsmenu = create_appkit_class("NSMenu", "NSObject", wrap_size);
+    void *nsmenuitem = create_appkit_class("NSMenuItem", "NSObject", wrap_size);
+    void *nswc = create_appkit_class("NSWindowController", "NSResponder", wrap_size);
     void *nswindow = create_appkit_class("NSWindow", "NSResponder", wrap_size);
+    void *nspanel = create_appkit_class("NSPanel", "NSWindow", wrap_size);
     void *nsapp = create_appkit_class("NSApplication", "NSResponder", wrap_size);
-    if (!nsresponder || !nsevent || !nsview || !nstextfield || !nswindow ||
-        !nsapp)
+    if (!nsresponder || !nsevent || !nsview || !nscontrol || !nsbutton ||
+        !nstextfield || !nstextview || !nsscroll || !nsprogress ||
+        !nstabview || !nstabitem || !nsalert || !nsmenu || !nsmenuitem ||
+        !nswc || !nswindow || !nspanel || !nsapp)
         return 0;
-    if (!mb_objc_class_bridge_add_methods(nsresponder, g_nsresponder_methods,
-                                          N_OF(g_nsresponder_methods), 0))
+    if (!add_methods(nsresponder, g_nsresponder_methods,
+                     N_OF(g_nsresponder_methods), 0)) return 0;
+    if (!add_methods(nsview, g_nsview_methods, N_OF(g_nsview_methods), 0))
         return 0;
-    if (!mb_objc_class_bridge_add_methods(nsview, g_nsview_methods,
-                                          N_OF(g_nsview_methods), 0))
-        return 0;
-    if (!mb_objc_class_bridge_add_methods(nstextfield, g_nstextfield_methods,
-                                          N_OF(g_nstextfield_methods), 0))
-        return 0;
-    if (!mb_objc_class_bridge_add_methods(nstextfield,
-                                          g_nstextfield_class_methods,
-                                          N_OF(g_nstextfield_class_methods),
-                                          1))
-        return 0;
-    if (!mb_objc_class_bridge_add_methods(nswindow, g_nswindow_methods,
-                                          N_OF(g_nswindow_methods), 0))
-        return 0;
-    if (!mb_objc_class_bridge_add_methods(nsapp, g_nsapplication_methods,
-                                          N_OF(g_nsapplication_methods), 0))
-        return 0;
-    if (!mb_objc_class_bridge_add_methods(nsapp,
-                                          g_nsapplication_class_methods,
-                                          N_OF(g_nsapplication_class_methods),
-                                          1))
-        return 0;
+    if (!add_methods(nscontrol, g_nscontrol_methods,
+                     N_OF(g_nscontrol_methods), 0)) return 0;
+    if (!add_methods(nsbutton, g_nsbutton_methods,
+                     N_OF(g_nsbutton_methods), 0)) return 0;
+    if (!add_methods(nsbutton, g_nsbutton_class_methods,
+                     N_OF(g_nsbutton_class_methods), 1)) return 0;
+    if (!add_methods(nstextfield, g_nstextfield_methods,
+                     N_OF(g_nstextfield_methods), 0)) return 0;
+    if (!add_methods(nstextfield, g_nstextfield_class_methods,
+                     N_OF(g_nstextfield_class_methods), 1)) return 0;
+    if (!add_methods(nstextview, g_nstextview_methods,
+                     N_OF(g_nstextview_methods), 0)) return 0;
+    if (!add_methods(nsalert, g_nsalert_methods,
+                     N_OF(g_nsalert_methods), 0)) return 0;
+    if (!add_methods(nswc, g_nswindowcontroller_methods,
+                     N_OF(g_nswindowcontroller_methods), 0)) return 0;
+    if (!add_methods(nspanel, g_nspanel_methods,
+                     N_OF(g_nspanel_methods), 0)) return 0;
+    if (!add_methods(nsscroll, g_nsscrollview_methods,
+                     N_OF(g_nsscrollview_methods), 0)) return 0;
+    if (!add_methods(nsprogress, g_nsprogress_methods,
+                     N_OF(g_nsprogress_methods), 0)) return 0;
+    if (!add_methods(nstabview, g_nstabview_methods,
+                     N_OF(g_nstabview_methods), 0)) return 0;
+    if (!add_methods(nstabitem, g_nstabviewitem_methods,
+                     N_OF(g_nstabviewitem_methods), 0)) return 0;
+    if (!add_methods(nsmenu, g_nsmenu_methods,
+                     N_OF(g_nsmenu_methods), 0)) return 0;
+    if (!add_methods(nsmenuitem, g_nsmenuitem_methods,
+                     N_OF(g_nsmenuitem_methods), 0)) return 0;
+    if (!add_methods(nswindow, g_nswindow_methods,
+                     N_OF(g_nswindow_methods), 0)) return 0;
+    if (!add_methods(nsapp, g_nsapplication_methods,
+                     N_OF(g_nsapplication_methods), 0)) return 0;
+    if (!add_methods(nsapp, g_nsapplication_class_methods,
+                     N_OF(g_nsapplication_class_methods), 1)) return 0;
     g_appkit_registered = 1;
     return 1;
 }

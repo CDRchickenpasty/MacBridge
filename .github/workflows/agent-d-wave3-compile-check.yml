@@ -1,0 +1,40 @@
+name: Agent D Wave 3 compile check (temporary)
+
+on:
+  push:
+    branches: [feat/agent-d-wave3-appkit]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y make python3 gcc clang lld llvm libx11-dev xvfb x11-utils >/dev/null
+      - name: Apply D registration and compile
+        run: |
+          set -uo pipefail
+          set +e
+          rm -rf /tmp/tree
+          mkdir -p /tmp/tree
+          git archive HEAD | tar -x -C /tmp/tree
+          cd /tmp/tree
+          python3 tests/programs/agent-d/apply_registration.py --check . > /tmp/reg-check.log 2>&1; rc_check=$?
+          python3 tests/programs/agent-d/apply_registration.py . > /tmp/reg.log 2>&1; rc_reg=$?
+          make > /tmp/make.log 2>&1; rc_make=$?
+          bash tests/programs/agent-d/build-objc-app.sh > /tmp/oa.log 2>&1; rc_oa=$?
+          bash tests/programs/agent-d/build-objc-tests.sh > /tmp/ot.log 2>&1; rc_ot=$?
+          {
+            echo "APPLY check=$rc_check apply=$rc_reg make=$rc_make ObjCApp=$rc_oa ObjCTests=$rc_ot"
+            echo "--- reg tail ---"; tail -20 /tmp/reg.log
+            echo "--- make tail ---"; tail -35 /tmp/make.log
+            echo "--- objc tests tail ---"; tail -35 /tmp/ot.log
+            echo "--- objc app tail ---"; tail -20 /tmp/oa.log
+          } > /tmp/compile-report.txt
+          cat /tmp/compile-report.txt

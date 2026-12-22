@@ -172,7 +172,9 @@ def main():
         "src/appkit/ns_event.c src/appkit/ns_object_stub.c "
         "src/appkit/x11_backend.c src/appkit/ns_objc_bridge.c "
         "src/appkit/ns_appkit_classes.c "
-        "src/appkit/ns_objc_bridge_returns.c src/app_bundle.c"
+        "src/appkit/ns_objc_bridge_returns.c "
+        "src/appkit/ns_wave3_controls.c src/appkit/ns_nib_loader.c "
+        "src/cf/cf_runloop_dispatch.c src/app_bundle.c"
     )
     d_hdrs = (
         "src/mb_cf.h src/mb_appkit.h src/mb_app_bundle.h "
@@ -237,7 +239,10 @@ def main():
         '"$HERE/src/appkit/ns_event.c" "$HERE/src/appkit/ns_object_stub.c" '
         '"$HERE/src/appkit/x11_backend.c" "$HERE/src/appkit/ns_objc_bridge.c" '
         '"$HERE/src/appkit/ns_appkit_classes.c" '
-        '"$HERE/src/appkit/ns_objc_bridge_returns.c" "$HERE/src/app_bundle.c"'
+        '"$HERE/src/appkit/ns_objc_bridge_returns.c" '
+        '"$HERE/src/appkit/ns_wave3_controls.c" '
+        '"$HERE/src/appkit/ns_nib_loader.c" '
+        '"$HERE/src/cf/cf_runloop_dispatch.c" "$HERE/src/app_bundle.c"'
     )
     def fix_run_sources(line):
         missing = [t for t in run_srcs.split() if t not in line]
@@ -259,7 +264,10 @@ def main():
     def fix_objc_bridge_host_sources(line):
         missing = []
         for tok in ('"$HERE/src/appkit/ns_appkit_classes.c"',
-                    '"$HERE/src/appkit/ns_objc_bridge_returns.c"'):
+                    '"$HERE/src/appkit/ns_objc_bridge_returns.c"',
+                    '"$HERE/src/appkit/ns_wave3_controls.c"',
+                    '"$HERE/src/appkit/ns_nib_loader.c"',
+                    '"$HERE/src/cf/cf_runloop_dispatch.c"'):
             if tok not in line:
                 missing.append(tok)
         if not missing:

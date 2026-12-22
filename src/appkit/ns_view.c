@@ -38,6 +38,13 @@ struct mb_nsview *mb_appkit_view_create(const NSRect *frame, int is_textfield) {
     v->is_textfield = is_textfield ? 1 : 0;
     v->editable = 0;
     v->needs_display = 1;
+    v->view_class = is_textfield ? "NSTextField" : "NSView";
+    v->role = is_textfield ? 3 : 0;
+    v->enabled = 1;
+    v->min_value = 0.0;
+    v->max_value = 100.0;
+    v->double_value = 0.0;
+    v->selected_tab = -1;
     return v;
 }
 
@@ -181,6 +188,25 @@ void *NSTextField_labelWithString(void *nsstring) {
     return v;
 }
 
+void NSTextField_setDelegate(void *field, void *delegate) {
+    struct mb_nsview *v = textfield_view(field);
+    if (v) v->delegate = delegate;
+}
+
+void *NSTextField_delegate(void *field) {
+    struct mb_nsview *v = textfield_view(field);
+    return v ? v->delegate : NULL;
+}
+
+static void notify_text_changed(struct mb_nsview *v) {
+    if (!v || !v->delegate) return;
+    const mb_appkit_objc_bridge_t *b = mb_appkit_get_objc_bridge();
+    if (!b || b->abi_version != MB_APPKIT_OBJC_BRIDGE_ABI) return;
+    if (b->respondsToSelector && b->msgSend1 &&
+        b->respondsToSelector(v->delegate, "controlTextDidChange:"))
+        b->msgSend1(v->delegate, "controlTextDidChange:", NULL);
+}
+
 void NSTextField_setStringValue(void *field, void *nsstring) {
     struct mb_nsview *v = textfield_view(field);
     if (!v) return;
@@ -199,6 +225,7 @@ void NSTextField_setStringValue(void *field, void *nsstring) {
     v->text_len = len;
     v->needs_display = 1;
     mb_appkit_trace("text %lu \"%s\"", v->trace_id, v->text ? v->text : "");
+    notify_text_changed(v);
     if (v->window && v->window->mapped) mb_x11_redraw_window(v->window);
 }
 

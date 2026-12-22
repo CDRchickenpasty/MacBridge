@@ -184,6 +184,9 @@ static const appkit_shim_entry_t g_appkit_shims[] = {
     AK_F(mb_appkit_set_objc_bridge), AK_F(mb_appkit_get_objc_bridge),
     AK_F(mb_appkit_set_link_ctx), AK_F(mb_appkit_unimplemented),
     AK_F(mb_appkit_last_error), AK_F(mb_appkit_get_classes),
+    AK_F(mb_appkit_nib_available), AK_F(mb_nib_load_named),
+    AK_F(mb_nib_load_path), AK_F(mb_appkit_runloop_pump),
+    AK_F(mb_appkit_current_cg_context),
     AK_D(NSApp)
 };
 

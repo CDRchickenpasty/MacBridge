@@ -23,13 +23,30 @@ enum {
     MB_NS_KIND_VIEW = 1,
     MB_NS_KIND_WINDOW,
     MB_NS_KIND_APPLICATION,
-    MB_NS_KIND_EVENT
+    MB_NS_KIND_EVENT,
+    MB_NS_KIND_MENU,
+    MB_NS_KIND_MENUITEM,
+    MB_NS_KIND_ALERT,
+    MB_NS_KIND_WINDOWCONTROLLER,
+    MB_NS_KIND_TABVIEWITEM
 };
 
 typedef struct {
     uint32_t magic;
     uint32_t kind;
 } mb_ns_head_t;
+
+struct mb_nscontrol;
+struct mb_nsbutton;
+struct mb_nsmenu;
+struct mb_nsmenuitem;
+struct mb_nsalert;
+struct mb_nswindowcontroller;
+struct mb_nspanel;
+struct mb_nsscrollview;
+struct mb_nsprogressindicator;
+struct mb_nstabview;
+struct mb_nstabviewitem;
 
 struct mb_nsview {
     mb_ns_head_t head;
@@ -46,10 +63,24 @@ struct mb_nsview {
     int editable;
     char *text;
     size_t text_len;
-};
-
-struct mb_nstextfield {
-    struct mb_nsview base;
+    /* Wave 3 controls (D-owned extension; C-shim TestApp only sees the
+     * public constructors and does not depend on this layout). */
+    const char *view_class;
+    void *delegate;
+    void *target;
+    void *action;
+    int enabled;
+    int role;
+    int has_vertical_scroller;
+    struct mb_nsview *document_view;
+    int indeterminate;
+    double double_value;
+    double min_value;
+    double max_value;
+    struct mb_nstabviewitem **tab_items;
+    size_t ntab_items, tab_item_cap;
+    int selected_tab;
+    int uses_draw_rect;
 };
 
 struct mb_nswindow {
@@ -66,6 +97,12 @@ struct mb_nswindow {
     int has_xwindow;
     unsigned long xwin;
     void *next_responder;
+    int is_panel;
+    int floating;
+    uint8_t *cg_pixels;
+    size_t cg_width, cg_height;
+    void *cg_context;
+    int cg_presented;
 };
 
 struct mb_nsapplication {
@@ -83,6 +120,7 @@ struct mb_nsapplication {
     void *auto_timer;
     int auto_timer_registered;
     int x11_fd_registered;
+    int stop_requested;
 };
 
 struct mb_nsevent {
@@ -93,6 +131,55 @@ struct mb_nsevent {
     char chars[16];
     size_t chars_len;
     NSPoint loc;
+};
+
+struct mb_nsmenu {
+    mb_ns_head_t head;
+    unsigned long trace_id;
+    char *title;
+    size_t title_len;
+    struct mb_nsmenuitem **items;
+    size_t nitems, item_cap;
+};
+
+struct mb_nsmenuitem {
+    mb_ns_head_t head;
+    unsigned long trace_id;
+    char *title;
+    size_t title_len;
+    void *action;
+    void *target;
+    struct mb_nsmenu *submenu;
+    int enabled;
+};
+
+struct mb_nsalert {
+    mb_ns_head_t head;
+    unsigned long trace_id;
+    char *message;
+    size_t message_len;
+    char *informative;
+    size_t informative_len;
+    char **buttons;
+    size_t nbuttons, button_cap;
+};
+
+struct mb_nswindowcontroller {
+    mb_ns_head_t head;
+    unsigned long trace_id;
+    char *nib_name;
+    size_t nib_name_len;
+    struct mb_nswindow *window;
+    void *delegate;
+};
+
+struct mb_nstabviewitem {
+    mb_ns_head_t head;
+    unsigned long trace_id;
+    void *identifier;
+    char *label;
+    size_t label_len;
+    struct mb_nsview *view;
 };
 
 /* x11_backend.c */
@@ -143,5 +230,14 @@ void *mb_appkit_string_from_utf8(const char *s, size_t len);
 /* ns_object_stub.c: minimal fallback NSObject root (C-shim only). */
 void *mb_nsobject_alloc(const char *class_name);
 const char *mb_nsobject_class_name(const void *obj);
+
+/* Wave 3 D-owned helpers (ns_appkit_classes.c / ns_wave3_controls.c). */
+void *mb_appkit_objc_wrap_view(struct mb_nsview *v);
+void *mb_appkit_objc_wrap_window(struct mb_nswindow *w);
+void *mb_appkit_objc_wrap_new(void *cptr, const char *class_name);
+void mb_appkit_set_current_cg_context(void *ctx);
+
+/* ns_nib_loader.c (guarded against H's NSKeyedUnarchiver availability). */
+int mb_nib_load_available_internal(void);
 
 #endif /* MB_APPKIT_INTERNAL_H */
