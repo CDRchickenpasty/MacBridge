@@ -991,6 +991,82 @@ def main():
         "CHANGELOG.md agent D ObjC Cocoa entry",
     )
 
+    # 8b. Wave 3 docs blocks (marker-checked; no duplicate on reruns).
+    arch_wave3_block = (
+        "## Wave 3 AppKit controls, nib loader and run-loop wiring (agent D)\n"
+        "\n"
+        "`src/appkit/ns_wave3_controls.c` implements NSControl/NSButton,\n"
+        "editable NSTextField + NSTextFieldDelegate, NSTextView, NSAlert\n"
+        "(transient titled modal window), NSWindowController, NSPanel,\n"
+        "NSScrollView, NSProgressIndicator, NSTabView/NSTabViewItem and in-app\n"
+        "NSMenu/NSMenuItem.  `src/appkit/ns_nib_loader.c` consumes H's weak\n"
+        "`mb_fio_keyed_unarchive_top` contract (`mb_appkit_nib_available()` is 0\n"
+        "on main 054dec2; nib tests are H-attributed).\n"
+        "`src/appkit/x11_backend.c` sets real WM hints (WM_NAME, _NET_WM_NAME\n"
+        "UTF8_STRING, WM_CLASS, WM_NORMAL_HINTS, WM_PROTOCOLS/WM_DELETE_WINDOW),\n"
+        "maps Xkb keycodes to Apple keycodes (Q/Q -> 12 + meta Cmd-Q via the\n"
+        "responder chain), dispatches guest NSView subclass drawRect: to F's\n"
+        "pointer-form CG context (dirty rect in the guest FP snapshot) and keeps\n"
+        "the 5x7 text renderer over the CG blit.  `src/cf/cf_runloop_dispatch.c`\n"
+        "ties E's mb_dispatch_main_queue_pump() into one CFRunLoop/X11/native\n"
+        "timer main loop via mb_appkit_runloop_pump(wait_ms); no worker thread.\n"
+        "Guest subclasses unwrap through the AppKit superclass chain; headers\n"
+        "reserve one opaque wrapper slot on NSResponder and direct NSObject\n"
+        "AppKit classes.  No X11 menu bar, Auto Layout/CoreAnimation, rich text\n"
+        "or full nib/storyboard decoding is claimed; see\n"
+        "tests/programs/agent-d/WAVE3_APPKIT_DESIGN.md.\n"
+        "\n"
+    )
+    insert_once(
+        p("ARCHITECTURE.md"),
+        "## Wave 3 AppKit controls, nib loader and run-loop wiring (agent D)",
+        "## Design rules\n",
+        arch_wave3_block,
+        "ARCHITECTURE.md Wave 3 agent D section",
+    )
+    compat_wave3_block = (
+        "## AppKit Wave 3 controls, menus, nib loader and run loop (agent D)\n"
+        "\n"
+        "| Feature | Status | Notes |\n"
+        "|---|---|---|\n"
+        "| NSControl / NSButton / NSTextField delegate / NSTextView | implemented | target/action click, controlTextDidChange:, plain-text string/editable |\n"
+        "| NSAlert / NSWindowController / NSPanel | implemented | transient modal window + one X11 pump; nib-name init guarded by H; floating flag |\n"
+        "| NSScrollView / NSProgressIndicator / NSTabView(+Item) | implemented | documentView + vertical flag; determinate/indeterminate; add/select/count |\n"
+        "| NSMenu / NSMenuItem (in-app) | implemented | title/items/action/enabled/submenu; no X11/global menu bar |\n"
+        "| Nib loader (`mb_appkit_nib_available`, `mb_nib_load_named/path`) | attributed to H | weak `mb_fio_keyed_unarchive_top` contract; H's NSKeyedUnarchiver absent on main 054dec2 |\n"
+        "| Real X11 WM hints + Q keycode/Cmd-Q + WM_DELETE + resize | implemented | WM_CLASS/WM_NORMAL_HINTS/WM_PROTOCOLS/_NET_WM_NAME; Xvfb hints checked, real-WM decorations attributed |\n"
+        "| ObjC guest NSView subclass drawRect → F pointer-form CG | implemented | content view drawRect over white backdrop; dirty rect in FP snapshot; 5x7 text over blit; no by-value CG shims |\n"
+        "| Run-loop pump (`mb_appkit_runloop_pump`) | implemented | E main-queue pump + CFRunLoopRunInMode + X11 fd/timers on the main thread |\n"
+        "| X11 menu bar / Auto Layout / CoreAnimation / rich text / full nib decoding | missing | deferred; not claimed |\n"
+        "\n"
+    )
+    append_once(
+        p("COMPATIBILITY.md"),
+        "## AppKit Wave 3 controls, menus, nib loader and run loop (agent D)",
+        compat_wave3_block,
+        "COMPATIBILITY.md Wave 3 agent D table",
+    )
+    changelog_wave3_block = (
+        "- appkit-wave3 (agent D): NSControl/NSButton, editable NSTextField\n"
+        "  delegate, NSTextView, NSAlert, NSWindowController, NSPanel,\n"
+        "  NSScrollView, NSProgressIndicator, NSTabView, in-app NSMenu/NSMenuItem,\n"
+        "  guarded NSKeyedUnarchiver nib loader (weak H contract; attributed on\n"
+        "  main), real X11 WM hints + Xkb/Apple keycode Cmd-Q + WM_DELETE/resize,\n"
+        "  NSView subclass drawRect → F pointer-form CG with 5x7 text over the\n"
+        "  blit, and main-thread run-loop pump (E main queue + CFRunLoop + X11\n"
+        "  fd).  Guest subclass superclass unwrapping and nested-callback\n"
+        "  stack-bounds restore (`macho.c` setter request).  Details:\n"
+        "  `tests/programs/agent-d/WAVE3_APPKIT_DESIGN.md`.\n"
+        "\n"
+    )
+    insert_once(
+        p("CHANGELOG.md"),
+        "- appkit-wave3 (agent D):",
+        "## 0.3.5 (in development)\n",
+        changelog_wave3_block,
+        "CHANGELOG.md Wave 3 agent D entry",
+    )
+
     # No darwin_syscall.c edit: no g_sysmap keys added by agent D (disjoint
     # from agent A's 286, 301-309, 334, 360, 361, 372, 610, 611).
     print("registration check passed (dry run)" if CHECK

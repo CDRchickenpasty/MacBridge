@@ -1,10 +1,10 @@
-# Agent D — Wave 3 AppKit depth design, T1 inventory and T3 export manifest
+# Agent D — Wave 3 AppKit depth design, T1 inventory, T3 manifest and T4–T12 record
 
 Branch: `feat/agent-d-wave3-appkit` (off `main` `054dec2`).
-Status: **T1–T3 published; T4–T10 blocked on owner signoff of DD3.1–DD3.8**.
+Status: **T1–T12 implemented and branch-validated; DD3.1–DD3.8 signed off.**
 Main baseline: **302 passed / 107 comparisons / 0 failed / 0 skipped**. No
 shared, A/B/C/E/F/G/H/I file was modified on this branch; registration
-requests (T12) are script-only and come after signoff.
+requests (T12) are script-only.
 
 Current main `054dec2` facts checked for this design:
 - `src/mb_appkit.h` is the Wave 1/2 AppKit surface (one window, label,
@@ -336,89 +336,197 @@ are `SEL` in type encodings; class registration will extend
 `double` and the existing d0-d7 FP snapshot; no by-value CG ABI is
 claimed until A's post-merge CG shims land.
 
-T3 classes are declarations only: `mb_appkit_get_classes` still returns
-the Wave 1/2 classes until T4 registers NSControl/NSButton/etc.  No
-implementation file was created in T3.
+T3 published the declarations; T4–T10 added the implementations listed in
+section 5.  The public `NS*` Wave 3 surface in `src/mb_appkit.h` is
+unchanged from T3 and is fully implemented; the WM test's Xlib queries
+are D-internal `mb_x11_test_*` hooks registered only in the AppKit guest
+shim table (not added to the public `mb_appkit.h` manifest).
 
 ---
 
-## 4. Design summary
+## 4. Design summary (implemented)
 
-- **Nib loader (T9):** `NSWindowController initWithWindowNibName:` and
-  `mb_nib_load_named/path` locate `Contents/Resources/<name>.nib` (or an
-  explicit path), read the bplist00 keyed archive, call H's
-  `NSKeyedUnarchiver`, then reconstruct only the concrete AppKit classes
-  in T1, apply `NSFrame`/`NSTitle`/view/control/menu properties, resolve
-  `NSNibConnector` selectors through the AppKit class tables, and return
-  an NSArray of top-level objects.  Unavailable H = guarded availability
-  probe and explicit error; nib tests attribute to H.
-- **Run loop (T7):** `src/cf/cf_runloop_dispatch.c` creates a CFRunLoop
-  source that calls E's `mb_dispatch_main_queue_pump`, wired beside the
-  existing X11 fd source and NSTimer due times.  `NSApplication_run` and
-  `mb_appkit_runloop_pump(wait_ms)` use `poll` on the X11 fd and CFRunLoop
-  self-pipe; all callbacks run on the main thread.  No busy loop and no
-  new worker thread.
-- **WM session (T6):** real X11 window manager owns titlebar/decorations;
-  D sets WM_NAME/_NET_WM_NAME/WM_CLASS/WM_NORMAL_HINTS/WM_PROTOCOLS.  X11
-  events map to NSEvent as in T1.3; Xkb keycodes map to Apple keycodes;
-  Cmd-Q is real keyCode 12 + Command through NSApplication_keyDown;
-  WM_DELETE_WINDOW is the close button; focus/resize/mouse drag follow
-  the same responder/action path.  Xvfb tests assert hints and events;
-  real-WM titlebar checks are attributed if no WM is available.
-- **drawRect ↔ F CG (T8):** D calls guest ObjC `drawRect:` with NSRect in
-  d0-d3; `mb_appkit_current_cg_context()` exposes an F CGContext over a
-  window RGBA buffer; F's `mb_cg_present_hook_t` blits it to X11.  A's
-  by-value CG shims are post-merge; until then tests use F pointer-form
-  and attribute any A-dependent conversion.
+- **Nib loader (T9, DD3.1 a):** `src/appkit/ns_nib_loader.c` publishes
+  `mb_appkit_nib_available()` and `mb_nib_load_named()` /
+  `mb_nib_load_path()`.  The H contract is consumed weakly and quoted
+  verbatim:
+  `void *mb_fio_keyed_unarchive_top(const uint8_t *bytes, size_t len, const char *root_key, char *err, size_t errlen);`
+  It returns H's Foundation graph (NSArray/NSDictionary via `$top`, with a
+  dictionary fallback for unknown `$classname` entries) or NULL with a
+  message in `err`.  On main `054dec2` the weak symbol is absent, so
+  availability is 0 and the nib/app-with-nib tests print the explicit H
+  attribution (`OK agent-d-nib (H attributed: NSKeyedUnarchiver absent)`,
+  `OK agent-d-app-with-nib (H attributed: NSKeyedUnarchiver absent)`); the
+  loader locates `<name>.nib`,
+  `$MB_BUNDLE_PATH/Contents/Resources/<name>.nib` and
+  `Contents/Resources/<name>.nib` once H lands.  D never parses `$objects`
+  a second time.
+- **Run loop (T7, DD3.6):** `src/cf/cf_runloop_dispatch.c` implements the
+  single main-thread pump:
+  `int mb_appkit_runloop_pump(int wait_ms)` calls E's
+  `mb_dispatch_main_queue_pump()`, then
+  `CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, 0)` with a 0.02 s
+  bounded poll for `wait_ms < 0` (else `wait_ms / 1000.0`, capped at 10 s),
+  then `mb_dispatch_main_queue_pump()` again.  The X11 connection fd
+  (added by `NSApplication_run`), CFRunLoop timers/fd sources and E's main
+  queue share one loop; no worker thread is created and there is no busy
+  loop.
+- **WM session (T6, DD3.4 a):** the backend owns no decorations.  Window
+  creation sets `WM_NAME` (`XStoreName`), `_NET_WM_NAME` (`UTF8_STRING`),
+  `WM_CLASS` (`XSetClassHint`: res_name `MacBridge`, res_class
+  `NSWindow`/`NSPanel`), `WM_NORMAL_HINTS` (`PMinSize|PBaseSize` 1x1),
+  `WM_PROTOCOLS`/`WM_DELETE_WINDOW` (`XSetWMProtocols`), and a
+  `WM_DELETE_WINDOW` ClientMessage takes the close-button path.  Xvfb has
+  no WM decorations; a real WM owns the titlebar and the test attributes
+  reparenting.  Xkb keycodes map to Apple keycodes (`Q/Q→12`, Mod4/Mod1→
+  Command); Cmd-Q routes through the responder chain
+  (view→superview→window→application) to `NSApplication_keyDown`
+  (`MB_KEYCODE_Q` 12 + Command).
+- **drawRect ↔ F CG (T8, DD3.7):** `wrap_view` reuses the guest wrapper
+  cached at `initWithFrame:`; `class_is_named` walks superclasses so guest
+  `NSView` subclasses unwrap to their C view and dispatch their own
+  `-drawRect:`.  `guest_draw_rect` clears the RGBA buffer to white,
+  publishes the dirty NSRect in the guest FP snapshot (`d0..d3`) and calls
+  the guest `-drawRect:` through `mb_appkit_bridge_send_result`;
+  `mb_appkit_current_cg_context()` exposes F's pointer-form
+  `CGContextCreateWithBitmap` context.  After the CG blit, the existing
+  5x7 X11 renderer still draws text/control subviews (Wave 1/2
+  TestApp/ObjCApp rendering preserved).  The default NSView `-drawRect:`
+  is a no-op (no frame reset, no recursive redraw).  No by-value CG shims
+  are claimed.
+- **Controls/menus (T4/T5, DD3.2 b/DD3.3):** every listed selector is
+  implemented in `src/appkit/ns_wave3_controls.c` and
+  `src/appkit/ns_appkit_classes.c` (NSControl/NSButton, editable
+  NSTextField + delegate, NSTextView, NSAlert transient modal window,
+  NSWindowController, NSPanel, NSScrollView, NSProgressIndicator,
+  NSTabView/Item, NSMenu/Item).  Host IMPs encoded as returning double
+  return the IEEE-754 bits in x0 because agent C's guest stub moves x0
+  into d0.  Menus are in-app only.
+- **ObjC subclasses and nested callbacks:** AppKit wrappers are 16-byte
+  `{isa, C pointer}` objects; headers declare an opaque `_mb_reserved`
+  slot on `NSResponder`, `NSMenu`/`NSMenuItem`, `NSAlert` and
+  `NSTabViewItem` so guest subclass ivars start after the wrapper
+  pointer.  On a host→guest callback the bridge adapter saves the current
+  stack bounds and restores them after `mb_a64_run` returns (through the
+  `mb_stack_set_bounds` request added to `src/macho.c` by the registration
+  script), so a suspended outer guest engine keeps a valid stack after
+  nested callbacks.
+- **C API symbol audit:** every Wave 3 symbol declared in
+  `src/mb_appkit.h` — the NSControl/NSButton/NSTextView/NSAlert/
+  NSWindowController/NSPanel/NSScrollView/NSProgressIndicator/
+  NSTabView(+Item)/NSMenu/NSMenuItem C functions,
+  `mb_appkit_nib_available`, `mb_nib_load_named/path`,
+  `mb_appkit_runloop_pump`, `mb_appkit_current_cg_context` — has an
+  implementation in the D-owned files below and an entry in the AppKit
+  guest shim table (`ns_object_stub.c`).  `mb_x11_test_*` are D-internal
+  test hooks in the same shim table and are not part of the public
+  `mb_appkit.h` manifest.  Existing `mb_appkit_set_objc_bridge/get`,
+  `mb_appkit_get_classes`, `mb_appkit_last_error`, `mb_appkit_unimplemented`,
+  `mb_appkit_set_link_ctx`, `mb_appkit_objc_bridge_install` keep their
+  T3/T8 signatures.
 
 ---
 
-## 5. Implementation files | lines (T3 published; T4–T10 pending)
+## 5. Implementation files | lines (T1–T12)
 
-T3 files (this branch, no implementation change yet):
-- `src/mb_appkit.h` — new Wave 3 declarations/symbols (T3 manifest).
-- `src/objc_headers/{NSControl,NSButton,NSMenu,NSTextView,NSAlert,NSWindowController,NSPanel,NSScrollView,NSProgressIndicator,NSTabView}.h` — new minimal headers.
-- `src/objc_headers/{NSTextField,NSView,AppKit}.h` — updated declarations/umbrella.
-- `tests/programs/agent-d/WAVE3_APPKIT_DESIGN.md` — this T1/T2/T3 document.
+D-owned implementation (Wave 3 T4–T10):
+- `src/mb_appkit.h` (573 lines) — Wave 3 export manifest (T3 ABI declarations).
+- `src/objc_headers/NSControl.h` (19), `NSButton.h` (19), `NSMenu.h` (49),
+  `NSTextView.h` (18), `NSAlert.h` (23), `NSWindowController.h` (21),
+  `NSPanel.h` (15), `NSScrollView.h` (17), `NSProgressIndicator.h` (23),
+  `NSTabView.h` (32) — new minimal headers.
+- `src/objc_headers/NSTextField.h` (29) — `NSTextField : NSControl` +
+  `NSTextFieldDelegate`.
+- `src/objc_headers/NSView.h` (20) — added `-drawRect:`; `AppKit.h` (38) —
+  umbrella + `mb_appkit_current_cg_context`.
+- `src/objc_headers/NSResponder.h` (27), `NSMenu.h` (49), `NSAlert.h` (23),
+  `NSTabView.h` (32) — added the opaque `_mb_reserved` wrapper slot.
+- `src/appkit/ns_wave3_controls.c` (723) — NSControl/NSButton/NSTextView/
+  NSAlert (transient titled window + one X11 pump + close)/NSWindowController/
+  NSPanel/NSScrollView/NSProgressIndicator/NSTabView/NSTabViewItem/NSMenu/
+  NSMenuItem + current CG context.
+- `src/appkit/ns_nib_loader.c` (121) — weak H `mb_fio_keyed_unarchive_top`
+  contract, `mb_appkit_nib_available`, `mb_nib_load_path`/`named`.
+- `src/cf/cf_runloop_dispatch.c` (33) — `mb_appkit_runloop_pump`.
+- `src/appkit/ns_appkit_classes.c` (1429) — ObjC class registration and
+  method tables for all controls, menus, panels, tabs, scroll/progress,
+  NSAlert/NSPanel/NSWindowController, plus superclass-aware
+  `unwrap_view`/`unwrap_window`, double-bit returns and drawRect adapter.
+- `src/appkit/x11_backend.c` (843) — WM hints, Xkb/Apple keycode + Cmd-Q,
+  mouse drag, CG drawRect context/dirty-rect snapshot + white backdrop +
+  blit, + `mb_x11_test_*` host-side Xlib hooks for DD3.4 a.
+- `src/appkit/ns_objc_bridge_returns.c` (242) — nested-reentry stack-bounds
+  save/restore and full x0/x1/v0 capture.
+- `src/appkit/ns_object_stub.c` (314) — AppKit guest shim table entries
+  (Wave 3 helpers + `mb_x11_test_*`).
+- `src/appkit/ns_appkit_internal.h` (262) — Wave 3 object structs/helpers
+  and the `mb_x11_test_*` prototypes.
+- `src/appkit/ns_window.c` (218), `ns_view.c` (247), `ns_application.c`
+  (562), `ns_responder.c` (107), `ns_event.c` (28) — Wave 1/2 files
+  supporting the content view/close-button/run-loop paths (unchanged
+  public API).
 
-Planned after signoff (not created yet; T4–T10/T12):
-- `src/appkit/ns_menu.c`, `ns_control.c`, `ns_button.c`, `ns_text_view.c`,
-  `ns_alert.c`, `ns_window_controller.c`, `ns_panel.c`, `ns_scroll_view.c`,
-  `ns_progress_indicator.c`, `ns_tab_view.c`, `ns_nib_loader.c`; updates
-  to `ns_appkit_classes.c`, `ns_application.c`, `ns_window.c`,
-  `ns_view.c`, `ns_responder.c`, `ns_event.c`, `x11_backend.c`,
-  `x11_backend.h`, `ns_appkit_internal.h`; new
-  `src/cf/cf_runloop_dispatch.c`.
-- `tests/programs/agent-d/agent-d-controls.m`, `agent-d-menu.m`,
-  `agent-d-wm.sh`/`.m`, `agent-d-runloop.m`, `agent-d-drawrect.m`,
-  `agent-d-nib.m`, `agent-d-app-with-nib.m`, `agent-d-delegate-full.m`,
-  plus `apply_registration.py` T12 updates.  All pending.
+Tests and registration (T11/T12):
+- `tests/programs/agent-d/agent-d-controls.m` (154),
+  `agent-d-menu.m` (47), `agent-d-runloop.m` (37),
+  `agent-d-drawrect.m` (65), `agent-d-nib.m` (23),
+  `agent-d-app-with-nib.m` (28), `agent-d-delegate-full.m` (96),
+  `agent-d-wm.m` (220) — Wave 3 guest tests.
+- `tests/programs/agent-d/build-objc-tests.sh` (47) — builds all 11 ObjC
+  guest tests.
+- `tests/programs/agent-d/apply_registration.py` (1001) — idempotent
+  registration script (including the `macho.c` stack-bounds setter and
+  the Wave 3 `tests/run.sh` block).
+- `tests/programs/agent-d/WAVE3_APPKIT_DESIGN.md` — this design/record.
 
 ---
 
-## 6. Tests + diff results (T11; T4–T10 blocked)
+## 6. Tests + diff results (T11; branch-validated)
 
-Planned tests and attribution:
-- `agent-d-controls` — NSButton click → action; editable NSTextField
-  delegate; NSAlert; interpreter/JIT differential; D-owned.
-- `agent-d-menu` — NSMenu/NSMenuItem in-app (DD3.2 b); D-owned.
-- `agent-d-wm` — real X11 keycodes, Cmd-Q, WM_DELETE_WINDOW, resize;
-  real-WM titlebar checks attributed when no WM is present; Xvfb hints
-  checks D-owned; interpreter/JIT differential.
-- `agent-d-runloop` — dispatch_async main queue via
-  `mb_dispatch_main_queue_pump`; NSTimer; CFRunLoop source; dispatch
-  behavior attributed to E if E-dependent; D wiring D-owned.
-- `agent-d-drawrect` — NSView drawRect via ObjC → F CG; F pointer-form
-  D-owned; A by-value shim path attributed to A until merged.
-- `agent-d-nib` and `agent-d-app-with-nib` — NSKeyedUnarchiver nib load
-  and `NSMainNibFile`; attributed to H when
-  `mb_appkit_nib_available()` is 0 (H class not in main `054dec2`).
-- `agent-d-delegate-full` — `applicationDidFinishLaunching`,
-  `applicationShouldTerminate:`, `applicationWillTerminate:`,
-  `applicationShouldTerminateAfterLastWindowClosed`; D-owned.
+Tests added (all run interpreter and JIT with identical output; the eight
+guest tests add N_D = 17 checks and M_D = 8 JIT differential comparisons):
+- `agent-d-controls` (D-owned) — NSButton click → target/action action
+  callback, disabled click ignored; editable NSTextField delegate
+  `controlTextDidChange:`; NSTextView; NSAlert message/info/button/modal;
+  NSWindowController; NSPanel floating flag; NSScrollView document view;
+  NSProgressIndicator double/min/max/indeterminate; NSTabView/Item.
+  Passed interpreter + JIT differential (`OK agent-d-controls`).
+- `agent-d-menu` (D-owned) — in-app NSMenu/NSMenuItem title, add items,
+  itemAtIndex, action/enabled/submenu, removeAllItems.  Passed.
+- `agent-d-runloop` (D wiring; E queue) — `dispatch_async_f` on
+  `dispatch_get_main_queue()` runs `main_job` exactly once through
+  `mb_appkit_runloop_pump(0)`; a second pump adds no duplicate.  Passed.
+- `agent-d-drawrect` (D-owned; F pointer-form CG) — a guest
+  `DDrawView : NSView` set as content view receives `drawRect:` via the
+  bridge; `mb_appkit_current_cg_context()` is non-NULL, F's
+  `CGContextFillRect` runs and `CGContextGetWidth/Height` report 200x140.
+  Passed.
+- `agent-d-nib`, `agent-d-app-with-nib` (H-attributed) — on main
+  `054dec2` `mb_appkit_nib_available()` is 0 (H's NSKeyedUnarchiver is
+  absent), so both print the explicit H attribution and pass; no "nibs
+  work" claim is made.
+- `agent-d-delegate-full` (D-owned) — closing the last window inside the
+  run loop calls `applicationWillFinishLaunching:`,
+  `applicationDidFinishLaunching:`,
+  `applicationShouldTerminateAfterLastWindowClosed:` (YES),
+  `applicationShouldTerminate:` (NSTerminateNow) and
+  `applicationWillTerminate:`; verified in the willTerminate callback.
+  Passed.
+- `agent-d-wm` (D-owned; Xvfb/X11) — real X11 WM hints (`WM_NAME`,
+  `_NET_WM_NAME` UTF8_STRING, `WM_CLASS` MacBridge/NSWindow,
+  `WM_NORMAL_HINTS` PMinSize|PBaseSize 1x1, `WM_PROTOCOLS`
+  WM_DELETE_WINDOW) queried on the backend display; X11 resize yields a
+  ConfigureNotify redraw with a 320x240 F CG context; WM_DELETE_WINDOW
+  ClientMessage closes w1 while w2 stays visible; X11 Q keycode with
+  Mod4/Meta maps to Apple keyCode 12 + Command through the responder
+  chain (`terminate source=cmd-q` trace verified in a separate
+  trace-enabled run).  Under Xvfb it prints
+  `OK agent-d-wm (Xvfb: hints checked, no WM decorations)`; under a real
+  WM it prints the reparented/attributed variant.  Passed interpreter +
+  JIT differential + Cmd-Q trace check.
 - Existing `ObjCApp`/`TestApp` tests remain unchanged; no weakening or
   skips.  Baseline gate: `>=302+N` checks / `>=107+M` comparisons;
-  current T3 adds N=0, M=0 (no tests yet).
+  branch run Passed: 319 Failed: 0 Skipped: 0 (N_D = 17, M_D = 8).
 
 ---
 
@@ -442,65 +550,84 @@ workflow is removed from the final branch head.
 
 ## 8. Known gaps
 
-- **No X11 menu bar** (DD3.2 b); in-app NSMenu only; no Apple menu
-  parity.
-- **No NSKeyedUnarchiver in main `054dec2`**; nib loading (T9) and
-  nib/NSMainNibFile tests are guarded and attributed to H.  Storyboards,
-  Auto Layout constraints, bindings/KVC, rich text archives and
-  custom-class nib decoding are not claimed.
+- **No X11 menu bar** (DD3.2 b); in-app NSMenu only; no Apple menu parity.
+- **No NSKeyedUnarchiver in main `054dec2`**; nib loading (T9) consumes
+  H's weak `mb_fio_keyed_unarchive_top` contract and is guarded, so the
+  nib and app-with-nib tests are attributed to H.  Storyboards, Auto
+  Layout constraints, bindings/KVC, rich text archives and custom-class
+  nib decoding are not claimed.
 - **No Auto Layout/CoreAnimation/Metal**; no NSGraphicsContext/CTM/
-  clipping layer; drawRect is a one-shot ObjC→F CG bridge; A by-value
-  CG shims are post-merge and attributed to A.
-- **No real font rendering through F**: existing D 5x7 bitmap font stays
-  for Wave 1/2 controls; F CT glyph bitmap is a separate path.
+  clipping layer.  drawRect is one ObjC→F CG pass for the content view
+  (a guest custom content view or the default no-op NSView; guest
+  subviews are not dispatched to drawRect).  The dirty NSRect is published
+  in the guest FP snapshot (d0–d3), not loaded into FP argument registers
+  by the nested engine call; A's by-value CG shims are post-merge.
+- **No real font rendering through F**: the existing D 5x7 bitmap font
+  stays over the CG blit for text/control subviews; F CT glyph bitmap is
+  a separate path.
 - **NSPanel/NSWindowController** do not claim native sheets or modal
-  panels beyond the listed selectors; no NSScrollView clipping/scrollers
-  beyond documentView+vertical flag; no NSProgressIndicator animation
-  timer beyond determinate value.
-- **WM**: Xvfb has no titlebar/decorations; real-WM checks require a WM
-  and are attributed when absent.  Unknown keycodes fall back with a
-  documented mapping gap; no full Xkb compose/IME/Unicode input.
-- **Run loop**: main-queue `dispatch_sync` on the main thread remains
-  E's gap; no background run-loop threads; NSTimer is main-thread only.
+  panels beyond the listed selectors; NSAlert's modal window is a
+  transient titled window with one X11 pump; no NSScrollView clipping/
+  scrollers beyond documentView+vertical flag; no NSProgressIndicator
+  animation timer beyond determinate value/indeterminate flag.
+- **WM**: Xvfb has no titlebar/decorations; the WM test runs under Xvfb
+  and checks the real WM hints/close-button/Cmd-Q/resize paths.  Real-WM
+  titlebar/reparent checks are attributed when no WM is present (the test
+  prints the Xvfb suffix); unknown keycodes fall back with a documented
+  mapping gap; no full Xkb compose/IME/Unicode input.
+- **Run loop**: main-queue `dispatch_sync` on the main thread remains E's
+  gap; no background run-loop threads; NSTimer due checks are H's
+  post-merge path (the pump services CFRunLoop timers/fd sources that
+  exist).
 - **C-E KVC/KVO/notification center** absent on main; delegate callbacks
   use direct bridge dispatch, not KVO.
 - **A by-value CG shims / `>16-byte x8` / HFA beyond v0 / long double /
   cluster subclasses** remain the documented D-E gaps.
+- **Stack-bounds restore** depends on the `mb_stack_set_bounds` setter
+  request in `src/macho.c` (script-applied; weak in the D adapter), which
+  restores the suspended outer engine's stack bounds after nested
+  callbacks.
 
 ---
 
 ## 9. apply_registration.py requests (T12; script only)
 
-`tests/programs/agent-d/apply_registration.py` will be extended only
-after T4–T11, idempotently:
-- Makefile SRCS/HDRS: add the new AppKit/CG/run-loop sources and new
-  public headers; `-lX11` stays.
-- `tests/run.sh`: add new ObjC test/AppKit GUI fixtures and X11/WM
-  steps; keep `ObjCApp`/`TestApp` blocks unchanged; guard H nib tests
-  when NSKeyedUnarchiver is absent.
-- `tests/programs.manifest`: add the new ObjC/arm64 fixtures.
-- `src/shims.c`: no D edit needed beyond existing AppKit shim lookup;
-  new exported C symbols resolve through the existing AppKit table;
-  `mb_dispatch_main_queue_pump` is already in E's table.
-- `src/appkit/ns_appkit_internal.h` and class registration tables:
-  register NSControl/NSButton/... classes and added methods once T4
-  lands; no shared files edited on this branch.
-- Docs: ARCHITECTURE/COMPATIBILITY/CHANGELOG/ROADMAP Wave 3 blocks,
-  marker-checked/idempotent; no menu-bar parity claim.
+`tests/programs/agent-d/apply_registration.py` is idempotent (`--check`
+dry-runs; the second apply run is a no-op).  Requests:
+- `src/macho.c`: add `void mb_stack_set_bounds(uint64_t lo, uint64_t hi)`
+  next to `mb_stack_bounds` for the nested-callback stack restore (the
+  only shared implementation edit requested; D's adapter uses a weak
+  declaration).
+- Makefile SRCS/HDRS: add the Wave 3 AppKit/CG/run-loop sources and
+  headers; `-lX11` stays.
+- `tests/run.sh`: host source lists + AppKit/Xvfb block stay; the Wave 3
+  block `# ---- agent D Wave 3 ObjC AppKit tests (X11 + Xvfb)` is inserted
+  before the final summary echo (after main's existing T8 agent-d block),
+  starts its own Xvfb, runs the eight Wave 3 guest tests under a 5 s
+  timeout with interpreter/JIT differentials, and separately checks the
+  wm Cmd-Q trace (`MB_APPKIT_TRACE=1 MB_APPKIT_AUTOTERMINATE_MS=1500`).
+- `tests/programs/agent-d/build-objc-tests.sh`: build all 11 ObjC guest
+  tests (the original 3 + 8 Wave 3).
+- `tests/programs.manifest`: unchanged (`cf_core O2`).
+- `src/shims.c`: no Wave 3 edit beyond the existing AppKit shim lookup
+  wiring; the new symbols resolve through the AppKit table in
+  `ns_object_stub.c`; `mb_dispatch_main_queue_pump` is already in E's
+  table.
+- Docs: ARCHITECTURE/COMPATIBILITY/CHANGELOG/ROADMAP Wave 3 blocks
+  (marker-checked/idempotent; no menu-bar parity claim).
 - Temporary validation workflow removed before the final head.
 
 ---
 
 ## 10. Downstream readiness
 
-After owner signoff and T4–T12, a real ObjC app can create an
-NSApplication, load a nib/MainMenu.xib (when H supplies
-NSKeyedUnarchiver), build windows/panels/controllers, push buttons,
-edit text fields/text views, show alerts, use menu items in-app, receive
-real X11 key/mouse/focus/resize events with Cmd-Q and WM_DELETE, run
-main-queue blocks and NSTimer in one main-thread loop, and draw via
-Objective-C `drawRect:` calling F's CoreGraphics (pointer-form now;
-by-value through A's shims when merged).  Still missing: X11 menu bar,
-Auto Layout/CoreAnimation, rich text/font shaping, full nib/storyboard
-decoding, and the documented 64-bit/HFA C ABI gaps; nib claims wait on
-H's NSKeyedUnarchiver.
+After T4–T12 a real ObjC app can create an NSApplication, build
+windows/panels/controllers, push buttons, edit text fields/text views,
+show alerts, use menu items in-app, receive real X11 key/mouse/focus/
+resize events with Cmd-Q and WM_DELETE, run main-queue blocks in one
+main-thread loop, and draw via Objective-C `drawRect:` calling F's
+CoreGraphics (pointer-form; by-value through A's shims when merged).
+Still missing: X11 menu bar, Auto Layout/CoreAnimation, rich text/font
+shaping, full nib/storyboard decoding, and the documented 64-bit/HFA C
+ABI gaps; nib claims wait on H's NSKeyedUnarchiver and the WM decoration
+visual check waits on a real WM (attributed under Xvfb).
