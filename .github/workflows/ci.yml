@@ -134,6 +134,7 @@ jobs:
           rm -rf /tmp/mb-fresh && mkdir -p /tmp/mb-fresh
           git archive "$base" | tar -x -C /tmp/mb-fresh
           git show "$a_core:src/shims.c" > /tmp/mb-fresh/src/shims.c
+          git show "$a_core:src/arm64.c" > /tmp/mb-fresh/src/arm64.c
           git diff --name-only "$base" HEAD -- src | while read -r f; do
             case "$f" in
               src/shims.c|src/main.c|src/arm64.c|src/macho.c|src/darwin_syscall.c)
@@ -144,7 +145,7 @@ jobs:
           done
           for a in a b c d f h; do
             rm -rf "/tmp/mb-fresh/tests/programs/agent-$a"
-            cp -R "tests/programs/agent-$a" "/tmp/mb-fresh/tests/programs/"
+            git archive HEAD "tests/programs/agent-$a" | tar -x -C /tmp/mb-fresh
           done
           cd /tmp/mb-fresh
           : > "$GITHUB_WORKSPACE/registration.log"
