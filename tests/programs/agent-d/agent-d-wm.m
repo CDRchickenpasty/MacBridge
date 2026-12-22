@@ -4,96 +4,28 @@
 
 /* DD3.4 a: real X11 WM hints, ConfigureNotify resize redraw, close-button
  * (WM_DELETE_WINDOW ClientMessage) and Cmd-Q (X11 Q keycode + Mod4/Meta
- * through the responder chain).  Runs under Xvfb (no WM decorations expected)
- * or a real WM: the client window is located by WM_CLASS/WM_NAME inside the
- * WM frame; resizing/decoration checks are attributed when a WM is present. */
+ * through the responder chain).  Runs under Xvfb (no WM decorations
+ * expected) or a real WM: the host-side Xlib test hooks locate the client
+ * window by WM_CLASS/WM_NAME inside the WM frame; resize/decoration checks
+ * are attributed when a WM is present. */
 
-typedef struct DXDisplay DXDisplay;
-typedef unsigned long DXWindow;
-typedef unsigned long DXAtom;
-
-typedef struct {
-    char *res_name;
-    char *res_class;
-} DXClassHint;
-
-typedef struct {
-    long flags;
-    int x, y, width, height;
-    int min_width, min_height, max_width, max_height;
-    int width_inc, height_inc;
-    int min_aspect_x, min_aspect_y, max_aspect_x, max_aspect_y;
-    int base_width, base_height, win_gravity;
-    long pad[8];
-} DXSizeHints;
-
-typedef struct {
-    unsigned char *value;
-    DXAtom encoding;
-    int format;
-    unsigned long nitems;
-} DXTextProperty;
-
-typedef struct {
-    int type;
-    unsigned long serial;
-    int send_event;
-    DXDisplay *display;
-    DXWindow window;
-    DXWindow root;
-    DXWindow subwindow;
-    unsigned long time;
-    int x, y;
-    int x_root, y_root;
-    unsigned int state;
-    unsigned int keycode;
-    int same_screen;
-} DXKeyEvent;
-
-typedef struct {
-    int type;
-    unsigned long serial;
-    int send_event;
-    DXDisplay *display;
-    DXWindow window;
-    DXAtom message_type;
-    int format;
-    union { char b[20]; short s[10]; long l[5]; } data;
-} DXClientMessage;
-
-typedef union {
-    DXKeyEvent key;
-    DXClientMessage cm;
-    long pad[24];
-} DXEvent;
-
-extern DXDisplay *XOpenDisplay(const char *name);
-extern int XCloseDisplay(DXDisplay *dpy);
-extern DXWindow XDefaultRootWindow(DXDisplay *dpy);
-extern DXAtom XInternAtom(DXDisplay *dpy, const char *name, int only_if_exists);
-extern int XQueryTree(DXDisplay *dpy, DXWindow w, DXWindow *root_return,
-                      DXWindow *parent_return, DXWindow **children_return,
-                      unsigned int *nchildren_return);
-extern int XFree(void *data);
-extern int XFetchName(DXDisplay *dpy, DXWindow w, char **name_return);
-extern int XGetClassHint(DXDisplay *dpy, DXWindow w, DXClassHint *hint);
-extern int XGetWMNormalHints(DXDisplay *dpy, DXWindow w, DXSizeHints *hints,
-                             long *supplied);
-extern int XGetWMProtocols(DXDisplay *dpy, DXWindow w,
-                           DXAtom **protocols_return, int *nprotocols_return);
-extern int XGetTextProperty(DXDisplay *dpy, DXWindow w,
-                            DXTextProperty *text_prop, DXAtom property);
-extern unsigned char XKeysymToKeycode(DXDisplay *dpy, unsigned long keysym);
-extern int XSendEvent(DXDisplay *dpy, DXWindow w, int propagate,
-                      long event_mask, DXEvent *event_send);
-extern int XSync(DXDisplay *dpy, int discard);
-extern int XResizeWindow(DXDisplay *dpy, DXWindow w, unsigned int width,
-                         unsigned int height);
-
-static void zero_bytes(void *p, unsigned long n) {
-    unsigned char *b = (unsigned char *)p;
-    for (unsigned long i = 0; i < n; i++) b[i] = 0;
-}
+extern int mb_x11_test_find_window(const char *title, unsigned long *xwin_out,
+                                   int *reparented_out);
+extern int mb_x11_test_window_name(unsigned long xwin, char *buf,
+                                   unsigned long cap);
+extern int mb_x11_test_window_class(unsigned long xwin, char *name_buf,
+                                   unsigned long name_cap, char *class_buf,
+                                   unsigned long class_cap);
+extern int mb_x11_test_normal_hints(unsigned long xwin, long *flags,
+                                    int *min_w, int *min_h,
+                                    int *base_w, int *base_h);
+extern int mb_x11_test_has_protocol(unsigned long xwin, const char *proto);
+extern int mb_x11_test_net_wm_name(unsigned long xwin, char *buf,
+                                   unsigned long cap);
+extern int mb_x11_test_resize(unsigned long xwin, unsigned int width,
+                             unsigned int height);
+extern int mb_x11_test_send_delete(unsigned long xwin);
+extern int mb_x11_test_send_cmd_q(unsigned long xwin);
 
 static int str_eq(const char *a, const char *b) {
     if (!a || !b) return 0;
@@ -105,123 +37,54 @@ static int str_eq(const char *a, const char *b) {
     return *a == '\0' && *b == '\0';
 }
 
-static int bytes_eq(const unsigned char *v, const char *want, unsigned long n) {
-    if (!v || !want) return 0;
-    unsigned long i = 0;
-    while (want[i]) i++;
-    if (i != n) return 0;
-    for (i = 0; i < n; i++)
-        if (v[i] != (unsigned char)want[i]) return 0;
-    return 1;
-}
-
-static int window_title_is(DXDisplay *dpy, DXWindow win, const char *want) {
-    char *name = 0;
-    int ok = 0;
-    if (XFetchName(dpy, win, &name) && name) {
-        ok = str_eq(name, want);
-        XFree(name);
-    }
-    return ok;
-}
-
-static DXWindow find_app_window(DXDisplay *dpy, DXWindow win, int depth,
-                                const char *title) {
-    if (!win || depth > 8) return 0;
-    DXClassHint hint;
-    zero_bytes(&hint, sizeof(hint));
-    if (XGetClassHint(dpy, win, &hint)) {
-        int match = hint.res_class && str_eq(hint.res_class, "NSWindow") &&
-                    window_title_is(dpy, win, title);
-        if (hint.res_name) XFree(hint.res_name);
-        if (hint.res_class) XFree(hint.res_class);
-        if (match) return win;
-    }
-    DXWindow root = 0, parent = 0;
-    DXWindow *kids = 0;
-    unsigned int n = 0;
-    if (!XQueryTree(dpy, win, &root, &parent, &kids, &n)) return 0;
-    DXWindow found = 0;
-    for (unsigned int i = 0; i < n && !found; i++) {
-        if (kids[i] != win)
-            found = find_app_window(dpy, kids[i], depth + 1, title);
-    }
-    if (kids) XFree(kids);
-    return found;
-}
-
-static int check_hints(DXDisplay *dpy, DXWindow win) {
+static int check_hints(unsigned long xwin) {
     int ok = 1;
-    char *name = 0;
-    if (XFetchName(dpy, win, &name) && name) {
-        if (!str_eq(name, "WMTest")) { mb_puts("!WM_NAME value\n"); ok = 0; }
-        XFree(name);
-    } else {
-        mb_puts("!WM_NAME missing\n");
+    char name[64];
+    if (!mb_x11_test_window_name(xwin, name, sizeof(name)) ||
+        !str_eq(name, "WMTest")) {
+        mb_puts("!WM_NAME\n");
         ok = 0;
     }
-
-    DXClassHint ch;
-    zero_bytes(&ch, sizeof(ch));
-    if (XGetClassHint(dpy, win, &ch)) {
-        if (!(ch.res_name && str_eq(ch.res_name, "MacBridge"))) {
+    char cls_name[64];
+    char cls_class[64];
+    if (!mb_x11_test_window_class(xwin, cls_name, sizeof(cls_name),
+                                  cls_class, sizeof(cls_class))) {
+        mb_puts("!WM_CLASS missing\n");
+        ok = 0;
+    } else {
+        if (!str_eq(cls_name, "MacBridge")) {
             mb_puts("!WM_CLASS res_name\n");
             ok = 0;
         }
-        if (!(ch.res_class && str_eq(ch.res_class, "NSWindow"))) {
+        if (!str_eq(cls_class, "NSWindow")) {
             mb_puts("!WM_CLASS res_class\n");
             ok = 0;
         }
-        if (ch.res_name) XFree(ch.res_name);
-        if (ch.res_class) XFree(ch.res_class);
-    } else {
-        mb_puts("!WM_CLASS missing\n");
-        ok = 0;
     }
-
-    DXSizeHints sh;
-    zero_bytes(&sh, sizeof(sh));
-    long supplied = 0;
-    if (XGetWMNormalHints(dpy, win, &sh, &supplied)) {
-        if ((sh.flags & 0x110L) != 0x110L) {
+    long flags = 0;
+    int min_w = 0, min_h = 0, base_w = 0, base_h = 0;
+    if (!mb_x11_test_normal_hints(xwin, &flags, &min_w, &min_h,
+                                  &base_w, &base_h)) {
+        mb_puts("!WM_NORMAL_HINTS missing\n");
+        ok = 0;
+    } else {
+        if ((flags & 0x110L) != 0x110L) {
             mb_puts("!WM_NORMAL_HINTS flags\n");
             ok = 0;
         }
-        if (sh.min_width != 1 || sh.min_height != 1 ||
-            sh.base_width != 1 || sh.base_height != 1) {
+        if (min_w != 1 || min_h != 1 || base_w != 1 || base_h != 1) {
             mb_puts("!WM_NORMAL_HINTS 1x1\n");
             ok = 0;
         }
-    } else {
-        mb_puts("!WM_NORMAL_HINTS missing\n");
-        ok = 0;
     }
-
-    DXAtom wmdel = XInternAtom(dpy, "WM_DELETE_WINDOW", 0);
-    DXAtom *protos = 0;
-    int nprotos = 0;
-    int got_del = 0;
-    if (XGetWMProtocols(dpy, win, &protos, &nprotos)) {
-        for (int i = 0; i < nprotos; i++)
-            if (protos[i] == wmdel) got_del = 1;
-        if (protos) XFree(protos);
-    }
-    if (!got_del || wmdel == 0) {
+    if (!mb_x11_test_has_protocol(xwin, "WM_DELETE_WINDOW")) {
         mb_puts("!WM_PROTOCOLS WM_DELETE_WINDOW\n");
         ok = 0;
     }
-
-    DXTextProperty tp;
-    zero_bytes(&tp, sizeof(tp));
-    DXAtom netname = XInternAtom(dpy, "_NET_WM_NAME", 0);
-    DXAtom utf8 = XInternAtom(dpy, "UTF8_STRING", 0);
-    if (netname != 0 && XGetTextProperty(dpy, win, &tp, netname)) {
-        int good = tp.value && tp.encoding == utf8 && tp.format == 8 &&
-                   tp.nitems != 0 && bytes_eq(tp.value, "WMTest", tp.nitems);
-        if (!good) { mb_puts("!_NET_WM_NAME value\n"); ok = 0; }
-        if (tp.value) XFree(tp.value);
-    } else {
-        mb_puts("!_NET_WM_NAME missing\n");
+    char net[64];
+    if (!mb_x11_test_net_wm_name(xwin, net, sizeof(net)) ||
+        !str_eq(net, "WMTest")) {
+        mb_puts("!_NET_WM_NAME\n");
         ok = 0;
     }
     return ok;
@@ -230,7 +93,6 @@ static int check_hints(DXDisplay *dpy, DXWindow win) {
 static int g_drew;
 static int g_cg_w;
 static int g_cg_h;
-static DXDisplay *g_dpy;
 static unsigned long g_xwin;
 static int g_hints_ok;
 static int g_wm_present;
@@ -283,67 +145,27 @@ static NSWindow *g_w1;
     [w1 makeKeyAndOrderFront:nil];
     [w2 makeKeyAndOrderFront:nil];
 
-    DXDisplay *dpy = XOpenDisplay(0);
-    if (!dpy) {
-        /* Attributed when the X11 display/Xlib shims are unavailable. */
+    unsigned long xwin = 0;
+    int reparented = 0;
+    if (!mb_x11_test_find_window("WMTest", &xwin, &reparented)) {
+        /* Attributed when the X11 display is unavailable. */
         g_attributed = 1;
         [[NSApplication sharedApplication] terminate:nil];
         return;
     }
-    g_dpy = dpy;
-    DXWindow root = XDefaultRootWindow(dpy);
-    DXWindow xwin = find_app_window(dpy, root, 0, "WMTest");
-    if (!xwin) {
-        [[NSApplication sharedApplication] terminate:nil];
-        return;
-    }
     g_xwin = xwin;
-    g_hints_ok = check_hints(dpy, xwin);
-    DXWindow r = 0, p = 0;
-    DXWindow *kids = 0;
-    unsigned int n = 0;
-    if (XQueryTree(dpy, xwin, &r, &p, &kids, &n)) {
-        g_wm_present = (p != 0 && p != root);
-        if (kids) XFree(kids);
-    }
+    g_wm_present = reparented;
+    g_hints_ok = check_hints(xwin);
     g_setup_ok = 1;
 
     /* Queue: resize (ConfigureNotify -> AppKit frame/redraw), close-button
      * on w1 while w2 is visible, and Cmd-Q to w2's key window. */
-    XResizeWindow(dpy, xwin, 320, 240);
-    XSync(dpy, 0);
-
-    DXEvent ev;
-    zero_bytes(&ev, sizeof(ev));
-    ev.cm.type = 33; /* ClientMessage */
-    ev.cm.display = dpy;
-    ev.cm.window = xwin;
-    ev.cm.message_type = XInternAtom(dpy, "WM_PROTOCOLS", 0);
-    ev.cm.format = 32;
-    ev.cm.data.l[0] = (long)XInternAtom(dpy, "WM_DELETE_WINDOW", 0);
-    ev.cm.send_event = 1;
-    (void)XSendEvent(dpy, xwin, 0, 0, &ev);
-
-    DXWindow xwin2 = find_app_window(dpy, root, 0, "WMOther");
-    unsigned char kc = 0;
-    if (xwin2) kc = XKeysymToKeycode(dpy, 0x0071UL); /* XK_q */
-    if (kc) {
-        zero_bytes(&ev, sizeof(ev));
-        ev.key.type = 2; /* KeyPress */
-        ev.key.display = dpy;
-        ev.key.window = xwin2;
-        ev.key.root = root;
-        ev.key.state = 64; /* Mod4Mask -> NSEventModifierFlagCommand */
-        ev.key.keycode = kc;
-        ev.key.same_screen = 1;
-        ev.key.x = 5;
-        ev.key.y = 5;
-        ev.key.x_root = 5;
-        ev.key.y_root = 5;
-        ev.key.send_event = 1;
-        g_key_queued = XSendEvent(dpy, xwin2, 0, 0, &ev) ? 1 : 0;
-    }
-    XSync(dpy, 0);
+    (void)mb_x11_test_resize(xwin, 320, 240);
+    (void)mb_x11_test_send_delete(xwin);
+    unsigned long xwin2 = 0;
+    if (mb_x11_test_find_window("WMOther", &xwin2, 0) &&
+        mb_x11_test_send_cmd_q(xwin2))
+        g_key_queued = 1;
     if (!g_key_queued)
         [[NSApplication sharedApplication] terminate:nil];
 }

@@ -195,6 +195,24 @@ void mb_x11_set_title(struct mb_nswindow *w);
 void mb_x11_redraw_window(struct mb_nswindow *w);
 void mb_x11_pump(void);
 
+/* x11_backend.c: DD3.4 a host-side Xlib queries and event senders used by
+ * the guest WM test (registered in the AppKit guest shim table). */
+int mb_x11_test_find_window(const char *title, unsigned long *xwin_out,
+                            int *reparented_out);
+int mb_x11_test_window_name(unsigned long xwin, char *buf, unsigned long cap);
+int mb_x11_test_window_class(unsigned long xwin, char *name_buf,
+                             unsigned long name_cap, char *class_buf,
+                             unsigned long class_cap);
+int mb_x11_test_normal_hints(unsigned long xwin, long *flags, int *min_w,
+                             int *min_h, int *base_w, int *base_h);
+int mb_x11_test_has_protocol(unsigned long xwin, const char *proto);
+int mb_x11_test_net_wm_name(unsigned long xwin, char *buf,
+                            unsigned long cap);
+int mb_x11_test_resize(unsigned long xwin, unsigned int width,
+                       unsigned int height);
+int mb_x11_test_send_delete(unsigned long xwin);
+int mb_x11_test_send_cmd_q(unsigned long xwin);
+
 /* ns_application.c */
 struct mb_nsapplication *mb_appkit_app_internal(void);
 void mb_appkit_set_link_ctx(void *link_ctx);

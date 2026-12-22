@@ -391,6 +391,211 @@ static struct mb_nswindow *window_for(Window xwin) {
     return mb_appkit_window_match_xwin((unsigned long)xwin);
 }
 
+/* ------------------------------------------------ DD3.4 a host-side test hooks
+ * The guest WM test cannot dereference Xlib-allocated child/property
+ * buffers (they live outside guest image/stack memory), so these hooks run
+ * the Xlib queries and event sends on the backend's own display and copy
+ * simple values/strings back into guest memory.  They are registered in the
+ * AppKit guest shim table (ns_object_stub.c); not part of mb_appkit.h. */
+static int test_find_client(Display *dpy, Window win, int depth,
+                            const char *title, Window *out) {
+    if (!win || depth > 8) return 0;
+    XClassHint hint;
+    memset(&hint, 0, sizeof(hint));
+    if (XGetClassHint(dpy, win, &hint)) {
+        int match = hint.res_class && strcmp(hint.res_class, "NSWindow") == 0;
+        if (hint.res_name) XFree(hint.res_name);
+        if (hint.res_class) XFree(hint.res_class);
+        if (match && title) {
+            char *name = NULL;
+            match = 0;
+            if (XFetchName(dpy, win, &name) && name) {
+                match = strcmp(name, title) == 0;
+                XFree(name);
+            }
+        }
+        if (match) { *out = win; return 1; }
+    }
+    Window root = 0, parent = 0;
+    Window *kids = NULL;
+    unsigned int n = 0;
+    if (!XQueryTree(dpy, win, &root, &parent, &kids, &n)) return 0;
+    int found = 0;
+    for (unsigned int i = 0; i < n && !found; i++) {
+        if (kids[i] == win) continue;
+        found = test_find_client(dpy, kids[i], depth + 1, title, out);
+    }
+    if (kids) XFree(kids);
+    return found;
+}
+
+int mb_x11_test_find_window(const char *title, unsigned long *xwin_out,
+                            int *reparented_out) {
+    if (xwin_out) *xwin_out = 0;
+    if (reparented_out) *reparented_out = 0;
+    if (!g_open || !g_dpy || !title || !title[0] || !xwin_out) return 0;
+    Window root = DefaultRootWindow(g_dpy);
+    Window found = 0;
+    if (!test_find_client(g_dpy, root, 0, title, &found) || !found)
+        return 0;
+    *xwin_out = (unsigned long)found;
+    if (reparented_out) {
+        Window r = 0, p = 0;
+        Window *kids = NULL;
+        unsigned int n = 0;
+        if (XQueryTree(g_dpy, found, &r, &p, &kids, &n)) {
+            if (p != 0 && p != root) *reparented_out = 1;
+            if (kids) XFree(kids);
+        }
+    }
+    return 1;
+}
+
+int mb_x11_test_window_name(unsigned long xwin, char *buf, unsigned long cap) {
+    if (buf && cap) buf[0] = '\0';
+    if (!g_open || !g_dpy || !buf || cap == 0) return 0;
+    char *name = NULL;
+    int ok = 0;
+    if (XFetchName(g_dpy, (Window)xwin, &name) && name) {
+        size_t n = strlen(name);
+        if (n >= cap) n = (size_t)cap - 1;
+        memcpy(buf, name, n);
+        buf[n] = '\0';
+        ok = 1;
+        XFree(name);
+    }
+    return ok;
+}
+
+int mb_x11_test_window_class(unsigned long xwin, char *name_buf,
+                             unsigned long name_cap, char *class_buf,
+                             unsigned long class_cap) {
+    if (name_buf && name_cap) name_buf[0] = '\0';
+    if (class_buf && class_cap) class_buf[0] = '\0';
+    if (!g_open || !g_dpy || !name_buf || !class_buf ||
+        name_cap == 0 || class_cap == 0)
+        return 0;
+    XClassHint hint;
+    memset(&hint, 0, sizeof(hint));
+    int ok = 0;
+    if (XGetClassHint(g_dpy, (Window)xwin, &hint)) {
+        if (hint.res_name && hint.res_class) {
+            size_t n1 = strlen(hint.res_name);
+            if (n1 >= name_cap) n1 = (size_t)name_cap - 1;
+            memcpy(name_buf, hint.res_name, n1);
+            name_buf[n1] = '\0';
+            size_t n2 = strlen(hint.res_class);
+            if (n2 >= class_cap) n2 = (size_t)class_cap - 1;
+            memcpy(class_buf, hint.res_class, n2);
+            class_buf[n2] = '\0';
+            ok = 1;
+        }
+        if (hint.res_name) XFree(hint.res_name);
+        if (hint.res_class) XFree(hint.res_class);
+    }
+    return ok;
+}
+
+int mb_x11_test_normal_hints(unsigned long xwin, long *flags, int *min_w,
+                             int *min_h, int *base_w, int *base_h) {
+    if (!g_open || !g_dpy) return 0;
+    XSizeHints sh;
+    memset(&sh, 0, sizeof(sh));
+    long supplied = 0;
+    if (!XGetWMNormalHints(g_dpy, (Window)xwin, &sh, &supplied)) return 0;
+    if (flags) *flags = sh.flags;
+    if (min_w) *min_w = sh.min_width;
+    if (min_h) *min_h = sh.min_height;
+    if (base_w) *base_w = sh.base_width;
+    if (base_h) *base_h = sh.base_height;
+    return 1;
+}
+
+int mb_x11_test_has_protocol(unsigned long xwin, const char *proto) {
+    if (!g_open || !g_dpy || !proto) return 0;
+    Atom want = XInternAtom(g_dpy, proto, False);
+    Atom *protos = NULL;
+    int nprotos = 0;
+    int found = 0;
+    if (XGetWMProtocols(g_dpy, (Window)xwin, &protos, &nprotos)) {
+        for (int i = 0; i < nprotos; i++)
+            if (protos[i] == want) found = 1;
+        if (protos) XFree(protos);
+    }
+    return found;
+}
+
+int mb_x11_test_net_wm_name(unsigned long xwin, char *buf,
+                            unsigned long cap) {
+    if (buf && cap) buf[0] = '\0';
+    if (!g_open || !g_dpy || !buf || cap == 0) return 0;
+    Atom prop = XInternAtom(g_dpy, "_NET_WM_NAME", False);
+    Atom utf8 = XInternAtom(g_dpy, "UTF8_STRING", False);
+    XTextProperty tp;
+    memset(&tp, 0, sizeof(tp));
+    int ok = 0;
+    if (XGetTextProperty(g_dpy, (Window)xwin, &tp, prop) && tp.value &&
+        tp.encoding == utf8 && tp.format == 8) {
+        size_t n = (size_t)tp.nitems;
+        if (n >= cap) n = (size_t)cap - 1;
+        memcpy(buf, tp.value, n);
+        buf[n] = '\0';
+        ok = 1;
+    }
+    if (tp.value) XFree(tp.value);
+    return ok;
+}
+
+int mb_x11_test_resize(unsigned long xwin, unsigned int width,
+                       unsigned int height) {
+    if (!g_open || !g_dpy) return 0;
+    if (width < 1) width = 1;
+    if (height < 1) height = 1;
+    XResizeWindow(g_dpy, (Window)xwin, width, height);
+    XSync(g_dpy, False);
+    return 1;
+}
+
+int mb_x11_test_send_delete(unsigned long xwin) {
+    if (!g_open || !g_dpy || g_wm_delete == None) return 0;
+    Atom wm_protocols = XInternAtom(g_dpy, "WM_PROTOCOLS", False);
+    XEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.xclient.type = ClientMessage;
+    ev.xclient.window = (Window)xwin;
+    ev.xclient.message_type = wm_protocols;
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = (long)g_wm_delete;
+    ev.xclient.send_event = True;
+    int ok = XSendEvent(g_dpy, (Window)xwin, False, NoEventMask, &ev) ? 1 : 0;
+    XFlush(g_dpy);
+    return ok;
+}
+
+int mb_x11_test_send_cmd_q(unsigned long xwin) {
+    if (!g_open || !g_dpy) return 0;
+    KeyCode kc = XKeysymToKeycode(g_dpy, XK_q);
+    if (!kc) return 0;
+    XEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.xkey.type = KeyPress;
+    ev.xkey.display = g_dpy;
+    ev.xkey.window = (Window)xwin;
+    ev.xkey.root = DefaultRootWindow(g_dpy);
+    ev.xkey.subwindow = None;
+    ev.xkey.time = CurrentTime;
+    ev.xkey.x = 5;
+    ev.xkey.y = 5;
+    ev.xkey.x_root = 5;
+    ev.xkey.y_root = 5;
+    ev.xkey.state = Mod4Mask;
+    ev.xkey.keycode = kc;
+    ev.xkey.same_screen = True;
+    int ok = XSendEvent(g_dpy, (Window)xwin, False, NoEventMask, &ev) ? 1 : 0;
+    XFlush(g_dpy);
+    return ok;
+}
+
 static unsigned long map_modifiers(unsigned int state) {
     unsigned long f = 0;
     if (state & ShiftMask) f |= NSEventModifierFlagShift;
