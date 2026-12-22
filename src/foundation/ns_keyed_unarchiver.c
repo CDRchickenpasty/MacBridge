@@ -332,7 +332,7 @@ static void *dec_custom(dec_state_t *s, uint64_t uid, mb_h_io_bnode_t *node,
     void *cls = dec_resolve_class(cname);
     if (!cls) return dec_fallback_dict(s, uid, node, cname, depth);
     void *sel = sel_registerName("initWithCoder:");
-    void *m = sel && class_getInstanceMethod(cls, sel);
+    void *m = sel ? class_getInstanceMethod(cls, sel) : NULL;
     if (!m) return dec_fallback_dict(s, uid, node, cname, depth);
     if (s->requires_secure) {
         if (!mb_h_io_call_class(cls, "supportsSecureCoding", 0, 0, 0, 0)) {
