@@ -1,0 +1,133 @@
+name: Agent D nib loader H+D check (temporary)
+
+on:
+  push:
+    branches: [feat/agent-d-wave3-appkit]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nib-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y make python3 gcc clang lld llvm libx11-dev xvfb x11-utils >/dev/null
+      - name: Raw branch build and tests
+        run: |
+          set -uo pipefail
+          set +e
+          rm -rf /tmp/raw && mkdir -p /tmp/raw
+          git archive HEAD | tar -x -C /tmp/raw
+          cd /tmp/raw
+          make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter" > /tmp/rm1.log 2>&1; r1=$?
+          make clean >/dev/null 2>&1
+          make CC=clang CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter" > /tmp/rm2.log 2>&1; r2=$?
+          Xvfb :98 -screen 0 1024x768x24 -nolisten tcp > /tmp/xvfb98.log 2>&1 &
+          X98=$!
+          export DISPLAY=:98
+          export MB_APPKIT_TESTS=1
+          for i in $(seq 1 50); do
+            xdpyinfo -display :98 >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          bash tests/programs/agent-d/build-test-app.sh > /tmp/raw-ta.log 2>&1
+          bash tests/programs/agent-d/build-objc-app.sh > /tmp/raw-oa.log 2>&1
+          bash tests/programs/agent-d/build-objc-tests.sh > /tmp/raw-ot.log 2>&1
+          bash tests/run.sh > /tmp/raw-run.log 2>&1; rr=$?
+          kill $X98 2>/dev/null || true
+          {
+            echo "RAW gccW=$r1 clangW=$r2 RUN=$rr"
+            echo "--- raw make clang tail ---"; tail -15 /tmp/rm2.log
+            echo "--- raw make gcc tail ---"; tail -8 /tmp/rm1.log
+            echo "--- raw run tail ---"; tail -25 /tmp/raw-run.log
+            echo "--- raw FAIL lines ---"; grep -n "^FAIL:" /tmp/raw-run.log | tail -15
+            echo "--- raw JIT differential count ---"; grep -c "JIT differential" /tmp/raw-run.log
+            echo "--- raw nib lines ---"; grep -n "agent-d-nib" /tmp/raw-run.log | tail -8
+          } > /tmp/raw-report.txt
+          cat /tmp/raw-report.txt
+      - name: H PR 32 + D scratch tree build and tests
+        run: |
+          set -uo pipefail
+          set +e
+          git fetch --no-tags --depth=1 origin \
+            refs/heads/main:refs/remotes/origin/main \
+            refs/heads/feat/agent-h-wave-3:refs/remotes/origin/feat/agent-h-wave-3 \
+            > /tmp/fetch.log 2>&1; r_fetch=$?
+          BASE=$(git rev-parse refs/remotes/origin/main)
+          HREV=$(git rev-parse refs/remotes/origin/feat/agent-h-wave-3)
+          rm -rf /tmp/tree && mkdir -p /tmp/tree
+          git archive HEAD | tar -x -C /tmp/tree
+          PATHS=$(git -C "$GITHUB_WORKSPACE" diff --name-only --diff-filter=ACMR \
+                    "$BASE" "$HREV" -- src/foundation src/mb_foundation_io.h \
+                    src/mb_keyed_archiver.h tests/programs/agent-h)
+          if [ -n "$PATHS" ]; then
+            (cd "$GITHUB_WORKSPACE" && echo "$PATHS" | xargs git archive "$HREV") \
+              | tar -x -C /tmp/tree
+          fi
+          cd /tmp/tree
+          python3 -m py_compile tests/programs/agent-d/gen_nib_fixture.py \
+              tests/programs/agent-d/apply_registration.py > /tmp/pyc.log 2>&1; rc_pyc=$?
+          python3 tests/programs/agent-h/apply_registration.py --check . > /tmp/h-check.log 2>&1; rc_hc0=$?
+          python3 tests/programs/agent-h/apply_registration.py . > /tmp/h-apply.log 2>&1; rc_ha=$?
+          python3 tests/programs/agent-h/apply_registration.py --check . > /tmp/h-check2.log 2>&1; rc_hc1=$?
+          python3 tests/programs/agent-h/apply_registration.py . > /tmp/h-apply2.log 2>&1; rc_ha2=$?
+          python3 tests/programs/agent-d/apply_registration.py --check . > /tmp/d-check.log 2>&1; rc_dc0=$?
+          python3 tests/programs/agent-d/apply_registration.py . > /tmp/d-apply.log 2>&1; rc_da=$?
+          python3 tests/programs/agent-d/apply_registration.py --check . > /tmp/d-check2.log 2>&1; rc_dc1=$?
+          python3 tests/programs/agent-d/apply_registration.py . > /tmp/d-apply2.log 2>&1; rc_da2=$?
+          make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter" > /tmp/mg.log 2>&1; rc_mg=$?
+          make clean >/dev/null 2>&1
+          make CC=clang CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter" > /tmp/mc.log 2>&1; rc_mc=$?
+          bash tests/programs/agent-d/build-test-app.sh > /tmp/ta.log 2>&1; rc_ta=$?
+          bash tests/programs/agent-d/build-objc-app.sh > /tmp/oa.log 2>&1; rc_oa=$?
+          bash tests/programs/agent-d/build-objc-tests.sh > /tmp/ot.log 2>&1; rc_ot=$?
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp > /tmp/xvfb99.log 2>&1 &
+          XPID=$!
+          export DISPLAY=:99
+          export MB_APPKIT_TESTS=1
+          for i in $(seq 1 50); do
+            xdpyinfo -display :99 >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          bash tests/run.sh > /tmp/run.log 2>&1; rc_run=$?
+          BIN=/tmp/tree/build/mb-loader
+          NIBDIR=/tmp/tree/build/agent-d/NibFixture.bundle/Contents/Resources
+          NIBB=/tmp/tree/build/agent-d/NibFixture.bundle
+          out_nib=$(timeout 5 env MB_JIT=0 MB_D_NIB_FIXTURE="$NIBDIR/DNibFixture.nib" \
+                      MB_BUNDLE_PATH="$NIBB" "$BIN" \
+                      /tmp/tree/tests/fixtures/agent-d/objc/agent-d-nib 2>&1); rc_nib=$?
+          out_appnib=$(timeout 5 env -u MB_NO_JIT MB_JIT=1 \
+                      MB_D_NIB_FIXTURE="$NIBDIR/DNibFixture.nib" \
+                      MB_BUNDLE_PATH="$NIBB" "$BIN" \
+                      /tmp/tree/tests/fixtures/agent-d/objc/agent-d-app-with-nib 2>&1); rc_appnib=$?
+          kill $XPID 2>/dev/null || true
+          {
+            echo "FETCH=$r_fetch H_FILES_PATCHED=$(echo "$PATHS" | wc -l)"
+            echo "PYC=$rc_pyc"
+            echo "HAPPLY check1=$rc_hc0 apply=$rc_ha check2=$rc_hc1 apply2=$rc_ha2"
+            echo "DAPPLY check1=$rc_dc0 apply=$rc_da check2=$rc_dc1 apply2=$rc_da2"
+            echo "BUILD gcc=$rc_mg clang=$rc_mc TestApp=$rc_ta ObjCApp=$rc_oa ObjCTests=$rc_ot RUN=$rc_run"
+            echo "--- h apply2 tail ---"; tail -8 /tmp/h-apply2.log
+            echo "--- h check2 ---"; cat /tmp/h-check2.log
+            echo "--- d apply ---"; cat /tmp/d-apply.log
+            echo "--- d apply2 tail ---"; tail -8 /tmp/d-apply2.log
+            echo "--- d check2 ---"; cat /tmp/d-check2.log
+            echo "--- gcc make tail ---"; tail -25 /tmp/mg.log
+            echo "--- clang make tail ---"; tail -25 /tmp/mc.log
+            echo "--- objc tests tail ---"; tail -8 /tmp/ot.log
+            echo "--- run FAIL lines ---"; grep -n "^FAIL:" /tmp/run.log | tail -30
+            echo "--- run summary ---"; grep -n "^Passed:" /tmp/run.log | tail -5
+            echo "--- JIT differential count ---"; grep -c "JIT differential" /tmp/run.log
+            echo "--- agent H results ---"; grep '^RESULT ' /tmp/agent-h.log 2>/dev/null || true
+            echo "--- agent H summary ---"; grep '^agent-h:' /tmp/agent-h.log 2>/dev/null || true
+            echo "--- nib lines ---"; grep -n "agent-d-nib\|agent-d-app-with-nib\|generate agent-d nib fixture" /tmp/run.log | tail -20
+            echo "--- direct agent-d-nib rc=$rc_nib ---"; echo "$out_nib"
+            echo "--- direct agent-d-app-with-nib rc=$rc_appnib ---"; echo "$out_appnib"
+            echo "--- run tail ---"; tail -15 /tmp/run.log
+          } > /tmp/hd-report.txt 2>&1
+          cat /tmp/hd-report.txt
