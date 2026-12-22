@@ -10,6 +10,12 @@
 #ifndef MB_DYLD_INSTALL_NAMES_C
 #define MB_DYLD_INSTALL_NAMES_C
 
+/* Only the unity include from dyld.c has the shared helpers/types above it.
+ * Some test builders compile every src/*.c file as its own translation unit
+ * (and exclude the other dyld_*.c fragments); keep this file empty there so
+ * it neither depends on those helpers nor defines duplicate symbols. */
+#ifdef MB_DYLD_UNITY_BUILD
+
 typedef struct {
     const char *apple;       /* canonical Apple install name */
     const char *file;        /* replacement file basename, NULL for a shim */
@@ -338,5 +344,7 @@ mb_dyld_install_name_map_t mb_dyld_install_name_map(const char *install_name) {
     }
     return m;
 }
+
+#endif /* MB_DYLD_UNITY_BUILD */
 
 #endif /* MB_DYLD_INSTALL_NAMES_C */

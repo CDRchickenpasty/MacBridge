@@ -498,7 +498,9 @@ static const char *dyld_dep_cmd_name(const mb_dyld_dep_t *d) {
 #include "dyld_rebase.c"
 #include "dyld_bind.c"
 #include "dyld_objc_sections.c"
+#define MB_DYLD_UNITY_BUILD 1
 #include "dyld_install_names.c"
+#undef MB_DYLD_UNITY_BUILD
 
 static int dyld_map_dylib(dyld_env_t *env, mb_dyld_node_t *node) {
     mb_image_t *img = node->img;
