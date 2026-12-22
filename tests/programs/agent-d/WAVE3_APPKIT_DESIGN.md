@@ -442,23 +442,23 @@ D-owned implementation (Wave 3 T4–T10):
   umbrella + `mb_appkit_current_cg_context`.
 - `src/objc_headers/NSResponder.h` (27), `NSMenu.h` (49), `NSAlert.h` (23),
   `NSTabView.h` (32) — added the opaque `_mb_reserved` wrapper slot.
-- `src/appkit/ns_wave3_controls.c` (723) — NSControl/NSButton/NSTextView/
+- `src/appkit/ns_wave3_controls.c` (729) — NSControl/NSButton/NSTextView/
   NSAlert (transient titled window + one X11 pump + close)/NSWindowController/
   NSPanel/NSScrollView/NSProgressIndicator/NSTabView/NSTabViewItem/NSMenu/
   NSMenuItem + current CG context.  Unity-included from `ns_appkit_classes.c`.
-- `src/appkit/ns_nib_loader.c` (121) — weak H `mb_fio_keyed_unarchive_top`
+- `src/appkit/ns_nib_loader.c` (126) — weak H `mb_fio_keyed_unarchive_top`
   contract, `mb_appkit_nib_available`, `mb_nib_load_path`/`named`.
   Unity-included from `ns_appkit_classes.c`.
-- `src/cf/cf_runloop_dispatch.c` (33) — `mb_appkit_runloop_pump`.
+- `src/cf/cf_runloop_dispatch.c` (38) — `mb_appkit_runloop_pump`.
   Unity-included from `ns_appkit_classes.c`.  (The unity includes keep
   the branch buildable with main's existing Makefile source lists before
   the coordinator applies the registration script.)
-- `src/appkit/ns_appkit_classes.c` (1437) — ObjC class registration and
+- `src/appkit/ns_appkit_classes.c` (1442) — ObjC class registration and
   method tables for all controls, menus, panels, tabs, scroll/progress,
   NSAlert/NSPanel/NSWindowController, plus superclass-aware
   `unwrap_view`/`unwrap_window`, double-bit returns, drawRect adapter and
   the three Wave 3 implementation-unit includes.
-- `src/appkit/x11_backend.c` (862) — WM hints, Xkb/Apple keycode + Cmd-Q,
+- `src/appkit/x11_backend.c` (861) — WM hints, Xkb/Apple keycode + Cmd-Q,
   mouse drag, CG drawRect context/dirty-rect snapshot + white backdrop,
   F present-hook blit, + `mb_x11_test_*` host-side Xlib hooks for DD3.4 a.
 - `src/appkit/ns_objc_bridge_returns.c` (242) — nested-reentry stack-bounds
@@ -480,9 +480,9 @@ Tests and registration (T11/T12):
   `agent-d-wm.m` (220) — Wave 3 guest tests.
 - `tests/programs/agent-d/build-objc-tests.sh` (47) — builds all 11 ObjC
   guest tests.
-- `tests/programs/agent-d/apply_registration.py` (1001) — idempotent
-  registration script (including the `macho.c` stack-bounds setter and
-  the Wave 3 `tests/run.sh` block).
+- `tests/programs/agent-d/apply_registration.py` (1079) — idempotent
+  registration script (including the `macho.c` stack-bounds setter, the
+  Wave 3 `tests/run.sh` block and the ci.yml 115 JIT-count request).
 - `tests/programs/agent-d/WAVE3_APPKIT_DESIGN.md` — this design/record.
 
 ---
@@ -536,21 +536,22 @@ guest tests add N_D = 17 checks and M_D = 8 JIT differential comparisons):
 
 ---
 
-## 7. CI result (branch-local; T3 state)
+## 7. CI result (branch-local validation and PR checks)
 
-T3 is a declaration/design pass, with no new tests and no T4–T10
-implementation.  Branch validation job `156545202354` at `b335c58`
-passed in 1m17s: all new headers compiled with clang
-`-fsyntax-only -x objective-c --target=arm64-apple-macos11 -fobjc-arc
--fobjc-runtime=macosx-11.0 -fno-constant-cfstrings -ffreestanding
--I src/objc_headers`; `BUILD TestApp rc=0 ObjCApp rc=0 ObjCTests rc=0
-make rc=0`; `RUN tests/run.sh rc=0`; **Passed: 302  Failed: 0
-Skipped: 0**, **107 comparisons**, 0 failures, 0 skips.  The branch gate
-(`>=302+N / >=107+M`) therefore passes with N=0, M=0.  The re-validation
-base is main `054dec2` with Wave 1 and Wave 2 already merged; no
-shared-file registration is needed for T3.  T4–T10 CI and the N_D/M_D
-counts are deferred until owner signoff.  The temporary validation
-workflow is removed from the final branch head.
+The temporary branch workflow ran job `157327223895` at `174ca91`
+(2m23s): `APPLY check=0 apply=0 rerun=0 make=0 TestApp=0 ObjCApp=0
+ObjCTests=0 RUN=0`.  The registered tree (main `054dec2`-based branch +
+`apply_registration.py`) ran `tests/run.sh` under Xvfb with **Passed: 319
+Failed: 0  Skipped: 0** and **115 JIT differential PASS lines**
+(baseline 302/107; N_D = 17, M_D = 8).  The `--check` dry run listed the
+expected Wave 3 registration requests (macho.c setter, run.sh Wave 3
+block, shims/main wiring, ci.yml 115 count, docs blocks); the second apply
+printed only `already applied` and no patch.  The raw branch (no
+registration script) built with gcc and clang `-Werror` and ran main's
+block of `tests/run.sh` at **Passed: 302  Failed: 0  Skipped: 0**,
+**107 JIT differential PASS lines**, so the opened PR runs the standard
+15 checks with no shared-file edits on the branch.  The temporary
+validation workflow is removed from the final branch head.
 
 ---
 
