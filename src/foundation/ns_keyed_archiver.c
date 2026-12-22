@@ -958,7 +958,7 @@ static int bplist_emit(const mb_h_io_bnode_t *root, uint8_t **out,
 
 /* --------------------------------------------------- keyed archive encode */
 
-#define ENC_MAX_CTX 64
+#define ENC_MAX_CTX 16
 #define ENC_MAX_CLASS_NAME 128
 
 typedef struct {

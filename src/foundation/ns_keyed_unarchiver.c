@@ -28,8 +28,8 @@ typedef uint64_t u64;
 #define ARGS6 u64 self, u64 sel, u64 a2, u64 a3, u64 a4, u64 a5
 #define UNUSED6 (void)sel; (void)a2; (void)a3; (void)a4; (void)a5
 
-#define DEC_MAX_CTX 64
-#define DEC_MAX_ALLOWED 64
+#define DEC_MAX_CTX 16
+#define DEC_MAX_ALLOWED 16
 #define DEC_MAX_DEPTH 256
 #define DEC_MAX_CLASSMAP 64
 #define DEC_CLASS_NAME 128
