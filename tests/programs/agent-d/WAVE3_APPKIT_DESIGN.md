@@ -445,14 +445,19 @@ D-owned implementation (Wave 3 T4–T10):
 - `src/appkit/ns_wave3_controls.c` (723) — NSControl/NSButton/NSTextView/
   NSAlert (transient titled window + one X11 pump + close)/NSWindowController/
   NSPanel/NSScrollView/NSProgressIndicator/NSTabView/NSTabViewItem/NSMenu/
-  NSMenuItem + current CG context.
+  NSMenuItem + current CG context.  Unity-included from `ns_appkit_classes.c`.
 - `src/appkit/ns_nib_loader.c` (121) — weak H `mb_fio_keyed_unarchive_top`
   contract, `mb_appkit_nib_available`, `mb_nib_load_path`/`named`.
+  Unity-included from `ns_appkit_classes.c`.
 - `src/cf/cf_runloop_dispatch.c` (33) — `mb_appkit_runloop_pump`.
-- `src/appkit/ns_appkit_classes.c` (1429) — ObjC class registration and
+  Unity-included from `ns_appkit_classes.c`.  (The unity includes keep
+  the branch buildable with main's existing Makefile source lists before
+  the coordinator applies the registration script.)
+- `src/appkit/ns_appkit_classes.c` (1437) — ObjC class registration and
   method tables for all controls, menus, panels, tabs, scroll/progress,
   NSAlert/NSPanel/NSWindowController, plus superclass-aware
-  `unwrap_view`/`unwrap_window`, double-bit returns and drawRect adapter.
+  `unwrap_view`/`unwrap_window`, double-bit returns, drawRect adapter and
+  the three Wave 3 implementation-unit includes.
 - `src/appkit/x11_backend.c` (862) — WM hints, Xkb/Apple keycode + Cmd-Q,
   mouse drag, CG drawRect context/dirty-rect snapshot + white backdrop,
   F present-hook blit, + `mb_x11_test_*` host-side Xlib hooks for DD3.4 a.
@@ -599,10 +604,17 @@ dry-runs; the second apply run is a no-op).  Requests:
   next to `mb_stack_bounds` for the nested-callback stack restore (the
   only shared implementation edit requested; D's adapter uses a weak
   declaration).
-- Makefile SRCS/HDRS: add the Wave 3 AppKit/CG/run-loop sources and
-  headers; `-lX11` stays.
-- `tests/run.sh`: host source lists + AppKit/Xvfb block stay; the Wave 3
-  block `# ---- agent D Wave 3 ObjC AppKit tests (X11 + Xvfb)` is inserted
+- Makefile SRCS/HDRS: the Wave 3 implementation units are unity-included
+  from `src/appkit/ns_appkit_classes.c`, so the raw branch already builds
+  with main's Makefile lists; the script keeps the existing HDRS entries
+  and `-lX11`.  `tests/run.sh` host source lists likewise need no Wave 3
+  file additions (the ObjC bridge host check already compiles
+  `ns_appkit_classes.c` and `ns_objc_bridge_returns.c`).
+- `.github/workflows/ci.yml`: update the clang-arm64 JIT differential
+  assertion from 107 to 115 once the Wave 3 `tests/run.sh` block is
+  registered (raw PR CI without the script still sees 302/107).
+- `tests/run.sh`: the Wave 3 block
+  `# ---- agent D Wave 3 ObjC AppKit tests (X11 + Xvfb)` is inserted
   before the final summary echo (after main's existing T8 agent-d block),
   starts its own Xvfb, runs the eight Wave 3 guest tests under a 5 s
   timeout with interpreter/JIT differentials, and separately checks the

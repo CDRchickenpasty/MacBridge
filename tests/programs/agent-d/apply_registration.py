@@ -202,8 +202,7 @@ def main():
         "src/appkit/x11_backend.c src/appkit/ns_objc_bridge.c "
         "src/appkit/ns_appkit_classes.c "
         "src/appkit/ns_objc_bridge_returns.c "
-        "src/appkit/ns_wave3_controls.c src/appkit/ns_nib_loader.c "
-        "src/cf/cf_runloop_dispatch.c src/app_bundle.c"
+        "src/app_bundle.c"
     )
     d_hdrs = (
         "src/mb_cf.h src/mb_appkit.h src/mb_app_bundle.h "
@@ -269,9 +268,7 @@ def main():
         '"$HERE/src/appkit/x11_backend.c" "$HERE/src/appkit/ns_objc_bridge.c" '
         '"$HERE/src/appkit/ns_appkit_classes.c" '
         '"$HERE/src/appkit/ns_objc_bridge_returns.c" '
-        '"$HERE/src/appkit/ns_wave3_controls.c" '
-        '"$HERE/src/appkit/ns_nib_loader.c" '
-        '"$HERE/src/cf/cf_runloop_dispatch.c" "$HERE/src/app_bundle.c"'
+        '"$HERE/src/app_bundle.c"'
     )
     def fix_run_sources(line):
         missing = [t for t in run_srcs.split() if t not in line]
@@ -293,10 +290,7 @@ def main():
     def fix_objc_bridge_host_sources(line):
         missing = []
         for tok in ('"$HERE/src/appkit/ns_appkit_classes.c"',
-                    '"$HERE/src/appkit/ns_objc_bridge_returns.c"',
-                    '"$HERE/src/appkit/ns_wave3_controls.c"',
-                    '"$HERE/src/appkit/ns_nib_loader.c"',
-                    '"$HERE/src/cf/cf_runloop_dispatch.c"'):
+                    '"$HERE/src/appkit/ns_objc_bridge_returns.c"'):
             if tok not in line:
                 missing.append(tok)
         if not missing:
@@ -771,6 +765,14 @@ def main():
         "          bash tests/programs/agent-d/build-objc-tests.sh\n"
         "      - name: Build AppKit TestApp.app bundle\n",
         "ci.yml ObjCApp/ObjC test build step",
+    )
+    replace_once(
+        ci,
+        "          test \"$(grep -c 'PASS.*JIT differential' "
+        "clang-program-tests.log)\" -eq 107\n",
+        "          test \"$(grep -c 'PASS.*JIT differential' "
+        "clang-program-tests.log)\" -eq 115\n",
+        "ci.yml clang-arm64 JIT differential count 115",
     )
 
     # 7. Package-build workflows need libX11 because the Makefile links -lX11.

@@ -1426,3 +1426,11 @@ int mb_objc_register_appkit_classes(void) {
     g_appkit_registered = 1;
     return 1;
 }
+
+/* Wave 3 implementation units.  They are compiled as part of this
+ * translation unit so the branch builds with the existing Makefile source
+ * list before the coordinator applies the registration script; each file
+ * keeps its own guarded includes. */
+#include "ns_wave3_controls.c"
+#include "ns_nib_loader.c"
+#include "../cf/cf_runloop_dispatch.c"

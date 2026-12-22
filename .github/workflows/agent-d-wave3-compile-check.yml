@@ -17,6 +17,37 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y make python3 gcc clang lld llvm libx11-dev xvfb x11-utils >/dev/null
+      - name: Raw branch build without registration script
+        run: |
+          set -uo pipefail
+          set +e
+          rm -rf /tmp/raw && mkdir -p /tmp/raw
+          git archive HEAD | tar -x -C /tmp/raw
+          cd /tmp/raw
+          make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter" > /tmp/rm1.log 2>&1; r1=$?
+          make clean >/dev/null 2>&1
+          make CC=clang CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter" > /tmp/rm2.log 2>&1; r2=$?
+          Xvfb :98 -screen 0 1024x768x24 -nolisten tcp > /tmp/xvfb98.log 2>&1 &
+          X98=$!
+          export DISPLAY=:98
+          export MB_APPKIT_TESTS=1
+          for i in $(seq 1 50); do
+            xdpyinfo -display :98 >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          bash tests/programs/agent-d/build-objc-app.sh > /tmp/raw-oa.log 2>&1
+          bash tests/programs/agent-d/build-objc-tests.sh > /tmp/raw-ot.log 2>&1
+          bash tests/run.sh > /tmp/raw-run.log 2>&1; rr=$?
+          kill $X98 2>/dev/null || true
+          {
+            echo "RAW gccW=$r1 clangW=$r2 RUN=$rr"
+            echo "--- raw make clang tail ---"; tail -15 /tmp/rm2.log
+            echo "--- raw make gcc tail ---"; tail -8 /tmp/rm1.log
+            echo "--- raw run tail ---"; tail -25 /tmp/raw-run.log
+            echo "--- raw FAIL lines ---"; grep -n "^FAIL:" /tmp/raw-run.log | tail -15
+            echo "--- raw JIT differential count ---"; grep -c "JIT differential" /tmp/raw-run.log
+          } > /tmp/raw-report.txt
+          cat /tmp/raw-report.txt
       - name: Apply D registration, compile and run tests
         run: |
           set -uo pipefail
