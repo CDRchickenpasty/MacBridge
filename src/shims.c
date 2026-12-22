@@ -22,6 +22,8 @@
 #include <sys/time.h>
 #include <sys/uio.h>
 #include <sys/random.h>
+#include <sys/auxv.h>
+#include <elf.h>
 #include <limits.h>
 
 #include "mb_cf.h"
@@ -54,6 +56,29 @@ static char *mb_progname;
 static int mb_nxargc;
 static char **mb_nxargv;
 
+/* Agent A Wave 4: libSystem stack-protector guard (Mach-O
+ * ___stack_chk_guard / C __stack_chk_guard).  A data symbol, not a
+ * function; shims_ctor initialises the 8-byte guard from
+ * getauxval(AT_RANDOM) before main.  The fixed constant is only the
+ * fallback when getauxval fails or yields zero. */
+#ifndef AT_RANDOM
+#define AT_RANDOM 25
+#endif
+static uintptr_t g_stack_chk_guard = 0x9e3779b97f4a7c15ULL;
+
+/* Trivial C runtime handle slot (Mach-O ___dso_handle / C __dso_handle):
+ * only its address/handle is observed by static destructor registration. */
+static uintptr_t g_dso_handle;
+
+static void shim_stack_chk_guard_init(void) {
+    unsigned long at_random = getauxval(AT_RANDOM);
+    if (at_random) {
+        uintptr_t canary = 0;
+        memcpy(&canary, (const void *)(uintptr_t)at_random, sizeof(canary));
+        if (canary) g_stack_chk_guard = canary;
+    }
+}
+
 void mb_shims_set_args(int argc, char **argv) {
     mb_nxargc = argc;
     mb_nxargv = argv;
@@ -62,12 +87,16 @@ void mb_shims_set_args(int argc, char **argv) {
 
 __attribute__((constructor))
 static void shims_ctor(void) {
+    shim_stack_chk_guard_init();
+    g_dso_handle = (uintptr_t)&g_dso_handle;
     mb_stdoutp = stdout;
     mb_stderrp = stderr;
     mb_stdinp = stdin;
 }
 
 void mb_shims_init(void) {
+    shim_stack_chk_guard_init();
+    g_dso_handle = (uintptr_t)&g_dso_handle;
     mb_stdoutp = stdout;
     mb_stderrp = stderr;
     mb_stdinp = stdin;
@@ -323,7 +352,11 @@ static void shim_arc4random_buf(void *buf, size_t n) {
 
 /* ---------------------------------------------------------------- stack check */
 
-static void shim_stack_chk_fail(void) { abort(); }
+static void shim_stack_chk_fail(void) {
+    static const char msg[] = "mb-loader: guest stack smashing detected\n";
+    (void)write(STDERR_FILENO, msg, sizeof(msg) - 1);
+    abort();
+}
 
 /* ================================================================ agent A
  * Wave 3: full-register shim ABI (src/mb_shim_abi.h), by-value CG/CT
@@ -1500,6 +1533,8 @@ void *mb_shim_lookup(const char *name) {
     if (strcmp(name, "_NXArgc") == 0) return &mb_nxargc;
     if (strcmp(name, "_NXArgv") == 0) return &mb_nxargv;
     if (strcmp(name, "_os_log_default") == 0) return &mb_oslog_default;
+    if (strcmp(name, "___stack_chk_guard") == 0) return &g_stack_chk_guard;
+    if (strcmp(name, "___dso_handle") == 0) return &g_dso_handle;
     if (strcmp(name, "_environ") == 0) return &environ;
     void *hio = mb_foundation_io_lookup_symbol(name);
     if (hio) return hio;
