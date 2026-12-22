@@ -1141,10 +1141,10 @@ registration script; no A/B/C/D/E/F/G/I file is edited):
   and idempotent.
 - `tests/programs/agent-h/WAVE3_DESIGN.md` — this document (updated
   with implementation and results).
-- `.github/workflows/agent-h-wave-3.yml` — branch-local workflow
-  (registration, gcc/clang `-Werror` compile, ObjCApp/TestApp/Xvfb, full
-  `tests/run.sh`, plain-main and base re-validation); deleted before
-  the PR head.
+- Branch-local workflow (used for the section 7 run, deleted before the
+  PR head so the PR diff adds no workflow): registration,
+  gcc/clang `-Werror` compile, ObjCApp/TestApp/Xvfb, full
+  `tests/run.sh`, plain-main and base re-validation.
 
 The tree compiles clean under `-std=gnu11 -O2 -g -Wall -Wextra -Werror
 -Wno-unused-parameter` with both gcc and clang.  Guest tests run in
@@ -1233,26 +1233,34 @@ NSInvocation paths are used.
 
 ---
 
-## 7. CI result (branch-local): not yet run
+## 7. CI result (branch-local): passed
 
 - Baseline on main `054dec2` (Wave 2 merged): `Passed: 302  Failed: 0
   Skipped: 0`, 107 comparisons (H Wave 2: `agent-h` 8 tests, 16 PASS
   lines + 8 JIT differential checks).
-- Branch `feat/agent-h-wave-3` currently has T1-T3 (this document +
-  two H headers); no branch workflow exists yet; no branch-local CI
-  run has been dispatched for Wave 3.  T9 will add a branch-local
-  workflow (apply_registration.py -> make -> TestApp/Xvfb -> full
-  tests/run.sh) and record `Passed/Failed/Skipped`,
-  comparisons `N_H/M_H` here.
-- Planned Wave 3 gate: N=24 new PASS lines (12 tests x 2: test + JIT
-  differential) and M=12 comparisons -> expected `>= 326 PASS / >= 119
-  comparisons` with 0 fail, 0 skip on the 302/107 baseline, and
-  re-validation on main `054dec2` with Wave 1+2 registration scripts
-  applied (expected 302+N? no: main 054dec2 + Wave 1+2 scripts alone
-  = 302/107; Wave 3 tests exist only on this branch, so main
-  re-validation with Wave 1+2 scripts stays 302/107).
-- Stub-marker grep is 0 and PR #7 own JIT/workflow are not touched; no
-  regression claim is made until T9 measures it.
+- Branch `feat/agent-h-wave-3` (registered tree, commit `448b1d1`,
+  branch-local workflow run on GitHub Actions, job `157364630378`,
+  run `50973589542`, 3m 17s): `Passed: 326  Failed: 0  Skipped: 0`,
+  119 comparisons.  Wave 3 gate met: `>= 326 PASS / >= 119 comparisons`
+  (302 + N_H / 107 + M_H with N_H = 24 new PASS lines — 12 new tests ×
+  2 (test + JIT differential) — and M_H = 12 new comparisons; agent H
+  suite now 20 tests total, 40 PASS lines of which 24 are new).
+- Same branch job also passed: registration `--check` → apply →
+  `--check` (`would patch` 0) → second apply (no `patched ` lines) on
+  the branch tree; `MB-STUB` grep 0; gcc and clang `-Werror` compiles;
+  ObjCApp/agent-d tests/TestApp.app builds; Xvfb + full `tests/run.sh`.
+- Registration idempotency on plain main `054dec2` passed in the same
+  job (`--check` → apply → `--check` → second apply, no changes,
+  `main` verified at `054dec2`).
+- Re-validation on main `054dec2` with the Wave 1+2 registration
+  scripts and the H Wave 3 files copied in: `Passed: 326  Failed: 0
+  Skipped: 0` (same 119 comparisons; plain main with the Wave 1+2
+  scripts only stays 302/107).  No shared A/B/C/D/E/F/G/I file is
+  deleted or edited outside `apply_registration.py`; PR #7 is not
+  touched; the temporary branch workflow
+  `.github/workflows/agent-h-wave-3.yml` is deleted before the PR head.
+- PR checks (vs `main` `054dec2`, shared `ci.yml` + `code-quality.yml`
+  + `build.yml`): recorded in the addendum below once the PR is open.
 
 ---
 
@@ -1316,6 +1324,27 @@ NSInvocation paths are used.
   leak from H classes; HTTP socket fd closed; block not copied;
   timer invalidated.  No per-class cleanup hook exists for new host
   classes (agent C's `mb_objc_object_cleanup` not edited).
+- Keyed archive state is allocated in the guest arena; the encoder and
+  decoder state structs are kept small (16 context slots and 16
+  allowed classes) so repeated archive/unarchive calls do not exhaust
+  the stack-bottom arena that `mb_objc_guest_alloc` shares with the
+  guest stack.  Context nesting beyond 16 entries is an explicit
+  encode/decode error.
+- `mb_fio_keyed_unarchive_top` returns its keys/objects arrays in the
+  guest arena so guest callers can read them under the interpreter's
+  address checks; `mb_fio_keyed_free_top` releases the +1 objects and
+  only host-`free`s arrays that fell back to host allocation.
+- NSProcessInfo environment values are immutable NSString objects
+  packed into one guest-arena block (layout: isa, utf8, length); they
+  are not entered in the refcount table, so retain/release on them are
+  no-ops and they live for the process.
+- Keyed archive generic NSValue decoding accepts the geometry strings
+  with `{`, `}` and `,` separators (rect `"{{x, y}, {w, h}}"`); custom
+  `+supportsSecureCoding` is queried through the guest re-entry helper
+  when a class is a guest class; archived nested custom classes are
+  checked with `supportsSecureCoding` but not restricted to the root
+  allowed-class list (the root and `decodeObjectOfClass(es):forKey:`
+  calls validate the allowed class/superclass chain).
 
 ---
 
@@ -1352,11 +1381,19 @@ docs blocks) stays idempotent.  Wave 3 additions:
    and `ROADMAP.md` milestone 5 with the Wave 3 keyed archiving/
    Foundation breadth blocks when the script runs on the integrated
    tree (T9).
-6. Old Wave 2 private-access notes: the `MB_CF_IMPL` CFDictionary
-   access in `ns_plist.c` is removed in T7 by H's own file edit, so
-   the Wave 2 "isolated private CF access" marker is removed from
-   H's file; no D file is edited.  The `objc_internal.h` host-class
-   isolation in `ns_file_manager.c` remains for new host classes.
+6. Wave 2 private-access notes: the bplist parse now tries H's
+   bplist00 reader first and keeps D's `CFBinaryPListCreate` path as
+   fallback; the single isolated `MB_CF_IMPL` `__CFDictionary` access
+   in `ns_plist.c` stays single and used (H's own file edit; no D file
+   edited).  The `objc_internal.h` host-class isolation in
+   `ns_file_manager.c` remains for new host classes.
+
+The script is composition-safe and idempotent: marker checks guard the
+`shims.c` include, the `tests/run.sh` hook and the Wave 2/Wave 3
+documentation blocks, and `main.c` is patched only when
+`mb_foundation_io_set_link_ctx` is absent.  Verified on the branch tree
+and on main 054dec2: `--check` → apply → `--check` (`would patch` 0) →
+apply with no `patched ` lines (section 7).
 
 ---
 
@@ -1382,13 +1419,30 @@ docs blocks) stays idempotent.  Wave 3 additions:
 - Agent E: `mb_dispatch_guest_call` is not used; no E file edited.
 - Agent A/B/F/G/I: no files touched; no A-dependent by-value CG or
   B loader changes; no I XPC changes.
-- Owner signoff requested for DH3.1 (serialization scope incl.
-  custom NSCoding + bplist00 reader + plist/JSON options), DH3.2
-  (ICU-lite formatters/locale/timezone/calendar), DH3.3 (plain HTTP
-  sockets), DH3.4 (en.lproj + inDirectory:), DH3.5 (NSTimer on D's
-  CFRunLoopTimer + NSRunLoop addTimer:forMode:), DH3.6 (NSProcessInfo
-  from _NXArgc/_NXArgv/_environ), DH3.7 (D nib contract).  T4-T8
-  remain unstarted until that signoff (hard stop).
+- Owner signoff received for all seven recommendations: DH3.1
+  (serialization scope incl. custom NSCoding + bplist00 reader +
+  plist/JSON options), DH3.2 (ICU-lite formatters/locale/timezone/
+  calendar), DH3.3 (plain HTTP sockets), DH3.4 (en.lproj +
+  inDirectory:), DH3.5 (NSTimer on D's CFRunLoopTimer + NSRunLoop
+  addTimer:forMode:), DH3.6 (NSProcessInfo from _NXArgc/_NXArgv/
+  _environ), DH3.7 (D nib contract).  T4-T9 are complete; actual CI
+  results and re-validation are recorded in section 7 and the addendum
+  below.
 
-Owner signoff requested for DH3.1..DH3.7 above.  T4-T8 remain
-unstarted until that signoff (hard stop).
+D nib contract quote (`src/mb_keyed_archiver.h`):
+  "mb_fio_keyed_unarchive_top() decodes a whole keyed archive and
+   returns the $top keys (NSString *), decoded values and count.
+   Foundation classes decode natively (NSString/NSMutableString,
+   NSArray/NSMutableArray, NSDictionary/NSMutableDictionary, NSData,
+   NSNumber, NSDate, NSNull, NSValue, NSIndexSet).  A class dict for a
+   class without -initWithCoder: (all AppKit template classes) decodes
+   as an NSMutableDictionary holding every decoded key plus
+   "$classname" (NSString) and no $class entry; D walks that dict and
+   builds its AppKit objects.  H does not know AppKit classes."
+
+ProcessInfo symbol quote (`src/shims.c` 533-535):
+  if (strcmp(name, "_NXArgc") == 0) return &mb_nxargc;
+  if (strcmp(name, "_NXArgv") == 0) return &mb_nxargv;
+  if (strcmp(name, "_environ") == 0) return &environ;
+  `mb_shims_set_args(guest_argc, guest_argv)` is called in `main.c`
+  before `mb_a64_run`; `_environ` falls back to the host `environ`.
