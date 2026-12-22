@@ -184,6 +184,15 @@ static const appkit_shim_entry_t g_appkit_shims[] = {
     AK_F(mb_appkit_set_objc_bridge), AK_F(mb_appkit_get_objc_bridge),
     AK_F(mb_appkit_set_link_ctx), AK_F(mb_appkit_unimplemented),
     AK_F(mb_appkit_last_error), AK_F(mb_appkit_get_classes),
+    AK_F(mb_appkit_nib_available), AK_F(mb_nib_load_named),
+    AK_F(mb_nib_load_path), AK_F(mb_appkit_runloop_pump),
+    AK_F(mb_appkit_current_cg_context),
+    /* DD3.4 a host-side Xlib queries/event senders for the WM test. */
+    AK_F(mb_x11_test_find_window), AK_F(mb_x11_test_window_name),
+    AK_F(mb_x11_test_window_class), AK_F(mb_x11_test_normal_hints),
+    AK_F(mb_x11_test_has_protocol), AK_F(mb_x11_test_net_wm_name),
+    AK_F(mb_x11_test_resize), AK_F(mb_x11_test_send_delete),
+    AK_F(mb_x11_test_send_cmd_q),
     AK_D(NSApp)
 };
 

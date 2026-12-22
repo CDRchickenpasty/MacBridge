@@ -300,7 +300,8 @@ void NSApplication_terminate(void *application, void *sender) {
 }
 
 void NSApplication_stop(void *application) {
-    (void)application;
+    struct mb_nsapplication *a = app_of(application);
+    if (a) a->stop_requested = 1;
     CFRunLoopStop(CFRunLoopGetCurrent());
 }
 
@@ -361,6 +362,7 @@ void NSApplication_run(void) {
     a->terminating = 0;
     a->waiting_reply = 0;
     a->will_terminate_called = 0;
+    a->stop_requested = 0;
 
     int have_x11 = mb_x11_init();
     if (!have_x11) {
@@ -409,7 +411,9 @@ void NSApplication_run(void) {
     }
 
     if (!a->terminate_before_run) {
-        CFRunLoopRun();
+        while (!a->terminating && !a->stop_requested &&
+               !mb_guest_exit_requested)
+            (void)mb_appkit_runloop_pump(-1);
     } else {
         a->terminating = 1;
         finish_terminate(a, "api");
@@ -452,6 +456,7 @@ int NSApplicationMain(int argc, const char **argv) {
     (void)argv;
     char principal_name[128] = {0};
     char delegate_name[128] = {0};
+    char nib_name[128] = {0};
     CFBundleRef bundle = CFBundleGetMainBundle();
     if (bundle) {
         bundle_string_key(bundle, "NSPrincipalClass", principal_name,
@@ -460,6 +465,9 @@ int NSApplicationMain(int argc, const char **argv) {
          * shared application's delegate (the nib-free equivalent). */
         bundle_string_key(bundle, "MBAppDelegateClass", delegate_name,
                           sizeof(delegate_name));
+        /* Standard Cocoa main-nib key (DD3.8); loaded only when H's
+         * NSKeyedUnarchiver is available (DD3.1). */
+        bundle_string_key(bundle, "NSMainNibFile", nib_name, sizeof(nib_name));
     }
 #if defined(MB_OBJC_AVAILABLE)
     {
@@ -516,6 +524,21 @@ int NSApplicationMain(int argc, const char **argv) {
             b->respondsToSelector(principal,
                                   "applicationDidFinishLaunching:"))
             NSApplication_setDelegate(app, principal);
+    }
+    if (nib_name[0]) {
+        if (mb_appkit_nib_available()) {
+            void *top = mb_nib_load_named(nib_name, app);
+            if (top)
+                mb_appkit_trace("NSApplicationMain: loaded NSMainNibFile %s",
+                                nib_name);
+            else
+                mb_appkit_trace("NSApplicationMain: NSMainNibFile %s load "
+                                "failed: %s", nib_name, mb_appkit_last_error());
+        } else {
+            mb_appkit_trace("NSApplicationMain: NSMainNibFile %s skipped "
+                            "(H NSKeyedUnarchiver unavailable; attributed to H)",
+                            nib_name);
+        }
     }
     NSApplication_run();
     if (delegate) objc_release(delegate);

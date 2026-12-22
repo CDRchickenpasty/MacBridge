@@ -14,6 +14,7 @@
 - (NSView *)superview;
 - (void)setFrame:(NSRect)frame;
 - (void)setNeedsDisplay:(BOOL)flag;
+- (void)drawRect:(NSRect)dirtyRect;
 @end
 
 #endif /* MB_OBJC_NSVIEW_H */

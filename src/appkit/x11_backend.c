@@ -9,6 +9,9 @@
 #define _GNU_SOURCE
 #include "ns_appkit_internal.h"
 #include "x11_backend.h"
+#include "ns_objc_bridge_returns.h"
+#include "../mb_cg.h"
+#include "../objc_internal.h"
 
 #include <poll.h>
 #include <stdio.h>
@@ -19,6 +22,7 @@
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
+#include <X11/XKBlib.h>
 
 static Display *g_dpy;
 static int g_screen;
@@ -167,6 +171,29 @@ int mb_x11_create_window(struct mb_nswindow *w) {
     if (g_wm_delete != None)
         XSetWMProtocols(g_dpy, xwin, &g_wm_delete, 1);
     XStoreName(g_dpy, xwin, w->title ? w->title : "MacBridge");
+    {
+        /* Real WM decorations/titlebar hints (DD3.4 a); Xvfb has no WM, so
+         * these hints are inspected but no decorations are expected there. */
+        XClassHint ch;
+        ch.res_name = (char *)"MacBridge";
+        ch.res_class = (char *)(w->is_panel ? "NSPanel" : "NSWindow");
+        XSetClassHint(g_dpy, xwin, &ch);
+        XSizeHints sh;
+        memset(&sh, 0, sizeof(sh));
+        sh.flags = PMinSize | PBaseSize;
+        sh.min_width = 1;
+        sh.min_height = 1;
+        sh.base_width = 1;
+        sh.base_height = 1;
+        XSetWMNormalHints(g_dpy, xwin, &sh);
+        Atom utf8 = XInternAtom(g_dpy, "UTF8_STRING", False);
+        Atom net_name = XInternAtom(g_dpy, "_NET_WM_NAME", False);
+        const char *title = w->title ? w->title : "MacBridge";
+        if (utf8 != None && net_name != None)
+            XChangeProperty(g_dpy, xwin, net_name, utf8, 8, PropModeReplace,
+                             (const unsigned char *)title,
+                             (int)strlen(title));
+    }
     w->xwin = (unsigned long)xwin;
     w->has_xwindow = 1;
     XFlush(g_dpy);
@@ -239,10 +266,121 @@ static void draw_view(struct mb_nsview *v, struct mb_nswindow *w, int win_h,
     if (!v || v->hidden) return;
     double ax = ox + v->frame.origin.x;
     double ay = oy + v->frame.origin.y;
-    if (v->is_textfield && v->text && v->text_len)
+    if (v->role == 6) {
+        int x = (int)(ax + 0.5);
+        int y = (int)(ay + 0.5);
+        int tw = (int)(v->frame.size.width + 0.5);
+        int th = (int)(v->frame.size.height + 0.5);
+        if (tw < 2) tw = 2;
+        if (th < 2) th = 2;
+        int ty = win_h - y - th;
+        XSetForeground(g_dpy, g_gc, g_black);
+        XDrawRectangle(g_dpy, (Window)w->xwin, g_gc, x, ty,
+                       (unsigned)tw, (unsigned)th);
+        double span = v->max_value - v->min_value;
+        double frac = span > 0.0 ? (v->double_value - v->min_value) / span : 0;
+        if (frac < 0.0) frac = 0.0;
+        if (frac > 1.0) frac = 1.0;
+        int fill = (int)((double)(tw - 4) * frac + 0.5);
+        if (fill > 0) XFillRectangle(g_dpy, (Window)w->xwin, g_gc,
+                                     x + 2, ty + 2, (unsigned)fill,
+                                     (unsigned)(th > 4 ? th - 4 : 1));
+        XSetForeground(g_dpy, g_gc, g_black);
+    } else if (v->text && v->text_len &&
+               (v->is_textfield || v->role == 2 || v->role == 4)) {
         draw_text(w, win_h, ax, ay, v->text, v->text_len);
+    }
     for (size_t i = 0; i < v->nsubviews; i++)
         draw_view(v->subviews[i], w, win_h, ax, ay);
+}
+
+static void blit_rgba(struct mb_nswindow *w, int width, int height);
+
+/* DD3.7 present hook: F's mb_cg_present(ctx) calls back into the AppKit
+ * backend to blit the RGBA8888 buffer into the window. */
+static void cg_present_window(void *user, CGContextRef ctx) {
+    struct mb_nswindow *w = (struct mb_nswindow *)user;
+    if (!w || !ctx || w->cg_width == 0 || w->cg_height == 0) return;
+    blit_rgba(w, (int)w->cg_width, (int)w->cg_height);
+}
+
+static const mb_cg_present_hook_t g_cg_present_hook = {
+    MB_CG_PRESENT_HOOK_ABI, 0, cg_present_window
+};
+
+static int guest_draw_rect(struct mb_nswindow *w, int width, int height) {
+    if (!w || !w->content_view) return 0;
+    const mb_appkit_objc_bridge_t *b = mb_appkit_get_objc_bridge();
+    if (!b || b->abi_version != MB_APPKIT_OBJC_BRIDGE_ABI ||
+        !b->respondsToSelector)
+        return 0;
+    void *vw = mb_appkit_objc_wrap_view(w->content_view);
+    if (!vw || !b->respondsToSelector(vw, "drawRect:")) return 0;
+    size_t stride = (size_t)width * 4;
+    size_t bytes = stride * (size_t)height;
+    uint8_t *pixels = (uint8_t *)realloc(w->cg_pixels, bytes ? bytes : 1);
+    if (!pixels) return 0;
+    w->cg_pixels = pixels;
+    w->cg_width = (size_t)width;
+    w->cg_height = (size_t)height;
+    /* White backdrop, matching the X11 clear; the guest drawRect paints
+     * over it through F's pointer-form CG context. */
+    memset(pixels, 0xFF, bytes);
+    /* The guest's -drawRect: takes NSRect in d0-d3; the nested engine call
+     * does not load FP registers, so publish the dirty rect in the guest FP
+     * snapshot that the host adapters read (DD3.7). */
+    mb_fp_snapshot_t *fp = mb_objc_fp_snapshot();
+    if (fp) {
+        fp->d[0] = 0.0;
+        fp->d[1] = 0.0;
+        fp->d[2] = (double)width;
+        fp->d[3] = (double)height;
+    }
+    CGContextRef ctx = CGContextCreateWithBitmap((size_t)width, (size_t)height,
+                                                  stride, pixels);
+    if (!ctx) return 0;
+    w->cg_context = (void *)ctx;
+    mb_appkit_set_current_cg_context((void *)ctx);
+    mb_cg_set_present_hook(&g_cg_present_hook, w);
+    mb_appkit_imp_result_t res;
+    memset(&res, 0, sizeof(res));
+    (void)mb_appkit_bridge_send_result(vw, "drawRect:", 0, 0,
+                                       MB_APPKIT_RET_VOID, &res);
+    (void)mb_cg_present(ctx);
+    mb_cg_set_present_hook(NULL, NULL);
+    mb_appkit_set_current_cg_context(NULL);
+    CGContextRelease(ctx);
+    w->cg_context = NULL;
+    return 1;
+}
+
+static void blit_rgba(struct mb_nswindow *w, int width, int height) {
+    if (!w || !w->cg_pixels || width < 1 || height < 1) return;
+    size_t n = (size_t)width * (size_t)height;
+    uint8_t *xbuf = (uint8_t *)calloc(n, 4);
+    if (!xbuf) return;
+    for (size_t i = 0; i < n; i++) {
+        uint8_t r = w->cg_pixels[i * 4 + 0];
+        uint8_t g = w->cg_pixels[i * 4 + 1];
+        uint8_t b = w->cg_pixels[i * 4 + 2];
+        xbuf[i * 4 + 0] = b;
+        xbuf[i * 4 + 1] = g;
+        xbuf[i * 4 + 2] = r;
+        xbuf[i * 4 + 3] = 0;
+    }
+    XImage *img = XCreateImage(g_dpy, DefaultVisual(g_dpy, g_screen),
+                               (unsigned)DefaultDepth(g_dpy, g_screen),
+                               ZPixmap, 0, (char *)xbuf, (unsigned)width,
+                               (unsigned)height, 32, 0);
+    if (!img) { free(xbuf); return; }
+    GC gc = XCreateGC(g_dpy, (Window)w->xwin, 0, NULL);
+    if (gc) {
+        XPutImage(g_dpy, (Window)w->xwin, gc, img, 0, 0, 0, 0,
+                  (unsigned)width, (unsigned)height);
+        XFreeGC(g_dpy, gc);
+    }
+    XDestroyImage(img);
+    w->cg_presented = 1;
 }
 
 void mb_x11_redraw_window(struct mb_nswindow *w) {
@@ -257,12 +395,224 @@ void mb_x11_redraw_window(struct mb_nswindow *w) {
     XFillRectangle(g_dpy, (Window)w->xwin, g_gc, 0, 0,
                    (unsigned)width, (unsigned)height);
     XSetForeground(g_dpy, g_gc, g_black);
-    if (w->content_view) draw_view(w->content_view, w, height, 0.0, 0.0);
+    if (guest_draw_rect(w, width, height)) {
+        /* The guest drawRect painted F CG pixels over the white backdrop;
+         * guest_draw_rect presented them through F's present hook.  The
+         * 5x7 X11 renderer then draws text/control subviews on top so
+         * Wave 1/2 TestApp/ObjCApp rendering stays. */
+    }
+    if (w->content_view)
+        draw_view(w->content_view, w, height, 0.0, 0.0);
     XFlush(g_dpy);
 }
 
 static struct mb_nswindow *window_for(Window xwin) {
     return mb_appkit_window_match_xwin((unsigned long)xwin);
+}
+
+/* ------------------------------------------------ DD3.4 a host-side test hooks
+ * The guest WM test cannot dereference Xlib-allocated child/property
+ * buffers (they live outside guest image/stack memory), so these hooks run
+ * the Xlib queries and event sends on the backend's own display and copy
+ * simple values/strings back into guest memory.  They are registered in the
+ * AppKit guest shim table (ns_object_stub.c); not part of mb_appkit.h. */
+static int test_find_client(Display *dpy, Window win, int depth,
+                            const char *title, Window *out) {
+    if (!win || depth > 8) return 0;
+    XClassHint hint;
+    memset(&hint, 0, sizeof(hint));
+    if (XGetClassHint(dpy, win, &hint)) {
+        int match = hint.res_class && strcmp(hint.res_class, "NSWindow") == 0;
+        if (hint.res_name) XFree(hint.res_name);
+        if (hint.res_class) XFree(hint.res_class);
+        if (match && title) {
+            char *name = NULL;
+            match = 0;
+            if (XFetchName(dpy, win, &name) && name) {
+                match = strcmp(name, title) == 0;
+                XFree(name);
+            }
+        }
+        if (match) { *out = win; return 1; }
+    }
+    Window root = 0, parent = 0;
+    Window *kids = NULL;
+    unsigned int n = 0;
+    if (!XQueryTree(dpy, win, &root, &parent, &kids, &n)) return 0;
+    int found = 0;
+    for (unsigned int i = 0; i < n && !found; i++) {
+        if (kids[i] == win) continue;
+        found = test_find_client(dpy, kids[i], depth + 1, title, out);
+    }
+    if (kids) XFree(kids);
+    return found;
+}
+
+int mb_x11_test_find_window(const char *title, unsigned long *xwin_out,
+                            int *reparented_out) {
+    if (xwin_out) *xwin_out = 0;
+    if (reparented_out) *reparented_out = 0;
+    if (!g_open || !g_dpy || !title || !title[0] || !xwin_out) return 0;
+    Window root = DefaultRootWindow(g_dpy);
+    Window found = 0;
+    if (!test_find_client(g_dpy, root, 0, title, &found) || !found)
+        return 0;
+    *xwin_out = (unsigned long)found;
+    if (reparented_out) {
+        Window r = 0, p = 0;
+        Window *kids = NULL;
+        unsigned int n = 0;
+        if (XQueryTree(g_dpy, found, &r, &p, &kids, &n)) {
+            if (p != 0 && p != root) *reparented_out = 1;
+            if (kids) XFree(kids);
+        }
+    }
+    return 1;
+}
+
+int mb_x11_test_window_name(unsigned long xwin, char *buf, unsigned long cap) {
+    if (buf && cap) buf[0] = '\0';
+    if (!g_open || !g_dpy || !buf || cap == 0) return 0;
+    char *name = NULL;
+    int ok = 0;
+    if (XFetchName(g_dpy, (Window)xwin, &name) && name) {
+        size_t n = strlen(name);
+        if (n >= cap) n = (size_t)cap - 1;
+        memcpy(buf, name, n);
+        buf[n] = '\0';
+        ok = 1;
+        XFree(name);
+    }
+    return ok;
+}
+
+int mb_x11_test_window_class(unsigned long xwin, char *name_buf,
+                             unsigned long name_cap, char *class_buf,
+                             unsigned long class_cap) {
+    if (name_buf && name_cap) name_buf[0] = '\0';
+    if (class_buf && class_cap) class_buf[0] = '\0';
+    if (!g_open || !g_dpy || !name_buf || !class_buf ||
+        name_cap == 0 || class_cap == 0)
+        return 0;
+    XClassHint hint;
+    memset(&hint, 0, sizeof(hint));
+    int ok = 0;
+    if (XGetClassHint(g_dpy, (Window)xwin, &hint)) {
+        if (hint.res_name && hint.res_class) {
+            size_t n1 = strlen(hint.res_name);
+            if (n1 >= name_cap) n1 = (size_t)name_cap - 1;
+            memcpy(name_buf, hint.res_name, n1);
+            name_buf[n1] = '\0';
+            size_t n2 = strlen(hint.res_class);
+            if (n2 >= class_cap) n2 = (size_t)class_cap - 1;
+            memcpy(class_buf, hint.res_class, n2);
+            class_buf[n2] = '\0';
+            ok = 1;
+        }
+        if (hint.res_name) XFree(hint.res_name);
+        if (hint.res_class) XFree(hint.res_class);
+    }
+    return ok;
+}
+
+int mb_x11_test_normal_hints(unsigned long xwin, long *flags, int *min_w,
+                             int *min_h, int *base_w, int *base_h) {
+    if (!g_open || !g_dpy) return 0;
+    XSizeHints sh;
+    memset(&sh, 0, sizeof(sh));
+    long supplied = 0;
+    if (!XGetWMNormalHints(g_dpy, (Window)xwin, &sh, &supplied)) return 0;
+    if (flags) *flags = sh.flags;
+    if (min_w) *min_w = sh.min_width;
+    if (min_h) *min_h = sh.min_height;
+    if (base_w) *base_w = sh.base_width;
+    if (base_h) *base_h = sh.base_height;
+    return 1;
+}
+
+int mb_x11_test_has_protocol(unsigned long xwin, const char *proto) {
+    if (!g_open || !g_dpy || !proto) return 0;
+    Atom want = XInternAtom(g_dpy, proto, False);
+    Atom *protos = NULL;
+    int nprotos = 0;
+    int found = 0;
+    if (XGetWMProtocols(g_dpy, (Window)xwin, &protos, &nprotos)) {
+        for (int i = 0; i < nprotos; i++)
+            if (protos[i] == want) found = 1;
+        if (protos) XFree(protos);
+    }
+    return found;
+}
+
+int mb_x11_test_net_wm_name(unsigned long xwin, char *buf,
+                            unsigned long cap) {
+    if (buf && cap) buf[0] = '\0';
+    if (!g_open || !g_dpy || !buf || cap == 0) return 0;
+    Atom prop = XInternAtom(g_dpy, "_NET_WM_NAME", False);
+    Atom utf8 = XInternAtom(g_dpy, "UTF8_STRING", False);
+    XTextProperty tp;
+    memset(&tp, 0, sizeof(tp));
+    int ok = 0;
+    if (XGetTextProperty(g_dpy, (Window)xwin, &tp, prop) && tp.value &&
+        tp.encoding == utf8 && tp.format == 8) {
+        size_t n = (size_t)tp.nitems;
+        if (n >= cap) n = (size_t)cap - 1;
+        memcpy(buf, tp.value, n);
+        buf[n] = '\0';
+        ok = 1;
+    }
+    if (tp.value) XFree(tp.value);
+    return ok;
+}
+
+int mb_x11_test_resize(unsigned long xwin, unsigned int width,
+                       unsigned int height) {
+    if (!g_open || !g_dpy) return 0;
+    if (width < 1) width = 1;
+    if (height < 1) height = 1;
+    XResizeWindow(g_dpy, (Window)xwin, width, height);
+    XSync(g_dpy, False);
+    return 1;
+}
+
+int mb_x11_test_send_delete(unsigned long xwin) {
+    if (!g_open || !g_dpy || g_wm_delete == None) return 0;
+    Atom wm_protocols = XInternAtom(g_dpy, "WM_PROTOCOLS", False);
+    XEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.xclient.type = ClientMessage;
+    ev.xclient.window = (Window)xwin;
+    ev.xclient.message_type = wm_protocols;
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = (long)g_wm_delete;
+    ev.xclient.send_event = True;
+    int ok = XSendEvent(g_dpy, (Window)xwin, False, NoEventMask, &ev) ? 1 : 0;
+    XFlush(g_dpy);
+    return ok;
+}
+
+int mb_x11_test_send_cmd_q(unsigned long xwin) {
+    if (!g_open || !g_dpy) return 0;
+    KeyCode kc = XKeysymToKeycode(g_dpy, XK_q);
+    if (!kc) return 0;
+    XEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.xkey.type = KeyPress;
+    ev.xkey.display = g_dpy;
+    ev.xkey.window = (Window)xwin;
+    ev.xkey.root = DefaultRootWindow(g_dpy);
+    ev.xkey.subwindow = None;
+    ev.xkey.time = CurrentTime;
+    ev.xkey.x = 5;
+    ev.xkey.y = 5;
+    ev.xkey.x_root = 5;
+    ev.xkey.y_root = 5;
+    ev.xkey.state = Mod4Mask;
+    ev.xkey.keycode = kc;
+    ev.xkey.same_screen = True;
+    int ok = XSendEvent(g_dpy, (Window)xwin, False, NoEventMask, &ev) ? 1 : 0;
+    XFlush(g_dpy);
+    return ok;
 }
 
 static unsigned long map_modifiers(unsigned int state) {
@@ -289,9 +639,73 @@ static int is_modifier_keysym(KeySym ks) {
     }
 }
 
+static unsigned short apple_keycode_for_keysym(KeySym ks, unsigned short fallback) {
+    switch (ks) {
+        case XK_a: case XK_A: return 0;
+        case XK_s: case XK_S: return 1;
+        case XK_d: case XK_D: return 2;
+        case XK_f: case XK_F: return 3;
+        case XK_h: case XK_H: return 4;
+        case XK_g: case XK_G: return 5;
+        case XK_z: case XK_Z: return 6;
+        case XK_x: case XK_X: return 7;
+        case XK_c: case XK_C: return 8;
+        case XK_v: case XK_V: return 9;
+        case XK_b: case XK_B: return 11;
+        case XK_q: case XK_Q: return MB_KEYCODE_Q;
+        case XK_w: case XK_W: return 13;
+        case XK_e: case XK_E: return 14;
+        case XK_r: case XK_R: return 15;
+        case XK_y: case XK_Y: return 16;
+        case XK_t: case XK_T: return 17;
+        case XK_1: case XK_exclam: return 18;
+        case XK_2: case XK_at: return 19;
+        case XK_3: case XK_numbersign: return 20;
+        case XK_4: case XK_dollar: return 21;
+        case XK_6: case XK_asciicircum: return 22;
+        case XK_5: case XK_percent: return 23;
+        case XK_equal: case XK_plus: return 24;
+        case XK_9: case XK_parenleft: return 25;
+        case XK_7: case XK_ampersand: return 26;
+        case XK_minus: case XK_underscore: return 27;
+        case XK_8: case XK_asterisk: return 28;
+        case XK_0: case XK_parenright: return 29;
+        case XK_bracketright: case XK_braceright: return 30;
+        case XK_o: case XK_O: return 31;
+        case XK_u: case XK_U: return 32;
+        case XK_bracketleft: case XK_braceleft: return 33;
+        case XK_i: case XK_I: return 34;
+        case XK_p: case XK_P: return 35;
+        case XK_Return: case XK_KP_Enter: return 36;
+        case XK_l: case XK_L: return 37;
+        case XK_j: case XK_J: return 38;
+        case XK_apostrophe: case XK_quotedbl: return 39;
+        case XK_k: case XK_K: return 40;
+        case XK_semicolon: case XK_colon: return 41;
+        case XK_backslash: case XK_bar: return 42;
+        case XK_comma: case XK_less: return 43;
+        case XK_slash: case XK_question: return 44;
+        case XK_n: case XK_N: return 45;
+        case XK_m: case XK_M: return 46;
+        case XK_period: case XK_greater: return 47;
+        case XK_Tab: return 48;
+        case XK_space: return 49;
+        case XK_grave: case XK_asciitilde: return 50;
+        case XK_BackSpace: case XK_Delete: return 51;
+        case XK_Escape: return 53;
+        case XK_Left: return 123;
+        case XK_Right: return 124;
+        case XK_Down: return 125;
+        case XK_Up: return 126;
+        default: return fallback;
+    }
+}
+
 static void handle_key(XKeyEvent *xev, int press) {
     char buf[16] = {0};
-    KeySym ks = NoSymbol;
+    KeySym ks = XkbKeycodeToKeysym(g_dpy, (KeyCode)xev->keycode, 0, 0);
+    if (ks == NoSymbol)
+        ks = XLookupKeysym(xev, 0);
     int n = XLookupString(xev, buf, (int)sizeof(buf) - 1, &ks, NULL);
     if (n < 0) n = 0;
     unsigned long flags = map_modifiers(xev->state);
@@ -303,7 +717,7 @@ static void handle_key(XKeyEvent *xev, int press) {
     ev.head.magic = MB_NS_MAGIC;
     ev.head.kind = MB_NS_KIND_EVENT;
     ev.flags = flags;
-    ev.keycode = is_q ? MB_KEYCODE_Q : (unsigned short)(xev->keycode & 0xffff);
+    ev.keycode = apple_keycode_for_keysym(ks, (unsigned short)(xev->keycode & 0xffff));
     if (n > 0) {
         size_t c = (size_t)n;
         if (c > sizeof(ev.chars) - 1) c = sizeof(ev.chars) - 1;
@@ -352,7 +766,12 @@ static void handle_motion(XMotionEvent *mev) {
     memset(&ev, 0, sizeof(ev));
     ev.head.magic = MB_NS_MAGIC;
     ev.head.kind = MB_NS_KIND_EVENT;
-    ev.type = NSEventTypeMouseMoved;
+    if (mev->state & Button1Mask)
+        ev.type = NSEventTypeLeftMouseDragged;
+    else if (mev->state & Button3Mask)
+        ev.type = NSEventTypeRightMouseDragged;
+    else
+        ev.type = NSEventTypeMouseMoved;
     ev.flags = map_modifiers(mev->state);
     ev.loc = NSMakePoint((double)mev->x, (double)(h - mev->y));
     mb_appkit_dispatch_event(&ev);

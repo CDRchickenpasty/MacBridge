@@ -51,6 +51,10 @@ Anchors checked against the A, B and C registration scripts:
   ARCHITECTURE before `## Design rules`, COMPATIBILITY appended at EOF,
   CHANGELOG before `## 0.3.5 (in development)`, and ROADMAP before
   `## Next work items`; no duplicate old D block is reinserted on reruns.
+- Wave 3 tests/run.sh block: a separate marker-checked insert before the
+  final summary echo (`# ---- agent D Wave 3 ObjC AppKit tests (X11 + Xvfb)`),
+  so it lands after main's existing T8 agent-d ObjC block; it starts its
+  own Xvfb and runs the Wave 3 guest tests with interpreter/JIT diffs.
 """
 import os
 import sys
@@ -163,6 +167,31 @@ def main():
     root = os.path.abspath(root if root is not None else ".")
     p = lambda *parts: os.path.join(root, *parts)
 
+    # 0. src/macho.c: add the stack-bounds setter used by the ObjC bridge
+    # re-entry adapter (ns_objc_bridge_returns.c saves and restores the
+    # suspended guest engine's stack bounds around a nested mb_a64_run).
+    replace_once(
+        p("src", "macho.c"),
+        "void mb_stack_bounds(uint64_t *lo, uint64_t *hi) {\n"
+        "    if (lo) *lo = g_stack_lo;\n"
+        "    if (hi) *hi = g_stack_hi;\n"
+        "}\n",
+        "void mb_stack_bounds(uint64_t *lo, uint64_t *hi) {\n"
+        "    if (lo) *lo = g_stack_lo;\n"
+        "    if (hi) *hi = g_stack_hi;\n"
+        "}\n"
+        "\n"
+        "/* Restore bounds saved before a nested mb_a64_run (agent D\n"
+        " * ObjC bridge re-entry): the suspended outer engine must keep\n"
+        " * accepting addresses on its own stack after the nested guest\n"
+        " * IMP returns. */\n"
+        "void mb_stack_set_bounds(uint64_t lo, uint64_t hi) {\n"
+        "    g_stack_lo = lo;\n"
+        "    g_stack_hi = hi;\n"
+        "}\n",
+        "macho.c mb_stack_set_bounds",
+    )
+
     # 1. Makefile: SRCS/HDRS, -lX11 and the subdirectory object rule.
     d_srcs = (
         "src/cf/cf_string.c src/cf/cf_array.c src/cf/cf_dictionary.c "
@@ -172,7 +201,8 @@ def main():
         "src/appkit/ns_event.c src/appkit/ns_object_stub.c "
         "src/appkit/x11_backend.c src/appkit/ns_objc_bridge.c "
         "src/appkit/ns_appkit_classes.c "
-        "src/appkit/ns_objc_bridge_returns.c src/app_bundle.c"
+        "src/appkit/ns_objc_bridge_returns.c "
+        "src/app_bundle.c"
     )
     d_hdrs = (
         "src/mb_cf.h src/mb_appkit.h src/mb_app_bundle.h "
@@ -237,7 +267,8 @@ def main():
         '"$HERE/src/appkit/ns_event.c" "$HERE/src/appkit/ns_object_stub.c" '
         '"$HERE/src/appkit/x11_backend.c" "$HERE/src/appkit/ns_objc_bridge.c" '
         '"$HERE/src/appkit/ns_appkit_classes.c" '
-        '"$HERE/src/appkit/ns_objc_bridge_returns.c" "$HERE/src/app_bundle.c"'
+        '"$HERE/src/appkit/ns_objc_bridge_returns.c" '
+        '"$HERE/src/app_bundle.c"'
     )
     def fix_run_sources(line):
         missing = [t for t in run_srcs.split() if t not in line]
@@ -488,6 +519,100 @@ def main():
         "tests/run.sh agent-d ObjC block",
     )
 
+    wave3_objc_block = """  # ---- agent D Wave 3 ObjC AppKit tests (X11 + Xvfb)
+  if [[ ${MB_APPKIT_TESTS:-0} == 1 && ${MB_OBJC_TESTS:-1} != 0 ]]; then
+    if ! is_x86_64; then
+      bad "agent-d Wave 3 ObjC tests require an x86_64 host"
+    elif ! command -v clang >/dev/null 2>&1 || ! command -v ld64.lld >/dev/null 2>&1; then
+      skip "agent-d Wave 3 ObjC tests (clang/ld64.lld not installed)"
+    else
+      started_xvfb=0
+      XVFB_PID=
+      if [[ -z ${DISPLAY:-} ]] || ! xdpyinfo >/dev/null 2>&1; then
+        if command -v Xvfb >/dev/null 2>&1; then
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >"$BUILD/xvfb-wave3.log" 2>&1 &
+          XVFB_PID=$!
+          started_xvfb=1
+          export DISPLAY=:99
+          for _ in $(seq 1 50); do
+            xdpyinfo >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+        fi
+      fi
+      if [[ -z ${DISPLAY:-} ]] || ! xdpyinfo >/dev/null 2>&1; then
+        bad "agent-d Wave 3 ObjC tests: X11 display unavailable (Xvfb guard)"
+      else
+        NIB_BUNDLE="$BUILD/agent-d/NibFixture.bundle"
+        NIB_NIB="$NIB_BUNDLE/Contents/Resources/DNibFixture.nib"
+        if [[ -f "$HERE/src/mb_keyed_archiver.h" ]]; then
+          if command -v python3 >/dev/null 2>&1 && \\
+             mkdir -p "$NIB_BUNDLE/Contents/Resources" && \\
+             python3 "$HERE/tests/programs/agent-d/gen_nib_fixture.py" \\
+               "$NIB_NIB"; then
+            ok "generate agent-d nib fixture (H keyed archive)"
+          else
+            bad "generate agent-d nib fixture (python3/plistlib)"
+          fi
+        fi
+        for t in agent-d-controls agent-d-menu agent-d-runloop \\
+                 agent-d-drawrect agent-d-nib agent-d-app-with-nib \\
+                 agent-d-delegate-full agent-d-wm; do
+          BIN_T="$FIX/agent-d/objc/$t"
+          if [[ ! -x "$BIN_T" ]]; then
+            bad "agent-d Wave 3 ObjC test missing: $BIN_T"
+            continue
+          fi
+          if [[ $t == agent-d-nib || $t == agent-d-app-with-nib ]]; then
+            out0=$(timeout 5 env MB_JIT=0 \\
+                     MB_D_NIB_FIXTURE="$NIB_NIB" \\
+                     MB_BUNDLE_PATH="$NIB_BUNDLE" \\
+                     "$BIN" "$BIN_T" 2>&1); rc0=$?
+            out1=$(timeout 5 env -u MB_NO_JIT MB_JIT=1 \\
+                     MB_D_NIB_FIXTURE="$NIB_NIB" \\
+                     MB_BUNDLE_PATH="$NIB_BUNDLE" \\
+                     "$BIN" "$BIN_T" 2>&1); rc1=$?
+          else
+            out0=$(timeout 5 env MB_JIT=0 "$BIN" "$BIN_T" 2>&1); rc0=$?
+            out1=$(timeout 5 env -u MB_NO_JIT MB_JIT=1 "$BIN" "$BIN_T" 2>&1); rc1=$?
+          fi
+          if [[ $rc0 == 0 && $out0 == *"OK $t"* ]]; then
+            ok "$t interpreter"
+          else
+            bad "$t interpreter (rc=$rc0): $out0"
+          fi
+          if [[ $rc1 == 0 && $out0 == "$out1" ]]; then
+            ok "JIT differential $t == interpreter"
+          else
+            bad "JIT differential $t: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
+          fi
+          if [[ $t == agent-d-wm && $rc0 == 0 ]]; then
+            trace_out=$(timeout 5 env MB_JIT=0 MB_APPKIT_TRACE=1 \\
+                          MB_APPKIT_AUTOTERMINATE_MS=1500 "$BIN" "$BIN_T" 2>&1)
+            if [[ $trace_out == *"terminate source=cmd-q"* ]]; then
+              ok "agent-d-wm Cmd-Q through X11 Q keycode/responder chain"
+            else
+              bad "agent-d-wm Cmd-Q trace missing: $trace_out"
+            fi
+          fi
+        done
+      fi
+      if [[ $started_xvfb == 1 ]]; then
+        kill "$XVFB_PID" 2>/dev/null || true
+        wait "$XVFB_PID" 2>/dev/null || true
+      fi
+    fi
+  fi
+
+"""
+    insert_once(
+        p("tests", "run.sh"),
+        "# ---- agent D Wave 3 ObjC AppKit tests (X11 + Xvfb)",
+        run_summary_anchor,
+        wave3_objc_block,
+        "tests/run.sh Wave 3 agent-d ObjC block",
+    )
+
     # 3. tests/programs.manifest: one deterministic O2 entry.
     ensure_manifest(
         p("tests", "programs.manifest"),
@@ -663,6 +788,14 @@ def main():
         "          bash tests/programs/agent-d/build-objc-tests.sh\n"
         "      - name: Build AppKit TestApp.app bundle\n",
         "ci.yml ObjCApp/ObjC test build step",
+    )
+    replace_once(
+        ci,
+        "          test \"$(grep -c 'PASS.*JIT differential' "
+        "clang-program-tests.log)\" -eq 107\n",
+        "          test \"$(grep -c 'PASS.*JIT differential' "
+        "clang-program-tests.log)\" -eq 115\n",
+        "ci.yml clang-arm64 JIT differential count 115",
     )
 
     # 7. Package-build workflows need libX11 because the Makefile links -lX11.
@@ -881,6 +1014,101 @@ def main():
         "## 0.3.5 (in development)\n",
         changelog_objc_block,
         "CHANGELOG.md agent D ObjC Cocoa entry",
+    )
+
+    # 8b. Wave 3 docs blocks (marker-checked; no duplicate on reruns).
+    arch_wave3_block = (
+        "## Wave 3 AppKit controls, nib loader and run-loop wiring (agent D)\n"
+        "\n"
+        "`src/appkit/ns_wave3_controls.c` implements NSControl/NSButton,\n"
+        "editable NSTextField + NSTextFieldDelegate, NSTextView, NSAlert\n"
+        "(transient titled modal window), NSWindowController, NSPanel,\n"
+        "NSScrollView, NSProgressIndicator, NSTabView/NSTabViewItem and in-app\n"
+        "NSMenu/NSMenuItem.  `src/appkit/ns_nib_loader.c` consumes agent H's\n"
+        "published `mb_keyed_archiver.h` contract when its header is present\n"
+        "(`__has_include`): `mb_fio_keyed_archive_available()`/availability,\n"
+        "the new `mb_fio_keyed_unarchive_top(bytes, len, &keys, &objects,\n"
+        "&count, &errp)` top-level API and `mb_fio_keyed_free_top()`.  It walks\n"
+        "the decoded Foundation graph without reparsing `$objects`, builds D\n"
+        "AppKit objects (window/panel/view/controls, menus, alert, window\n"
+        "controller, tab view item) through the existing wrapper caches, wires\n"
+        "NSNib outlet/control connectors after the object pass, returns the\n"
+        "top-level `NSArray` (connectors omitted) and passes unknown class\n"
+        "dictionaries through; an unknown connector selector is an explicit\n"
+        "error.  Without H's header the old weak contract stays compiled so\n"
+        "`mb_appkit_nib_available()` is 0 on main 054dec2 and the nib tests\n"
+        "remain H-attributed.  `tests/programs/agent-d/gen_nib_fixture.py`\n"
+        "writes the bplist00 fixture (`$top` window/field/button/menu + four\n"
+        "NSNibOutletConnector entries, class dicts without `initWithCoder:`,\n"
+        "NSValue rects and NSArray subviews/items); the Wave 3 test block\n"
+        "generates it under `build/agent-d/NibFixture.bundle/Contents/Resources`\n"
+        "and points the two nib tests at it (path and bundle lookup).\n"
+        "`src/appkit/x11_backend.c` sets real WM hints (WM_NAME, _NET_WM_NAME\n"
+        "UTF8_STRING, WM_CLASS, WM_NORMAL_HINTS, WM_PROTOCOLS/WM_DELETE_WINDOW),\n"
+        "maps Xkb keycodes to Apple keycodes (Q/Q -> 12 + meta Cmd-Q via the\n"
+        "responder chain), dispatches guest NSView subclass drawRect: to F's\n"
+        "pointer-form CG context (dirty rect in the guest FP snapshot) and keeps\n"
+        "the 5x7 text renderer over the CG blit.  `src/cf/cf_runloop_dispatch.c`\n"
+        "ties E's mb_dispatch_main_queue_pump() into one CFRunLoop/X11/native\n"
+        "timer main loop via mb_appkit_runloop_pump(wait_ms); no worker thread.\n"
+        "Guest subclasses unwrap through the AppKit superclass chain; headers\n"
+        "reserve one opaque wrapper slot on NSResponder and direct NSObject\n"
+        "AppKit classes.  No X11 menu bar, Auto Layout/CoreAnimation, rich text\n"
+        "or full nib/storyboard decoding is claimed; see\n"
+        "tests/programs/agent-d/WAVE3_APPKIT_DESIGN.md.\n"
+        "\n"
+    )
+    insert_once(
+        p("ARCHITECTURE.md"),
+        "## Wave 3 AppKit controls, nib loader and run-loop wiring (agent D)",
+        "## Design rules\n",
+        arch_wave3_block,
+        "ARCHITECTURE.md Wave 3 agent D section",
+    )
+    compat_wave3_block = (
+        "## AppKit Wave 3 controls, menus, nib loader and run loop (agent D)\n"
+        "\n"
+        "| Feature | Status | Notes |\n"
+        "|---|---|---|\n"
+        "| NSControl / NSButton / NSTextField delegate / NSTextView | implemented | target/action click, controlTextDidChange:, plain-text string/editable |\n"
+        "| NSAlert / NSWindowController / NSPanel | implemented | transient modal window + one X11 pump; nib-name init guarded by H; floating flag |\n"
+        "| NSScrollView / NSProgressIndicator / NSTabView(+Item) | implemented | documentView + vertical flag; determinate/indeterminate; add/select/count |\n"
+        "| NSMenu / NSMenuItem (in-app) | implemented | title/items/action/enabled/submenu; no X11/global menu bar |\n"
+        "| Nib loader (`mb_appkit_nib_available`, `mb_nib_load_named/path`) | implemented with H Wave 3, attributed on main 054dec2 | H `mb_fio_keyed_unarchive_top`/`mb_fio_keyed_free_top` graph walk; builds NSWindow/NSPanel/views/controls/NSMenu/NSMenuItem/NSAlert/NSWindowController/NSTabViewItem, wires NSNib outlet/control connectors; generated bplist00 fixture; unknown class dicts pass through, unknown connector selector errors |\n"
+        "| Real X11 WM hints + Q keycode/Cmd-Q + WM_DELETE + resize | implemented | WM_CLASS/WM_NORMAL_HINTS/WM_PROTOCOLS/_NET_WM_NAME; Xvfb hints checked, real-WM decorations attributed |\n"
+        "| ObjC guest NSView subclass drawRect → F pointer-form CG | implemented | content view drawRect over white backdrop; dirty rect in FP snapshot; 5x7 text over blit; no by-value CG shims |\n"
+        "| Run-loop pump (`mb_appkit_runloop_pump`) | implemented | E main-queue pump + CFRunLoopRunInMode + X11 fd/timers on the main thread |\n"
+        "| X11 menu bar / Auto Layout / CoreAnimation / rich text / full nib decoding | missing | deferred; not claimed |\n"
+        "\n"
+    )
+    append_once(
+        p("COMPATIBILITY.md"),
+        "## AppKit Wave 3 controls, menus, nib loader and run loop (agent D)",
+        compat_wave3_block,
+        "COMPATIBILITY.md Wave 3 agent D table",
+    )
+    changelog_wave3_block = (
+        "- appkit-wave3 (agent D): NSControl/NSButton, editable NSTextField\n"
+        "  delegate, NSTextView, NSAlert, NSWindowController, NSPanel,\n"
+        "  NSScrollView, NSProgressIndicator, NSTabView, in-app NSMenu/NSMenuItem,\n"
+        "  nib loader against H's published `mb_keyed_archiver.h` contract\n"
+        "  (`mb_fio_keyed_unarchive_top`/`mb_fio_keyed_free_top`, graph walk,\n"
+        "  AppKit object build and NSNib connector wiring; H-attributed when\n"
+        "  H's header is absent), generated bplist00 nib fixture, real X11 WM\n"
+        "  hints + Xkb/Apple keycode Cmd-Q + WM_DELETE/resize, NSView subclass\n"
+        "  drawRect → F pointer-form CG with 5x7 text over the blit, and\n"
+        "  main-thread run-loop pump (E main queue + CFRunLoop + X11 fd).\n"
+        "  Guest subclass superclass unwrapping and nested-callback stack-bounds\n"
+        "  restore (`macho.c` setter request).  Details:\n"
+        "  `tests/programs/agent-d/WAVE3_APPKIT_DESIGN.md`.\n"
+        "\n"
+    )
+    insert_once(
+        p("CHANGELOG.md"),
+        "- appkit-wave3 (agent D):",
+        "## 0.3.5 (in development)\n",
+        changelog_wave3_block,
+        "CHANGELOG.md Wave 3 agent D entry",
     )
 
     # No darwin_syscall.c edit: no g_sysmap keys added by agent D (disjoint
