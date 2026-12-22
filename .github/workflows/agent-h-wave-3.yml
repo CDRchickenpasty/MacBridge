@@ -75,13 +75,17 @@ jobs:
         run: |
           echo "== agent-h failures =="
           grep -n -E 'FAIL|dbg|interp tail|jit tail|mb-loader|fault|error' \
-            build/agent-h.log | head -80 || true
+            build/agent-h.log | head -40 || true
+          echo "== final summary =="
+          grep '^RESULT ' build/agent-h.log || true
+          grep -E '^(interp|jit) tail:|dbg ' build/agent-h.log || true
           echo "== keyed-archive trace =="
           if grep -q '^RESULT agent-h-keyed-archive FAIL' build/agent-h.log &&
              [ -x tests/fixtures/agent-h/agent-h-keyed-archive ]; then
             env -u MB_JIT MB_JIT=0 MB_OBJC_DEBUG=1 \
               build/mb-loader tests/fixtures/agent-h/agent-h-keyed-archive \
-              2>&1 | tail -8 || true
+              > /tmp/ka.log 2>&1 || true
+            grep -E 'encfail|dec |dbg |FAIL |OK |mb-loader' /tmp/ka.log || true
           fi
           echo "== keyed-unarchive-data trace (jit) =="
           if grep -q '^RESULT agent-h-keyed-unarchive-data FAIL' \
@@ -89,18 +93,15 @@ jobs:
              [ -x tests/fixtures/agent-h/agent-h-keyed-unarchive-data ]; then
             env -u MB_NO_JIT MB_JIT=1 MB_OBJC_DEBUG=1 \
               build/mb-loader tests/fixtures/agent-h/agent-h-keyed-unarchive-data \
-              2>&1 | tail -12 || true
+              2>&1 | tail -8 || true
           fi
           echo "== processinfo trace =="
           if grep -q '^RESULT agent-h-processinfo FAIL' build/agent-h.log &&
              [ -x tests/fixtures/agent-h/agent-h-processinfo ]; then
             env -u MB_JIT MB_JIT=0 MB_OBJC_DEBUG=1 MB_AGENT_H_ENV=1 \
               build/mb-loader tests/fixtures/agent-h/agent-h-processinfo \
-              2>&1 | tail -12 || true
+              2>&1 | tail -8 || true
           fi
-          echo "== final summary =="
-          grep '^RESULT ' build/agent-h.log || true
-          grep -E '^(interp|jit) tail:|dbg ' build/agent-h.log || true
           echo "== end agent-h =="
       - name: Registration idempotency on plain main 054dec2
         run: |

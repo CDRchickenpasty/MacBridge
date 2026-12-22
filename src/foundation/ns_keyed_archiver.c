@@ -1000,7 +1000,8 @@ typedef struct {
 static mb_class_t *g_archiver_cls;
 
 static void enc_fail(enc_state_t *s, const char *why) {
-    (void)why;
+    if (getenv("MB_OBJC_DEBUG") && why)
+        fprintf(stderr, "encfail: %s\n", why);
     if (s) s->failed = 1;
 }
 
