@@ -182,7 +182,7 @@ int main(void) {
                               '0' + (v_null != 0), '0' + (v_arr != 0),
                               '0' + (v_dict != 0), '0' + (v_rect != 0),
                               '0' + (v_ix != 0), '0' + (v_model != 0),
-                              '0' + (v_link != 0), '\n', 0 });
+                              '0' + (v_link != 0), 0 });
             mb_puts(" mutable=");
             mb_puts((char[]){ '0' + (int)(mutable_ok != 0), 0 });
             mb_puts(" bad=");

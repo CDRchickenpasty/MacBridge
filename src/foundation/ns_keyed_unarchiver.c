@@ -64,9 +64,12 @@ static struct {
     int used;
 } g_classmap[DEC_MAX_CLASSMAP];
 
-static void dec_fail(dec_state_t *s) {
+static void dec_fail_line(dec_state_t *s, int line) {
+    if (getenv("MB_OBJC_DEBUG"))
+        fprintf(stderr, "decfail line %d\n", line);
     if (s) s->failed = 1;
 }
+#define dec_fail(s) dec_fail_line((s), __LINE__)
 
 static dec_state_t *dec_state_of(void *obj, int create) {
     if (!obj) return NULL;
