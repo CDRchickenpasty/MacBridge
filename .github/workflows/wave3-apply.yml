@@ -27,6 +27,7 @@ jobs:
           for i in $(seq 1 50); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 0.1; done
           xdpyinfo -display :99 >/dev/null
       - name: Apply Wave 3 registration A C B D F H
+        if: ${{ false }}
         run: |
           set -euo pipefail
           : > wave3-registration.log

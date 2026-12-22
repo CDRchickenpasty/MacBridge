@@ -611,6 +611,11 @@ static int abi_cg_add_curve_to_point(mb_shim_abi_v_t *abi) {
 
 static int abi_cg_draw_image(mb_shim_abi_v_t *abi) {
     CGContextRef ctx = (CGContextRef)(uintptr_t)abi->x[0];
+    if (abi->x[1] == 0) {
+        /* Pointer form with NULL rect (F draws at the image size). */
+        CGContextDrawImage(ctx, NULL, (CGImageRef)(uintptr_t)abi->x[2]);
+        return 1;
+    }
     if (abi_guest_doubles(abi->x[1], 4)) {
         /* Pointer form: (ctx, &rect, image). */
         CGContextDrawImage(ctx, (const CGRect *)(uintptr_t)abi->x[1],
@@ -1432,8 +1437,6 @@ int mb_shim_call(void *fn, const uint64_t args[6], uint64_t *ret) {
     if (mb_cf_shim_call(fn, args, ret)) return 1;
     if (mb_appkit_shim_call(fn, args, ret)) return 1;
     if (mb_xpc_shim_call(fn, args, ret)) return 1;
-    if (mb_cf_shim_call(fn, args, ret)) return 1;
-    if (mb_appkit_shim_call(fn, args, ret)) return 1;
     if (mb_cg_shim_call(fn, args, ret)) return 1;
     if (mb_ct_shim_call(fn, args, ret)) return 1;
     if (t_abi_pending) {
