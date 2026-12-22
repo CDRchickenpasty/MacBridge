@@ -83,8 +83,47 @@ void mb_fio_keyed_free_top(void **keys, void **objects, size_t count);
 void *mb_h_io_keyed_register_archiver(void);
 void *mb_h_io_keyed_register_unarchiver(void);
 
-/* Shared bplist00/keyed graph helpers used by ns_keyed_archiver.c,
- * ns_keyed_unarchiver.c and (for null/UID) ns_plist.c. */
+/* Raw bplist00 object tree shared by the keyed archiver/unarchiver and
+ * ns_plist.c.  BN_DATE d is NSDate epoch seconds (Unix), i.e. the bplist
+ * CFAbsoluteTime plus 978307200 (the writer subtracts it again). */
+enum {
+    MB_BN_NULL = 0, MB_BN_BOOL, MB_BN_INT, MB_BN_REAL, MB_BN_DATE,
+    MB_BN_DATA, MB_BN_STRING, MB_BN_ARRAY, MB_BN_SET, MB_BN_DICT,
+    MB_BN_UID
+};
+
+typedef struct mb_h_io_bnode {
+    int kind;
+    int is_bool;
+    int64_t i;
+    double d;
+    uint64_t uid;
+    uint8_t *bytes;   /* owned malloc for STRING (UTF-8) / DATA */
+    size_t len;
+    struct mb_h_io_bnode **items;  /* ARRAY / SET children */
+    size_t count;
+    struct mb_h_io_bnode **keys;   /* DICT keys / values */
+    struct mb_h_io_bnode **vals;
+    size_t nkeys;
+} mb_h_io_bnode_t;
+
+int mb_h_io_bplist_parse_tree(const uint8_t *bytes, size_t len,
+                              mb_h_io_bnode_t **out_root, void **errp);
+void mb_h_io_bplist_tree_free(mb_h_io_bnode_t *node);
+void *mb_h_io_bplist_parse_foundation(const uint8_t *bytes, size_t len,
+                                      void **errp);
+mb_h_io_bnode_t *mb_h_io_bnode_new(int kind);
+mb_h_io_bnode_t *mb_h_io_bnode_dict_get(const mb_h_io_bnode_t *dict,
+                                        const char *key);
+void mb_h_io_bnode_dict_add(mb_h_io_bnode_t *dict, mb_h_io_bnode_t *key,
+                            mb_h_io_bnode_t *val);
+void *mb_h_io_bnode_to_foundation(const mb_h_io_bnode_t *node, int depth);
+
+/* Guest ARM64 callback re-entry (full x0..x3, captures x0). */
+int mb_h_io_guest_call(uint64_t fn, uint64_t x0, uint64_t x1, uint64_t x2,
+                       uint64_t x3, uint64_t *ret_out);
+
+/* Shared archive encode helpers. */
 int mb_h_io_keyed_is_archive_bytes(const uint8_t *bytes, size_t len);
 void *mb_h_io_keyed_unarchive_root(const uint8_t *bytes, size_t len,
                                    void **errp);

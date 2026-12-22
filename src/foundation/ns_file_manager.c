@@ -23,6 +23,7 @@
 #include "../objc_internal.h"
 #define MB_FOUNDATION_IO_IMPL
 #include "../mb_foundation_io.h"
+#include "../mb_keyed_archiver.h"
 
 typedef uint64_t u64;
 #define U(x) ((u64)(uintptr_t)(x))
@@ -998,6 +999,34 @@ void mb_foundation_io_init(void) {
     (void)mb_h_io_register_bundle();
     (void)mb_h_io_register_date();
     (void)mb_h_io_register_regex();
+    /* Wave 3 classes (DH3.1..DH3.7). */
+    (void)mb_h_io_keyed_register_archiver();
+    (void)mb_h_io_keyed_register_unarchiver();
+    (void)mb_h_io_register_value();
+    (void)mb_h_io_register_index_set();
+    (void)mb_h_io_register_locale();
+    (void)mb_h_io_register_timezone();
+    (void)mb_h_io_register_date_components();
+    (void)mb_h_io_register_calendar();
+    (void)mb_h_io_register_date_formatter();
+    (void)mb_h_io_register_number_formatter();
+    (void)mb_h_io_register_process_info();
+    (void)mb_h_io_register_file_handle();
+    (void)mb_h_io_register_timer();
+    mb_h_io_register_nsrunloop_additions();
+    (void)mb_h_io_register_url_request();
+    (void)mb_h_io_register_mutable_url_request();
+    (void)mb_h_io_register_url_response();
+    (void)mb_h_io_register_http_url_response();
+    (void)mb_h_io_register_url_session_task();
+    (void)mb_h_io_register_url_session();
+}
+
+void mb_h_io_add_methods(void *cls, int is_meta, const void *methods) {
+    if (!cls || !methods) return;
+    mb_objc_runtime_init();
+    mb_objc_host_add_methods((mb_class_t *)cls, is_meta,
+                             (const mb_host_method_t *)methods);
 }
 
 void *mb_foundation_io_class_named(const char *name) {
@@ -1015,6 +1044,28 @@ void *mb_foundation_io_class_named(const char *name) {
     if (strcmp(name, "NSRegularExpression") == 0)
         return NSRegularExpression_class();
     if (strcmp(name, "NSNull") == 0) return NSNull_class();
+    /* Wave 3 classes. */
+    if (strcmp(name, "NSKeyedArchiver") == 0) return NSKeyedArchiver_class();
+    if (strcmp(name, "NSKeyedUnarchiver") == 0) return NSKeyedUnarchiver_class();
+    if (strcmp(name, "NSValue") == 0) return NSValue_class();
+    if (strcmp(name, "NSIndexSet") == 0) return NSIndexSet_class();
+    if (strcmp(name, "NSDateFormatter") == 0) return NSDateFormatter_class();
+    if (strcmp(name, "NSNumberFormatter") == 0) return NSNumberFormatter_class();
+    if (strcmp(name, "NSLocale") == 0) return NSLocale_class();
+    if (strcmp(name, "NSTimeZone") == 0) return NSTimeZone_class();
+    if (strcmp(name, "NSCalendar") == 0) return NSCalendar_class();
+    if (strcmp(name, "NSDateComponents") == 0) return NSDateComponents_class();
+    if (strcmp(name, "NSProcessInfo") == 0) return NSProcessInfo_class();
+    if (strcmp(name, "NSFileHandle") == 0) return NSFileHandle_class();
+    if (strcmp(name, "NSTimer") == 0) return NSTimer_class();
+    if (strcmp(name, "NSURLRequest") == 0) return NSURLRequest_class();
+    if (strcmp(name, "NSMutableURLRequest") == 0)
+        return NSMutableURLRequest_class();
+    if (strcmp(name, "NSURLResponse") == 0) return NSURLResponse_class();
+    if (strcmp(name, "NSHTTPURLResponse") == 0)
+        return NSHTTPURLResponse_class();
+    if (strcmp(name, "NSURLSession") == 0) return NSURLSession_class();
+    if (strcmp(name, "NSURLSessionTask") == 0) return NSURLSessionTask_class();
     return NULL;
 }
 
@@ -1049,6 +1100,10 @@ void *mb_foundation_io_lookup_symbol(const char *name) {
         IO_SYM("_mb_fio_format_date_utc", mb_fio_format_date_utc),
         IO_SYM("_mb_fio_parse_date_iso8601", mb_fio_parse_date_iso8601),
         IO_SYM("_mb_fio_regex_count", mb_fio_regex_count),
+        IO_SYM("_mb_fio_keyed_archive_available",
+               mb_fio_keyed_archive_available),
+        IO_SYM("_mb_fio_keyed_unarchive_top", mb_fio_keyed_unarchive_top),
+        IO_SYM("_mb_fio_keyed_free_top", mb_fio_keyed_free_top),
         IO_SYM("_mb_foundation_io_class_named", mb_foundation_io_class_named),
         IO_SYM("_mb_foundation_io_init", mb_foundation_io_init),
         {NULL, NULL}

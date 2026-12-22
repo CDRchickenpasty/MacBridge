@@ -377,6 +377,11 @@ int mb_h_io_is_nsnull(void *obj);
 void *mb_h_io_nsnull(void);
 void *mb_h_io_plist_parse_bytes(const uint8_t *bytes, size_t len,
                                 uint64_t *format_out, void **errp);
+/* H-owned bplist00 reader shared with the keyed archiver (preserves
+ * UID as NSNumber and null as NSNull; implemented in
+ * ns_keyed_archiver.c). */
+void *mb_h_io_bplist_parse_foundation(const uint8_t *bytes, size_t len,
+                                      void **errp);
 int mb_h_io_plist_emit_bytes(void *plist, uint64_t format, uint64_t options,
                              uint8_t **out, size_t *len, void **errp);
 void *mb_h_io_json_parse_bytes(const uint8_t *bytes, size_t len, void **errp);
@@ -421,6 +426,23 @@ int mb_h_io_is_indexset(void *obj);
 int mb_h_io_indexset_ranges(void *obj, const uint64_t **ranges,
                             size_t *count);
 void *mb_h_io_indexset_new(const uint64_t *ranges, size_t count);
+
+/* Wave 3 civil-date, locale and timezone helpers shared by formatters
+ * and NSCalendar (ns_calendar.c / ns_locale.c / ns_timezone.c). */
+int64_t mb_h_io_days_from_civil(int y, unsigned m, unsigned d);
+void mb_h_io_civil_from_days(int64_t days, int *y, unsigned *m, unsigned *d);
+int mb_h_io_days_in_month(int y, unsigned m);
+int mb_h_io_weekday_from_days(int64_t days);
+void *mb_h_io_locale_with_identifier(const char *identifier);
+const char *mb_h_io_locale_decimal_separator(void *locale);
+const char *mb_h_io_locale_grouping_separator(void *locale);
+int mb_h_io_timezone_offset(void *tz, long *offset_out);
+
+/* Add selectors to an existing host class through the ns_file_manager.c
+ * wrapper (keeps the private objc_internal.h host-class path isolated);
+ * schedule an NSTimer on the current run loop's default mode. */
+void mb_h_io_add_methods(void *cls, int is_meta, const void *methods);
+int mb_h_io_timer_schedule(void *timer);
 #endif
 
 #ifdef __cplusplus

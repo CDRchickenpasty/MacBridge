@@ -496,6 +496,8 @@ typedef struct {
     char *err;
     size_t errlen;
     int failed;
+    int pretty;
+    int sorted;
     void *anc[JSON_MAX_DEPTH];
 } jemit_t;
 
@@ -533,6 +535,28 @@ static void je_string(jemit_t *e, const char *s, size_t len) {
         }
     }
     jbuf_putc(e->b, '"');
+}
+
+static void je_indent(jemit_t *e, int depth) {
+    if (!e->pretty) return;
+    jbuf_putc(e->b, '\n');
+    for (int i = 0; i < depth * 2; i++) jbuf_putc(e->b, ' ');
+}
+
+typedef struct {
+    const char *s;
+    size_t len;
+    size_t idx;
+} jkey_t;
+
+static int jkey_cmp(const void *a, const void *b) {
+    const jkey_t *x = (const jkey_t *)a, *y = (const jkey_t *)b;
+    size_t n = x->len < y->len ? x->len : y->len;
+    int c = n ? memcmp(x->s, y->s, n) : 0;
+    if (c != 0) return c;
+    if (x->len < y->len) return -1;
+    if (x->len > y->len) return 1;
+    return 0;
 }
 
 static int json_emit_value(jemit_t *e, void *obj, int depth) {
@@ -598,10 +622,13 @@ static int json_emit_value(jemit_t *e, void *obj, int depth) {
         }
         jbuf_putc(e->b, '[');
         for (size_t i = 0; i < count; i++) {
-            if (i) jbuf_putc(e->b, ',');
+            if (e->pretty) je_indent(e, depth + 1);
+            else if (i) jbuf_putc(e->b, ',');
             if (json_emit_value(e, items ? items[i] : NULL, depth + 1) != 0)
                 return -1;
+            if (e->pretty && i + 1 < count) jbuf_putc(e->b, ',');
         }
+        if (e->pretty && count) je_indent(e, depth);
         jbuf_putc(e->b, ']');
         return e->b->failed ? -1 : 0;
     }
@@ -612,26 +639,60 @@ static int json_emit_value(jemit_t *e, void *obj, int depth) {
             je_fail(e, "invalid NSDictionary");
             return -1;
         }
+        jkey_t *ord = NULL;
+        if (e->sorted && count) {
+            ord = (jkey_t *)calloc(count, sizeof(*ord));
+            if (!ord) { je_fail(e, "out of memory"); return -1; }
+            for (size_t i = 0; i < count; i++) {
+                void *k = keys ? keys[i] : NULL;
+                if (!k || !mb_nsstring_is_obj(k)) {
+                    free(ord);
+                    je_fail(e, "JSON dictionary key is not a string");
+                    return -1;
+                }
+                size_t kl = 0;
+                const char *ks = mb_h_io_nsstring_cstr(k, &kl);
+                if (!ks || !mb_h_io_utf8_validate((const uint8_t *)ks, kl)) {
+                    free(ord);
+                    je_fail(e, "invalid JSON dictionary key");
+                    return -1;
+                }
+                ord[i].s = ks;
+                ord[i].len = kl;
+                ord[i].idx = i;
+            }
+            qsort(ord, count, sizeof(*ord), jkey_cmp);
+        }
         jbuf_putc(e->b, '{');
-        for (size_t i = 0; i < count; i++) {
+        for (size_t j = 0; j < count; j++) {
+            size_t i = ord ? ord[j].idx : j;
             void *k = keys ? keys[i] : NULL;
             if (!k || !mb_nsstring_is_obj(k)) {
+                free(ord);
                 je_fail(e, "JSON dictionary key is not a string");
                 return -1;
             }
             size_t klen = 0;
             const char *ks = mb_h_io_nsstring_cstr(k, &klen);
             if (!ks || !mb_h_io_utf8_validate((const uint8_t *)ks, klen)) {
+                free(ord);
                 je_fail(e, "invalid JSON dictionary key");
                 return -1;
             }
-            if (i) jbuf_putc(e->b, ',');
+            if (e->pretty) je_indent(e, depth + 1);
+            else if (j) jbuf_putc(e->b, ',');
             je_string(e, ks, klen);
-            jbuf_putc(e->b, ':');
-            if (json_emit_value(e, vals ? vals[i] : NULL, depth + 1) != 0)
+            if (e->pretty) jbuf_put_cstr(e->b, " : ");
+            else jbuf_putc(e->b, ':');
+            if (json_emit_value(e, vals ? vals[i] : NULL, depth + 1) != 0) {
+                free(ord);
                 return -1;
+            }
+            if (e->pretty && j + 1 < count) jbuf_putc(e->b, ',');
         }
+        if (e->pretty && count) je_indent(e, depth);
         jbuf_putc(e->b, '}');
+        free(ord);
         return e->b->failed ? -1 : 0;
     }
     je_fail(e, "unsupported JSON object type");
@@ -640,8 +701,82 @@ static int json_emit_value(jemit_t *e, void *obj, int depth) {
 
 /* ------------------------------------------------------------ internals */
 
-void *mb_h_io_json_parse_bytes(const uint8_t *bytes, size_t len, void **errp) {
+static void *json_make_mutable(void *obj, int containers, int leaves,
+                              int depth) {
+    if (!obj || depth > JSON_MAX_DEPTH) return obj;
+    if (mb_nsstring_is_obj(obj)) {
+        if (!leaves) return obj;
+        void *mc = (void *)mb_foundation_nsmutablestring_class();
+        if (!mc) return obj;
+        void *ms = (void *)(uintptr_t)mb_h_io_call_class(
+            mc, "stringWithString:", U(obj), 0, 0, 0);
+        return ms ? ms : obj;
+    }
+    if (mb_nsarray_is_obj(obj)) {
+        void **items = NULL;
+        size_t n = 0;
+        if (!mb_h_io_array_get(obj, &items, &n)) return obj;
+        if (!containers) {
+            const void **out = n ? (const void **)calloc(n, sizeof(void *)) : NULL;
+            if (n && !out) return obj;
+            for (size_t i = 0; i < n; i++)
+                out[i] = json_make_mutable(items ? items[i] : NULL, 0, leaves,
+                                           depth + 1);
+            void *arr = mb_h_io_array(out, n);
+            free((void *)out);
+            return arr ? arr : obj;
+        }
+        void *ma = mb_h_io_mutable_array_new();
+        if (!ma) return obj;
+        objc_autorelease(ma);
+        for (size_t i = 0; i < n; i++) {
+            void *it = json_make_mutable(items ? items[i] : NULL, containers,
+                                         leaves, depth + 1);
+            if (it) mb_h_io_call_instance(ma, "addObject:", U(it), 0, 0, 0);
+        }
+        return ma;
+    }
+    if (mb_nsdictionary_is_obj(obj)) {
+        void **keys = NULL, **vals = NULL;
+        size_t n = 0;
+        if (!mb_h_io_dict_get(obj, &keys, &vals, &n)) return obj;
+        if (!containers) {
+            const void **ok = n ? (const void **)calloc(n, sizeof(void *)) : NULL;
+            const void **ov = n ? (const void **)calloc(n, sizeof(void *)) : NULL;
+            if (n && (!ok || !ov)) { free((void *)ok); free((void *)ov); return obj; }
+            for (size_t i = 0; i < n; i++) {
+                ok[i] = keys ? keys[i] : NULL;
+                ov[i] = json_make_mutable(vals ? vals[i] : NULL, 0, leaves,
+                                          depth + 1);
+            }
+            void *d = mb_h_io_dictionary(ok, ov, n);
+            free((void *)ok);
+            free((void *)ov);
+            return d ? d : obj;
+        }
+        void *md = mb_h_io_mutable_dict_new();
+        if (!md) return obj;
+        objc_autorelease(md);
+        for (size_t i = 0; i < n; i++) {
+            void *k = keys ? keys[i] : NULL;
+            void *v = json_make_mutable(vals ? vals[i] : NULL, containers,
+                                        leaves, depth + 1);
+            if (k && v) mb_h_io_dict_set(md, k, v);
+        }
+        return md;
+    }
+    return obj;
+}
+
+static void *json_parse_opts(const uint8_t *bytes, size_t len, uint64_t options,
+                             void **errp) {
     if (errp) *errp = NULL;
+    if ((options & ~7ULL) != 0) {
+        mb_h_io_set_error((void *)errp, 3840,
+                          "unsupported JSON reading options 0x%llx",
+                          (unsigned long long)options);
+        return NULL;
+    }
     if (!bytes || len == 0) {
         mb_h_io_set_error((void *)errp, 3840, "empty JSON data");
         return NULL;
@@ -665,7 +800,21 @@ void *mb_h_io_json_parse_bytes(const uint8_t *bytes, size_t len, void **errp) {
                           "trailing data after JSON value");
         return NULL;
     }
+    if (!(options & NSJSONReadingAllowFragments) &&
+        !(mb_nsarray_is_obj(root) || mb_nsdictionary_is_obj(root))) {
+        mb_h_io_set_error((void *)errp, 3840,
+                          "top-level JSON value is not an array or dictionary");
+        return NULL;
+    }
+    int containers = (options & NSJSONReadingMutableContainers) != 0;
+    int leaves = (options & NSJSONReadingMutableLeaves) != 0;
+    if (containers || leaves)
+        root = json_make_mutable(root, containers, leaves, 0);
     return root;
+}
+
+void *mb_h_io_json_parse_bytes(const uint8_t *bytes, size_t len, void **errp) {
+    return json_parse_opts(bytes, len, 0, errp);
 }
 
 int mb_h_io_json_emit_bytes(void *obj, uint64_t options, uint8_t **out,
@@ -673,9 +822,9 @@ int mb_h_io_json_emit_bytes(void *obj, uint64_t options, uint8_t **out,
     if (out) *out = NULL;
     if (len) *len = 0;
     if (errp) *errp = NULL;
-    if (options != 0) {
+    if ((options & ~3ULL) != 0) {
         mb_h_io_set_error((void *)errp, 3850,
-                          "unsupported JSON options 0x%llx",
+                          "unsupported JSON writing options 0x%llx",
                           (unsigned long long)options);
         return 0;
     }
@@ -684,6 +833,8 @@ int mb_h_io_json_emit_bytes(void *obj, uint64_t options, uint8_t **out,
     jemit_t e;
     memset(&e, 0, sizeof(e));
     e.b = &b;
+    e.pretty = (options & NSJSONWritingPrettyPrinted) != 0;
+    e.sorted = (options & NSJSONWritingSortedKeys) != 0;
     char err[512] = {0};
     e.err = err;
     e.errlen = sizeof(err);
@@ -774,12 +925,6 @@ void *NSNull_class(void) {
 static u64 json_class_withData(ARGS6) {
     (void)sel; (void)a5;
     mb_h_io_clear_error((void *)(uintptr_t)a4);
-    if (a3 != 0) {
-        mb_h_io_set_error((void *)(uintptr_t)a4, 3840,
-                          "unsupported JSON options 0x%llx",
-                          (unsigned long long)a3);
-        return 0;
-    }
     const uint8_t *bytes = NULL;
     size_t len = 0;
     if (!mb_h_io_data_get(P(a2), &bytes, &len)) {
@@ -787,29 +932,17 @@ static u64 json_class_withData(ARGS6) {
                           "JSONObjectWithData: argument is not NSData");
         return 0;
     }
-    void *err = NULL;
-    void *obj = mb_h_io_json_parse_bytes(bytes, len, &err);
-    if (!obj) {
-        void **dst = (void **)(uintptr_t)a4;
-        if (dst) *dst = err;
-        return 0;
-    }
+    void *obj = json_parse_opts(bytes, len, a3, (void **)(uintptr_t)a4);
     return U(obj);
 }
 
 static u64 json_class_dataWithObject(ARGS6) {
     (void)sel; (void)a5;
     mb_h_io_clear_error((void *)(uintptr_t)a4);
-    if (a3 != 0) {
-        mb_h_io_set_error((void *)(uintptr_t)a4, 3850,
-                          "unsupported JSON options 0x%llx",
-                          (unsigned long long)a3);
-        return 0;
-    }
     uint8_t *bytes = NULL;
     size_t len = 0;
     void *err = NULL;
-    if (!mb_h_io_json_emit_bytes(P(a2), 0, &bytes, &len, &err)) {
+    if (!mb_h_io_json_emit_bytes(P(a2), a3, &bytes, &len, &err)) {
         void **dst = (void **)(uintptr_t)a4;
         if (dst) *dst = err;
         return 0;

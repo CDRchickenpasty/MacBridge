@@ -1,0 +1,124 @@
+name: Agent H Wave 3
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wave3:
+    name: Agent H Wave 3 (registered tree)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang lld llvm \
+            libx11-dev xvfb x11-utils python3 gcc make libc6-dev \
+            ca-certificates
+      - name: Apply agent H registration
+        run: |
+          set -euo pipefail
+          python3 tests/programs/agent-h/apply_registration.py --check . | tee /tmp/reg-check0.log
+          python3 tests/programs/agent-h/apply_registration.py . | tee /tmp/reg-apply1.log
+          python3 tests/programs/agent-h/apply_registration.py --check . | tee /tmp/reg-check1.log
+          if grep -q 'would patch' /tmp/reg-check1.log; then
+            echo "registration not idempotent"
+            exit 1
+          fi
+          python3 tests/programs/agent-h/apply_registration.py . > /tmp/reg-apply2.log
+          if grep -q '^patched ' /tmp/reg-apply2.log; then
+            echo "second apply changed files"
+            exit 1
+          fi
+      - name: Check MB-STUB grep is zero
+        run: |
+          if grep -rn 'MB-STUB' src tests; then
+            echo "MB-STUB marker found"
+            exit 1
+          fi
+      - name: Build ObjCApp, agent-d tests and TestApp.app
+        run: |
+          bash tests/programs/agent-d/build-objc-app.sh
+          bash tests/programs/agent-d/build-objc-tests.sh
+          bash tests/programs/agent-d/build-test-app.sh
+      - name: Start Xvfb
+        run: |
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >xvfb.log 2>&1 &
+          echo $! > xvfb.pid
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          echo "MB_APPKIT_TESTS=1" >> "$GITHUB_ENV"
+          for i in $(seq 1 50); do
+            xdpyinfo -display :99 >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          xdpyinfo -display :99 >/dev/null || { cat xvfb.log; exit 1; }
+      - name: Build and run full tests (branch tree + registration)
+        run: |
+          set -euo pipefail
+          make
+          bash tests/run.sh 2>&1 | tee full-tests.log
+          grep -E '^Passed:|^agent-h:|^RESULT ' full-tests.log || true
+      - name: Registration idempotency on plain main 054dec2
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin 054dec2
+          rm -rf /tmp/mb-plain && mkdir -p /tmp/mb-plain
+          git archive FETCH_HEAD | tar -x -C /tmp/mb-plain
+          python3 tests/programs/agent-h/apply_registration.py --check /tmp/mb-plain | tee /tmp/plain-check0.log
+          python3 tests/programs/agent-h/apply_registration.py /tmp/mb-plain | tee /tmp/plain-apply1.log
+          python3 tests/programs/agent-h/apply_registration.py --check /tmp/mb-plain | tee /tmp/plain-check1.log
+          if grep -q 'would patch' /tmp/plain-check1.log; then
+            echo "plain base registration not idempotent"
+            exit 1
+          fi
+          python3 tests/programs/agent-h/apply_registration.py /tmp/mb-plain > /tmp/plain-apply2.log
+          if grep -q '^patched ' /tmp/plain-apply2.log; then
+            echo "plain base second apply changed files"
+            exit 1
+          fi
+      - name: Re-validate on main 054dec2 with Wave 1+2 tree + H Wave 3 files
+        run: |
+          set -euo pipefail
+          base=054dec2
+          git fetch --no-tags --depth=1 origin "$base"
+          rm -rf /tmp/mb-base && mkdir -p /tmp/mb-base
+          git archive FETCH_HEAD | tar -x -C /tmp/mb-base
+          cp src/mb_foundation_io.h src/mb_keyed_archiver.h /tmp/mb-base/src/
+          cp src/foundation/ns_file_manager.c src/foundation/ns_url.c \
+             src/foundation/ns_bundle.c src/foundation/ns_plist.c \
+             src/foundation/ns_json.c \
+             src/foundation/ns_keyed_archiver.c \
+             src/foundation/ns_keyed_unarchiver.c \
+             src/foundation/ns_value.c src/foundation/ns_index_set.c \
+             src/foundation/ns_locale.c src/foundation/ns_timezone.c \
+             src/foundation/ns_calendar.c src/foundation/ns_date_formatter.c \
+             src/foundation/ns_number_formatter.c \
+             src/foundation/ns_process_info.c \
+             src/foundation/ns_file_handle.c src/foundation/ns_timer.c \
+             src/foundation/ns_runloop_additions.c \
+             src/foundation/ns_url_session.c /tmp/mb-base/src/foundation/
+          rm -rf /tmp/mb-base/tests/programs/agent-h
+          cp -R tests/programs/agent-h /tmp/mb-base/tests/programs/agent-h
+          cd /tmp/mb-base
+          python3 tests/programs/agent-h/apply_registration.py --check . | tee /tmp/base-check0.log
+          python3 tests/programs/agent-h/apply_registration.py . | tee /tmp/base-apply1.log
+          python3 tests/programs/agent-h/apply_registration.py --check . | tee /tmp/base-check1.log
+          if grep -q 'would patch' /tmp/base-check1.log; then
+            echo "base registration not idempotent"
+            exit 1
+          fi
+          python3 tests/programs/agent-h/apply_registration.py . > /tmp/base-apply2.log
+          if grep -q '^patched ' /tmp/base-apply2.log; then
+            echo "base second apply changed files"
+            exit 1
+          fi
+          bash tests/programs/agent-d/build-objc-app.sh
+          bash tests/programs/agent-d/build-objc-tests.sh
+          bash tests/programs/agent-d/build-test-app.sh
+          make
+          bash tests/run.sh 2>&1 | tee /tmp/base-full.log
+          grep -E '^Passed:|^agent-h:|^RESULT ' /tmp/base-full.log || true
