@@ -314,6 +314,19 @@ clang/ld64.lld output; no real Apple-built binary is claimed.
         marker="gen_replacements.py\" --root \"$SHARE\" \"$SHARE/replacements\"",
     )
 
+    # Wave 3 gate: Agent B adds 5 PASS checks and 2 JIT differential
+    # comparisons (302+5 = 307, 107+2 = 109); use >= so later waves can add
+    # more without making this gate stale.
+    replace_once(
+        p(".github", "workflows", "ci.yml"),
+        "          awk '/^Passed:/ { complete = ($2 >= 302 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log\n"
+        "          test \"$(grep -c 'PASS.*JIT differential' clang-program-tests.log)\" -eq 107\n",
+        "          awk '/^Passed:/ { complete = ($2 >= 307 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log\n"
+        "          test \"$(grep -c 'PASS.*JIT differential' clang-program-tests.log)\" -ge 109\n",
+        "ci.yml Wave 3 Agent B gate",
+        marker="($2 >= 307 && $4 == 0 && $6 == 0)",
+    )
+
     # The optional separate-compilation block in REGISTRATION.md is left for
     # manual adoption: its Makefile line overlaps agent A's SRCS/HDRS anchors.
     print("registration check passed (dry run)" if CHECK

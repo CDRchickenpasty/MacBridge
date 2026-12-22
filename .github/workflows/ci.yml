@@ -123,8 +123,8 @@ jobs:
           set -o pipefail
           make
           bash tests/run.sh 2>&1 | tee clang-program-tests.log
-          awk '/^Passed:/ { complete = ($2 >= 302 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log
-          test "$(grep -c 'PASS.*JIT differential' clang-program-tests.log)" -eq 107
+          awk '/^Passed:/ { complete = ($2 >= 307 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log
+          test "$(grep -c 'PASS.*JIT differential' clang-program-tests.log)" -ge 109
       - name: Wave 2 registrations on pinned base 6914c36 (folded 302/107)
         run: |
           set -euo pipefail
