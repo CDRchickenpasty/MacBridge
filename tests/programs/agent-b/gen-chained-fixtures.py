@@ -335,7 +335,7 @@ def main():
     words32 = {0x10: bind32_word(0, 0x20, 0)}
     make_chain_fixture(outdir, "chain-ptr32-bind", base, 3, [0x10], [],
                        {}, imports=[("_write", 1, 0, 0x1000)],
-                       imports_format=1, words32=words32,
+                       imports_format=2, words32=words32,
                        max_valid_pointer=0x3FFFFFF)
     expect("chain-ptr32-bind", base + 0x2010, 0x11110000 + 0x1000 + 0x20, 4)
 

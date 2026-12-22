@@ -19,9 +19,6 @@ jobs:
           bash tests/programs/agent-b/run-agent-b.sh > /tmp/ab.log 2>&1
           rc=$?
           echo "agent-b rc=$rc"
-          grep -E '^(FAIL|PASS: agent-b|Agent B:|Host checks:|PASS: .*Apple|PASS: .*install|PASS: .*chained|PASS: .*replacement)' /tmp/ab.log | tail -80
-          echo "--- failures and host tail ---"
-          grep -n -E 'FAIL|error|Error|Traceback|map |apple-|host-test|chained manifest|slot ' /tmp/ab.log | tail -80
-          echo "--- tail ---"
-          tail -30 /tmp/ab.log
+          grep -n '^FAIL:' /tmp/ab.log | head -40
+          tail -4 /tmp/ab.log
           exit $rc

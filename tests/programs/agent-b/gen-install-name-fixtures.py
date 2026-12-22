@@ -118,7 +118,7 @@ def make_sections_dylib(outdir):
     payload[0x1100 - PAGE:0x1100 - PAGE + 12] = b"hello\0world\0"
     # Three plausible clang-15 __objc_stubs entries (four 4-byte words each).
     for i in range(0, 32, 16):
-        struct.pack_into("<IIII", payload, i,
+        struct.pack_into("<IIII", payload, 0x1200 - PAGE + i,
                          0x90000001, 0xF9400021, 0x90000010, 0xF9400210)
     struct.pack_into("<QQ", payload, 0x2000 - PAGE + 0x00, 0x1111, 0x2222)
     struct.pack_into("<QQ", payload, 0x2000 - PAGE + 0x10, 0xa1a1, 0xa2a2)
