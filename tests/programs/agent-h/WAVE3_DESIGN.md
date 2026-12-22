@@ -70,9 +70,9 @@ with an H-owned bplist00 reader that preserves UIDs.**
   passed object must be one created by `NSData`, not a constant).
 - `NSKeyedUnarchiver` surface: `+unarchiveObjectWithData:`,
   `-initForReadingWithData:`, `-decodeObjectForKey:`,
-  `-containsValueForKey:`, `-decodeBool:forKey:`, `-decodeInt:forKey:`,
-  `-decodeInt64:forKey:`, `-decodeFloat:forKey:`,
-  `-decodeDouble:forKey:`, `-decodeInteger:forKey:`,
+  `-containsValueForKey:`, `-decodeBoolForKey:`, `-decodeInt32ForKey:`,
+  `-decodeInt64ForKey:`, `-decodeFloatForKey:`,
+  `-decodeDoubleForKey:`, `-decodeIntegerForKey:`,
   `-decodeBytesForKey:returnedLength:`, `-decodeObjectOfClass:forKey:`,
   `-decodeObjectOfClasses:forKey:`, `-requiresSecureCoding`,
   `-setRequiresSecureCoding:`, `-finishDecoding`,
@@ -819,12 +819,12 @@ user arguments after self/sel, plus FP args in the d0-d7 snapshot.
 | NSKeyedUnarchiver | `-initForReadingWithData:` | `@24@0:8@16` | validates archive; nil on error |
 | NSKeyedUnarchiver | `-decodeObjectForKey:` | `@24@0:8@16` | nil on missing/UID 0 |
 | NSKeyedUnarchiver | `-containsValueForKey:` | `c24@0:8@16` | key present (even nil/UID 0) |
-| NSKeyedUnarchiver | `-decodeBool:forKey:` | `c24@0:8@16` | NSNumber boolValue |
-| NSKeyedUnarchiver | `-decodeInt:forKey:` | `i24@0:8@16` | NSNumber intValue |
-| NSKeyedUnarchiver | `-decodeInt64:forKey:` | `q24@0:8@16` | NSNumber longLongValue |
-| NSKeyedUnarchiver | `-decodeFloat:forKey:` | `f24@0:8@16` | NSNumber floatValue |
-| NSKeyedUnarchiver | `-decodeDouble:forKey:` | `d24@0:8@16` | NSNumber doubleValue |
-| NSKeyedUnarchiver | `-decodeInteger:forKey:` | `q24@0:8@16` | NSNumber longLongValue |
+| NSKeyedUnarchiver | `-decodeBoolForKey:` | `c24@0:8@16` | NSNumber boolValue |
+| NSKeyedUnarchiver | `-decodeInt32ForKey:` | `i24@0:8@16` | NSNumber intValue |
+| NSKeyedUnarchiver | `-decodeInt64ForKey:` | `q24@0:8@16` | NSNumber longLongValue |
+| NSKeyedUnarchiver | `-decodeFloatForKey:` | `f24@0:8@16` | NSNumber floatValue |
+| NSKeyedUnarchiver | `-decodeDoubleForKey:` | `d24@0:8@16` | NSNumber doubleValue |
+| NSKeyedUnarchiver | `-decodeIntegerForKey:` | `q24@0:8@16` | NSNumber longLongValue |
 | NSKeyedUnarchiver | `-decodeBytesForKey:returnedLength:` | `*32@0:8@16^Q24` | NSData bytes/len |
 | NSKeyedUnarchiver | `-decodeObjectOfClass:forKey:` | `@32@0:8#16@24` | allowed-class check |
 | NSKeyedUnarchiver | `+unarchivedObjectOfClass:fromData:error:` | `@40@0:8#16@24^@32` | secure decode entry |
