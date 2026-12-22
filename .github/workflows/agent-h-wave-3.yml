@@ -84,15 +84,6 @@ jobs:
               > /tmp/ka.log 2>&1 || true
             grep -E '^(encfail|encvalue|dbg |FAIL |OK )|^mb-loader' /tmp/ka.log || true
           fi
-          echo "== keyed-archive jit trace =="
-          if grep -q '^RESULT agent-h-keyed-archive FAIL' build/agent-h.log &&
-             [ -x tests/fixtures/agent-h/agent-h-keyed-archive ]; then
-            env -u MB_NO_JIT MB_JIT=1 MB_OBJC_DEBUG=1 \
-              build/mb-loader tests/fixtures/agent-h/agent-h-keyed-archive \
-              > /tmp/kaj.log 2>&1 || true
-            grep -E '^(objc: send|FAIL |OK |encfail|encvalue|mb-loader)' /tmp/kaj.log \
-              | tail -12 || true
-          fi
           echo "== keyed-unarchive-data trace (jit) =="
           if grep -q '^RESULT agent-h-keyed-unarchive-data FAIL' \
               build/agent-h.log &&
@@ -113,6 +104,15 @@ jobs:
           echo "== final summary =="
           grep '^RESULT ' build/agent-h.log || true
           grep -E '^(interp|jit) tail:|^dbg ' build/agent-h.log || true
+          echo "== keyed-archive jit trace =="
+          if grep -q '^RESULT agent-h-keyed-archive FAIL' build/agent-h.log &&
+             [ -x tests/fixtures/agent-h/agent-h-keyed-archive ]; then
+            env -u MB_NO_JIT MB_JIT=1 MB_OBJC_DEBUG=1 \
+              build/mb-loader tests/fixtures/agent-h/agent-h-keyed-archive \
+              > /tmp/kaj.log 2>&1 || true
+            grep -E '^(objc: send|FAIL |OK |encfail|encvalue|mb-loader)' /tmp/kaj.log \
+              | tail -10 || true
+          fi
           echo "== end agent-h =="
       - name: Registration idempotency on plain main 054dec2
         run: |
