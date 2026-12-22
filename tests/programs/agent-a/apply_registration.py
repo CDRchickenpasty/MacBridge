@@ -295,8 +295,13 @@ def main():
         print(f"patched {manifest_path}: agent A entries")
 
     # 4. scripts/build-clang-programs.sh: find agent-a/*.c sources.
-    replace_once(
+    #    Other agents' fallbacks (E/F/I) may already follow the agent-a
+    #    block on integrated trees, so the applied state is checked by
+    #    its marker lines instead of the adjacent record_fail anchor.
+    ensure_once(
         p("scripts", "build-clang-programs.sh"),
+        ('[ -f "$HERE/tests/programs/agent-a/$base.c" ]',
+         'src="$HERE/tests/programs/agent-a/$base.c"'),
         '  src="$HERE/tests/programs/$base.c"\n'
         '  if [ ! -f "$src" ]; then\n'
         '    record_fail "$base (no source $src)"\n',
