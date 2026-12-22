@@ -17,10 +17,10 @@ Registration order: F composes after A-D.  Its anchors target the tree at
 045fc0d (A-D registered); in particular the host test block is inserted
 before the final summary, after agent D's AppKit block.  Wave 3 keeps the
 idempotent anchors and also upgrades the Wave 2 host/ObjC source lists in
-place on 054dec2.  The ci.yml edits are additive/non-gating for syntax
-and fonts, plus the folded Wave 3 current-branch gate (302+20 PASS /
-107+10 comparisons); the Wave 2 pinned-base gate (302/107 on 6914c36) is
-not rewritten.
+place on 054dec2.  The ci.yml edit is additive/non-gating only: it appends
+this script to the Python syntax list like Wave 2 (on 054dec2 that line
+already contains it, so the ci.yml diff is empty).  Count gates and font
+packages are owned by the coordinator; F does not rewrite them.
 """
 import os
 import sys
@@ -402,10 +402,12 @@ def main():
     )
 
     # 6. .github/workflows/ci.yml: additive/non-gating only.  Append this
-    #    script to the Python syntax list; do NOT rewrite the clang-arm64
-    #    pass/comparison gates (the coordinator folds A/B/C/D/F into the
-    #    final totals on integrated main).  The line transform survives any
-    #    other scripts appended before/after F on the same line.
+    #    script to the Python syntax list (Wave 2 style); do NOT rewrite any
+    #    clang-arm64 pass/comparison gates or package lines -- the
+    #    coordinator sets the final folded gates and owns ci.yml.  The line
+    #    transform survives any other scripts appended before/after F on the
+    #    same line.  On 054dec2 the line already contains this script (Wave
+    #    2), so the diff is empty there.
     def add_py_compile(line):
         if "tests/programs/agent-f/apply_registration.py" in line:
             return line
@@ -416,22 +418,6 @@ def main():
         lambda l: l.startswith("        run: python3 -m py_compile "),
         add_py_compile,
         "ci.yml Python syntax list (additive)",
-    )
-
-    # Wave 3 folded branch gate: 302 + 20 guest PASS and 107 + 10
-    # JIT differential comparisons.  The Wave 2 pinned-base gate on
-    # 6914c36 (302/107) later in the same job is left untouched.
-    replace_once(
-        p(".github", "workflows", "ci.yml"),
-        "          awk '/^Passed:/ { complete = ($2 >= 302 && $4 == 0 && "
-        "$6 == 0) } END { exit !complete }' clang-program-tests.log\n"
-        "          test \"$(grep -c 'PASS.*JIT differential' "
-        "clang-program-tests.log)\" -eq 107\n",
-        "          awk '/^Passed:/ { complete = ($2 >= 322 && $4 == 0 && "
-        "$6 == 0) } END { exit !complete }' clang-program-tests.log\n"
-        "          test \"$(grep -c 'PASS.*JIT differential' "
-        "clang-program-tests.log)\" -eq 117\n",
-        "ci.yml current-branch clang-arm64 Wave 3 gate",
     )
 
     # 7. Docs blocks.
@@ -540,7 +526,7 @@ and call it later.
         "ROADMAP.md milestone 6 note",
     )
 
-    # 8. Wave 3 docs and CI font packages.
+    # 8. Wave 3 docs blocks.
     arch3 = """## Software CoreGraphics/CoreText Wave 3 (agent F)
 
 `src/ct/ct_truetype.c` is an own TrueType `glyf` subset parser
@@ -640,33 +626,6 @@ pointer-form core.
         lambda l: l.startswith("| 6 | First GUI app in a native Linux window |"),
         update_roadmap_wave3,
         "ROADMAP.md milestone 6 Wave 3 note",
-    )
-
-    # Font packages so CI exercises the real TTF path on every distro.
-    replace_once(
-        p(".github", "workflows", "ci.yml"),
-        "apt-get install -y --no-install-recommends make python3 gcc clang "
-        "libc6-dev libx11-dev ca-certificates >/dev/null\n",
-        "apt-get install -y --no-install-recommends make python3 gcc clang "
-        "libc6-dev libx11-dev ca-certificates fonts-dejavu-core "
-        ">/dev/null\n",
-        "ci.yml build-and-test font package",
-    )
-    replace_once(
-        p(".github", "workflows", "ci.yml"),
-        "pacman -Sy --noconfirm --needed make python gcc clang libx11 "
-        ">/dev/null\n",
-        "pacman -Sy --noconfirm --needed make python gcc clang libx11 "
-        "ttf-dejavu >/dev/null\n",
-        "ci.yml arch font package",
-    )
-    replace_once(
-        p(".github", "workflows", "ci.yml"),
-        "sudo apt-get install -y clang lld llvm libx11-dev xvfb x11-utils "
-        "python3\n",
-        "sudo apt-get install -y clang lld llvm libx11-dev xvfb x11-utils "
-        "python3 fonts-dejavu-core\n",
-        "ci.yml clang-arm64 font package",
     )
 
     print("registration check passed (dry run)" if CHECK
