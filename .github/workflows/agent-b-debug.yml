@@ -1,0 +1,27 @@
+name: Agent B debug
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [feat/agent-b-wave3-apple]
+jobs:
+  agent-b-debug:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Run agent B suite
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang lld llvm libx11-dev python3 >/dev/null
+          make clean >/dev/null 2>&1 || true
+          make >/dev/null
+          set +e
+          bash tests/programs/agent-b/run-agent-b.sh > /tmp/ab.log 2>&1
+          rc=$?
+          echo "agent-b rc=$rc"
+          grep -E '^(FAIL|PASS: agent-b|Agent B:|Host checks:|PASS: .*Apple|PASS: .*install|PASS: .*chained|PASS: .*replacement)' /tmp/ab.log | tail -80
+          echo "--- failures and host tail ---"
+          grep -n -E 'FAIL|error|Error|Traceback|map |apple-|host-test|chained manifest|slot ' /tmp/ab.log | tail -80
+          echo "--- tail ---"
+          tail -30 /tmp/ab.log
+          exit $rc
