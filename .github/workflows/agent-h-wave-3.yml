@@ -117,7 +117,12 @@ jobs:
       - name: Registration idempotency on plain main 054dec2
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin 054dec2
+          git fetch --no-tags --depth=1 origin main
+          got=$(git rev-parse --short=7 FETCH_HEAD)
+          if [ "$got" != "054dec2" ]; then
+            echo "expected main at 054dec2, got $got"
+            exit 1
+          fi
           rm -rf /tmp/mb-plain && mkdir -p /tmp/mb-plain
           git archive FETCH_HEAD | tar -x -C /tmp/mb-plain
           python3 tests/programs/agent-h/apply_registration.py --check /tmp/mb-plain | tee /tmp/plain-check0.log
@@ -135,8 +140,12 @@ jobs:
       - name: Re-validate on main 054dec2 with Wave 1+2 tree + H Wave 3 files
         run: |
           set -euo pipefail
-          base=054dec2
-          git fetch --no-tags --depth=1 origin "$base"
+          git fetch --no-tags --depth=1 origin main
+          got=$(git rev-parse --short=7 FETCH_HEAD)
+          if [ "$got" != "054dec2" ]; then
+            echo "expected main at 054dec2, got $got"
+            exit 1
+          fi
           rm -rf /tmp/mb-base && mkdir -p /tmp/mb-base
           git archive FETCH_HEAD | tar -x -C /tmp/mb-base
           cp src/mb_foundation_io.h src/mb_keyed_archiver.h /tmp/mb-base/src/

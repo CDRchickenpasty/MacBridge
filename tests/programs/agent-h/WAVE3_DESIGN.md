@@ -1155,90 +1155,81 @@ blocks are not copied).
 
 ---
 
-## 6. Tests + diff results (T8 planned; T4-T8 blocked)
+## 6. Tests + diff results (T8 complete)
 
-Planned tests (ObjC guest programs compiled with clang `-fobjc-arc`,
-run with the agent C dispatch stub in interpreter and JIT, same
-output required; each prints `OK <name>`):
+Twelve new ObjC guest tests (compiled with clang `-fobjc-arc -fblocks`,
+run through the agent C dispatch stub in interpreter and JIT modes with
+identical output required; each prints `OK <name>`):
 
-1. `agent-h-keyed-archive` — archive a Foundation graph
-   (dict/array/string/number bool+int+double/data/date/nested) with
-   `+archivedDataWithRootObject:`; check `bplist00` magic, parse the
-   archive again with H's reader, verify `$version` 100000,
-   `$archiver`, `$top`/`$objects` and round-trip equality; invalid
-   object (NaN/custom without NSCoding) returns nil.
-2. `agent-h-keyed-unarchive-data` — H-owned keyed archive C helpers:
-   `mb_fio_keyed_archive_available()` is 1;
-   `mb_fio_keyed_unarchive_top()` on a hand-built archive (created by
-   the test archiver or a fixed fixture) returns `$top` keys/objects;
-   `-decodeObjectForKey:` values, shared references/cycle and nil/Uid
-   0; corrupt archive returns 0 + NSError;
-   `mb_fio_keyed_free_top` releases.
-3. `agent-h-dateformatter` — pattern `yyyy-MM-dd HH:mm:ss` and
-   `MMM d, yyyy` format/parse with UTC; fixed epoch round-trip;
-   invalid pattern letter → nil; trailing chars → nil.
-4. `agent-h-numberformatter` — decimal style grouping/min/max
-   fraction digits with en_US/en_US_POSIX; `numberFromString:`
-   round-trip; invalid string nil; unsupported style nil.
-5. `agent-h-locale` — `localeWithLocaleIdentifier:` for en_US and
-   en_US_POSIX symbols; unknown identifier keeps identifier and
-   parses language/country; `currentLocale` deterministic fallback.
-6. `agent-h-timezone` — `timeZoneWithName:@"GMT+0530"`,
-   `timeZoneForSecondsFromGMT:`, `name`, `secondsFromGMT`, equality,
-   invalid name nil, systemTimeZone UTC default.
-7. `agent-h-calendar` — Gregorian calendar components/date round
-   trips across leap-year boundaries, weekday, timezone offset,
-   invalid month/day nil, identifier check.
-8. `agent-h-processinfo` — `processInfo` singleton; arguments match
-   the loader guest argv (set by runner); processName basename;
-   processIdentifier > 0; environment contains the runner-provided
-   marker variable (`MB_AGENT_H_ENV=1`).
-9. `agent-h-filehandle` — write a temp file via
-   `fileHandleForWritingAtPath:`, close, read with
-   `fileHandleForReadingAtPath:`, `offsetInFile`/
-   `seekToFileOffset:`/`readDataOfLength:`/`readDataToEndOfFile`,
-   close; missing file nil.
-10. `agent-h-timer` — `timerWithTimeInterval:target:selector:userInfo:repeats:`
-    properties; `fire` invokes the guest target selector (H re-entry +
-    D's CF timer host API); one-shot invalid after fire; repeating
-    stays valid until `invalidate`; `isValid` false after
-    invalidate; `NSRunLoop currentRunLoop` + `addTimer:forMode:`
-    accepts without crash (run-loop pumping from guest is attributed
-    to D/C post-merge FP ABI, not claimed).
-11. `agent-h-urlsession-http` — runner starts a fixture HTTP server
-    on 127.0.0.1 (GET `/agent-h-ok` → body, header
-    `X-Agent-H: yes`; status 200; GET `/missing` → 404; POST echo?
-    only if implemented); test: `+URLWithString:`, `absoluteString`,
-    `scheme`/`host`/`port`/`path`/`query`, `dataTaskWithURL:
-    completionHandler:` + `resume` (synchronous), status 200/404,
-    body bytes, `MIMEType`, `allHeaderFields`/`valueForHTTPHeaderField:`,
-    `-state` Completed, `response` non-nil, `error` nil; bad URL/https
-    returns `NSURLErrorUnsupportedURL`; attribution to D's
-    CFRunLoop? no (plain sockets); bundle path check D's
-    `mb_app_bundle_is_app`? no.
-12. `agent-h-bundle-lproj` — runner prepares `en.lproj/
-    agent-h-loc.txt` and a non-localized file; `pathForResource:
-    ofType:` prefers `en.lproj`; `pathForResource:ofType:
-    inDirectory:@"sub"` finds `sub/...`; nil for missing;
-    `..` in directory rejected.
+1. `agent-h-keyed-archive` — archives a Foundation graph
+   (dict/array/string/number bool+int+double/data/null/NSValue
+   CGRect/NSIndexSet/custom `HTKeyedModel` with `+supportsSecureCoding`,
+   shared array reference); checks `bplist00` magic, `$version` 100000,
+   `$archiver`, `$top`/`$objects`, full round-trip of every value,
+   in-place `-initForWritingWithMutableData:`, corrupt data → nil,
+   `+unarchivedObjectOfClass:` success and wrong-class error, plain
+   `NSObject` root → nil.
+2. `agent-h-keyed-unarchive-data` — `mb_fio_keyed_archive_available()`
+   is 1; `mb_fio_keyed_unarchive_top()` returns `$top` keys/objects
+   (guest-visible arena arrays) for a `root` archive and a multi-key
+   `-init` archive; shared reference identity through
+   `-unarchiveObjectWithData:`; corrupt archive returns 0 + NSError
+   with NULL arrays; `mb_fio_keyed_free_top` releases.
+3. `agent-h-dateformatter` — patterns `yyyy-MM-dd HH:mm:ss`,
+   `MMM d, yyyy`, fraction `SSS`, quoted literals, `z`/`Z`, +0530
+   timezone conversion, unknown `QQ` → nil, trailing/invalid dates
+   → nil.
+4. `agent-h-numberformatter` — decimal style with en_US/de_DE
+   separators and grouping, rounding half-away (0 fraction digits),
+   negative values, NoStyle, other styles nil, parse round-trips,
+   invalid strings and 2^53 → nil.
+5. `agent-h-locale` — en_US/en_US_POSIX/de_DE/en_GB symbols, unknown
+   identifier fallback, `currentLocale` deterministic, invalid
+   identifier nil.
+6. `agent-h-timezone` — UTC/GMT name, `GMT±HHMM`/`UTC+HH:MM`, seconds
+   offsets, equality, invalid names/offsets nil, system/local zone UTC
+   default.
+7. `agent-h-calendar` — Gregorian components/date round-trips, leap
+   year, weekday, invalid month/day/hour nil, identifier check, +0530
+   offset conversion.
+8. `agent-h-processinfo` — singleton, processName basename,
+   processIdentifier > 0, arguments from `_NXArgv`, environment has
+   `MB_AGENT_H_ENV=1` (packed guest-arena strings).
+9. `agent-h-filehandle` — write/read temp file, offsets, seek,
+   readDataOfLength/ToEndOfFile, close invalidates fd, missing file nil.
+10. `agent-h-timer` — properties, `-fire` guest target callback,
+    one-shot invalidates, repeating stays valid until `-invalidate`,
+    scheduled timer + NSRunLoop `addTimer:forMode:`, negative interval
+    nil.
+11. `agent-h-urlsession-http` — loopback HTTP fixture: URL parsing,
+    sharedSession singleton, synchronous GET/HEAD/POST completion via
+    block, 200/404 status, headers/body/MIMEType, task state/response/
+    error, https → NSURLErrorUnsupportedURL, cancel-before-resume →
+    NSURLErrorCancelled.
+12. `agent-h-bundle-lproj` — runner-prepared `en.lproj` fixture:
+    localized preference, plain resource, `inDirectory:@"sub"`,
+    sub/en.lproj preference, missing nil, `..` and absolute directory
+    rejected.
 
 Existing eight H tests stay green (file-ops, plist-xml, plist-binary,
-json, userdefaults, bundle, date, regex) — binary plist test now runs
-through H's reader instead of D's CF parser (still CI-tested; D
-parser not called by H).  Parser/date/regex/etc. tests in
-`tests/programs/agent-c/`, `tests/programs/agent-d/` (nib tests
-gated behind their signoff), `tests/programs/agent-e/`,
-`tests/programs/agent-f/`, `tests/programs/agent-g/`,
-`tests/programs/agent-i/` are re-run unchanged by `tests/run.sh`.
+json, userdefaults, bundle, date, regex) — binary plist test parses
+through H's bplist00 reader first (D's CF parser kept as fallback).
+Parser/date/regex/etc. tests in `tests/programs/agent-c/`,
+`tests/programs/agent-d/` (nib tests gated behind their signoff),
+`tests/programs/agent-e/`, `tests/programs/agent-f/`,
+`tests/programs/agent-g/`, `tests/programs/agent-i/` are re-run
+unchanged by `tests/run.sh`.
 
-Diff results: no test code exists yet on this branch (T1-T3 only), so
-there is no test diff to report; branch diff is additions to H-owned
-files only (planned measurement in T8/T9).  Attribution for planned
-tests: `agent-h-timer` and `agent-h-processinfo` use D's CF/loader
-data surfaces; `agent-h-urlsession-http` uses Linux sockets and a
-runner fixture (not C/A); `agent-h-keyed-unarchive-data` covers D's
-nib contract but does not call D's AppKit; no A-dependent by-value CG
-or C-dependent KVC/KVO/NSInvocation paths are used.
+Diff results: the branch diff versus main `054dec2` is additions/edits
+to agent H-owned files only (section 5 list) plus
+`tests/programs/agent-h/apply_registration.py`; no A/B/C/D/E/F/G/I file
+is modified.  Attribution: `agent-h-timer` and `agent-h-processinfo`
+use D's CF/loader data surfaces (`CFRunLoopTimer*` host API,
+`_NXArgc`/`_NXArgv`/`_environ`); `agent-h-urlsession-http` uses Linux
+sockets and the runner fixture (not C/A); `agent-h-keyed-unarchive-data`
+and `agent-h-keyed-archive` cover D's nib contract without calling
+D AppKit; no A-dependent by-value CG or C-dependent KVC/KVO/
+NSInvocation paths are used.
 
 ---
 
