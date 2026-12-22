@@ -1273,6 +1273,47 @@ static uint64_t shim_is_os_version_at_least(uint64_t major, uint64_t minor,
     return (uint64_t)shim_version_at_least(major, minor, patch);
 }
 
+/* ---------------------------------------------------------------- guest data symbols */
+
+/* 1 when [addr, addr + len) lies inside one of the libSystem data
+ * symbols exposed to the guest from the host binary's .bss/.data (stack
+ * guard, dso handle, argv/environ, stdio pointers, os_log_default).
+ * The ARM64 engine's mem_ok() only knows guest image/stack mappings;
+ * src/arm64.c asks this hook before rejecting a guest access. */
+static int shim_guest_data_range(uint64_t addr, size_t len,
+                                 const void *base, size_t size) {
+    if (!addr || len == 0) return 0;
+    uint64_t b = (uint64_t)(uintptr_t)base;
+    if (addr < b) return 0;
+    uint64_t off = addr - b;
+    if (off > size || len > size - off) return 0;
+    return 1;
+}
+
+int mb_shim_guest_data_ok(uint64_t addr, size_t len) {
+    if (shim_guest_data_range(addr, len, &g_stack_chk_guard,
+                              sizeof(g_stack_chk_guard))) return 1;
+    if (shim_guest_data_range(addr, len, &g_dso_handle,
+                              sizeof(g_dso_handle))) return 1;
+    if (shim_guest_data_range(addr, len, &mb_nxargc, sizeof(mb_nxargc)))
+        return 1;
+    if (shim_guest_data_range(addr, len, &mb_nxargv, sizeof(mb_nxargv)))
+        return 1;
+    if (shim_guest_data_range(addr, len, &mb_progname, sizeof(mb_progname)))
+        return 1;
+    if (shim_guest_data_range(addr, len, &mb_oslog_default,
+                              sizeof(mb_oslog_default))) return 1;
+    if (shim_guest_data_range(addr, len, &mb_stdoutp, sizeof(mb_stdoutp)))
+        return 1;
+    if (shim_guest_data_range(addr, len, &mb_stderrp, sizeof(mb_stderrp)))
+        return 1;
+    if (shim_guest_data_range(addr, len, &mb_stdinp, sizeof(mb_stdinp)))
+        return 1;
+    if (shim_guest_data_range(addr, len, &environ, sizeof(environ)))
+        return 1;
+    return 0;
+}
+
 /* ---------------------------------------------------------------- table */
 
 typedef struct { const char *name; void *fn; } shim_entry_t;

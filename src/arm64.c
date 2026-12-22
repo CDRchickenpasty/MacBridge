@@ -76,12 +76,17 @@ static int seg_exec(const mb_link_ctx_t *ctx, uint64_t addr) {
     return s && s->mapped && (s->initprot & 4);
 }
 
+/* Agent A Wave 4: libSystem data symbols (stack guard, dso handle, argv,
+ * stdio, os_log_default, environ) live in the host binary's .bss/.data;
+ * the shim layer answers whether [addr, addr + len) is inside one. */
+extern int mb_shim_guest_data_ok(uint64_t addr, size_t len);
+
 static int mem_ok(const mb_link_ctx_t *ctx, uint64_t addr, size_t len) {
     if (mb_addr_in_image(ctx->img, addr, len)) return 1;
     uint64_t lo = 0, hi = 0;
     mb_stack_bounds(&lo, &hi);
     if (lo && addr >= lo && addr + len <= hi) return 1;
-    return 0;
+    return mb_shim_guest_data_ok(addr, len);
 }
 
 static uint64_t mask_sf(uint64_t v, int sf) { return sf ? v : (uint64_t)(uint32_t)v; }

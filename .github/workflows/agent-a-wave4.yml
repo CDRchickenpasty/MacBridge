@@ -72,6 +72,7 @@ jobs:
           #include <stdio.h>
           #include <string.h>
           #include "shims.h"
+          extern int mb_shim_guest_data_ok(uint64_t addr, size_t len);
           int main(void) {
               mb_shims_init();
               void *g = mb_shim_lookup("___stack_chk_guard");
@@ -81,6 +82,8 @@ jobs:
               uintptr_t guard = 0;
               memcpy(&guard, g, sizeof(guard));
               if (guard == 0) return 2;
+              if (!mb_shim_guest_data_ok((uint64_t)(uintptr_t)g,
+                                         sizeof(uintptr_t))) return 3;
               printf("OK stack-guard-lookup guard=%p fail=%p dso=%p\n",
                      g, f, d);
               return 0;
@@ -113,13 +116,14 @@ jobs:
             > stack-chk-jit.log 2>&1
           jit_rc=$?
           set -e
+          OD="$(command -v llvm-objdump || ls /usr/bin/llvm-objdump-* | head -1)"
+          "$OD" --macho --disassemble tests/fixtures/clang/agent-a-stack-chk-O2 \
+            > stack-chk-disasm.log
+          sed -n '1,60p' stack-chk-disasm.log
           echo "interpreter rc=$interp_rc"
           cat stack-chk-interp.log
           echo "JIT rc=$jit_rc"
           cat stack-chk-jit.log
-          OD="$(command -v llvm-objdump || ls /usr/bin/llvm-objdump-* | head -1)"
-          "$OD" --macho --disassemble tests/fixtures/clang/agent-a-stack-chk-O2 \
-            | sed -n '1,160p' | tee stack-chk-disasm.log
           test "$interp_rc" -eq 0
           grep -qx 'OK agent-a-stack-chk' stack-chk-interp.log
           test "$jit_rc" -eq 0
