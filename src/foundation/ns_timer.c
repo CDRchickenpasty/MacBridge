@@ -77,8 +77,8 @@ static void timer_invoke_target(timer_obj_t *t) {
     if (mb_objc_is_host_class((mb_class_t *)cls))
         (void)mb_h_io_invoke(imp, t->target, sel, U(t), 0, 0, 0);
     else
-        (void)mb_h_io_guest_call((uint64_t)(uintptr_t)imp, U(t->target),
-                                 t->sel, U(t), 0, NULL);
+        (void)mb_foundation_io_call_guest((uint64_t)(uintptr_t)imp,
+                                          U(t->target), t->sel, U(t), 0, NULL);
 }
 
 static void timer_callout(CFRunLoopTimerRef cf, void *info) {
@@ -96,8 +96,8 @@ static void timer_callout(CFRunLoopTimerRef cf, void *info) {
     }
 }
 
-static void *timer_create(void *cls, double interval, void *target,
-                          void *sel, void *user_info, int repeats) {
+static void *hio_timer_create(void *cls, double interval, void *target,
+                              void *sel, void *user_info, int repeats) {
     if (!cls) cls = timer_cls();
     if (!cls) return NULL;
     if (!isfinite(interval) || interval < 0.0) return NULL;
@@ -152,7 +152,7 @@ static u64 timer_class_timer(ARGS6) {
     mb_class_t *cls = (mb_class_t *)P(self);
     if (!cls) cls = timer_cls();
     double iv = timer_fp_interval();
-    void *t = timer_create(cls, iv, P(a2), P(a3), P(a4), (int)(a5 & 0xFF));
+    void *t = hio_timer_create(cls, iv, P(a2), P(a3), P(a4), (int)(a5 & 0xFF));
     return t ? U(objc_autorelease(t)) : 0;
 }
 
@@ -161,7 +161,7 @@ static u64 timer_class_scheduled(ARGS6) {
     mb_class_t *cls = (mb_class_t *)P(self);
     if (!cls) cls = timer_cls();
     double iv = timer_fp_interval();
-    void *t = timer_create(cls, iv, P(a2), P(a3), P(a4), (int)(a5 & 0xFF));
+    void *t = hio_timer_create(cls, iv, P(a2), P(a3), P(a4), (int)(a5 & 0xFF));
     if (!t) return 0;
     if (!mb_h_io_timer_schedule(t)) {
         timer_disable((timer_obj_t *)t);

@@ -40,6 +40,14 @@ jobs:
             echo "MB-STUB marker found"
             exit 1
           fi
+      - name: Compile with -Werror (gcc and clang)
+        run: |
+          set -euo pipefail
+          make clean >/dev/null 2>&1 || true
+          make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"
+          make clean >/dev/null 2>&1 || true
+          make CC=clang CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"
+          make clean >/dev/null 2>&1 || true
       - name: Build ObjCApp, agent-d tests and TestApp.app
         run: |
           bash tests/programs/agent-d/build-objc-app.sh
