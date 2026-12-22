@@ -170,21 +170,6 @@ static int dec_is_allowed(dec_state_t *s, void *obj) {
     return 0;
 }
 
-static int dec_class_allowed(dec_state_t *s, const char *name) {
-    if (!s->has_allowed) return 1;
-    void *cls = dec_resolve_class(name);
-    if (!cls) return 0;
-    int guard = 0;
-    while (cls && guard++ < 64) {
-        for (size_t i = 0; i < s->nallowed; i++)
-            if (s->allowed[i] == cls) return 1;
-        void *next = class_getSuperclass(cls);
-        if (next == cls) break;
-        cls = next;
-    }
-    return 0;
-}
-
 static void *dec_make_string(const mb_h_io_bnode_t *n, int mutable) {
     if (!n || n->kind != MB_BN_STRING) return NULL;
     if (!mutable) return mb_h_io_string_len((const char *)n->bytes, n->len);
@@ -323,19 +308,35 @@ static void *dec_fallback_dict(dec_state_t *s, uint64_t uid,
     return md;
 }
 
+static int dec_class_supports_secure(void *cls) {
+    void *sel = sel_registerName("supportsSecureCoding");
+    if (!cls || !sel) return 0;
+    void *m = class_getClassMethod(cls, sel);
+    if (!m) return 0;
+    void *imp = method_getImplementation(m);
+    if (!imp) return 0;
+    if (mb_objc_is_host_class((mb_class_t *)cls))
+        return mb_h_io_invoke(imp, cls, sel, 0, 0, 0, 0) ? 1 : 0;
+    uint64_t r = 0;
+    if (!mb_h_io_guest_call((uint64_t)(uintptr_t)imp, U(cls), U(sel), 0, 0,
+                            &r))
+        return 0;
+    return r ? 1 : 0;
+}
+
 static void *dec_custom(dec_state_t *s, uint64_t uid, mb_h_io_bnode_t *node,
                         const char *cname, int depth) {
-    if (s->has_allowed && !dec_class_allowed(s, cname)) {
-        dec_fail(s);
-        return NULL;
-    }
+    /* Nested custom classes only have to support secure coding when
+     * requiresSecureCoding is set; explicit class/call checks happen in
+     * decodeObjectOfClass(es):forKey: and the +unarchived root entry
+     * points. */
     void *cls = dec_resolve_class(cname);
     if (!cls) return dec_fallback_dict(s, uid, node, cname, depth);
     void *sel = sel_registerName("initWithCoder:");
     void *m = sel ? class_getInstanceMethod(cls, sel) : NULL;
     if (!m) return dec_fallback_dict(s, uid, node, cname, depth);
     if (s->requires_secure) {
-        if (!mb_h_io_call_class(cls, "supportsSecureCoding", 0, 0, 0, 0)) {
+        if (!dec_class_supports_secure(cls)) {
             dec_fail(s);
             return NULL;
         }

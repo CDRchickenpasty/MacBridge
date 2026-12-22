@@ -1308,11 +1308,27 @@ static int enc_call_encode_with_coder(enc_state_t *s, void *obj, void *cls,
     return ok;
 }
 
+static int enc_class_supports_secure(void *cls) {
+    void *sel = sel_registerName("supportsSecureCoding");
+    if (!cls || !sel) return 0;
+    void *m = class_getClassMethod(cls, sel);
+    if (!m) return 0;
+    void *imp = method_getImplementation(m);
+    if (!imp) return 0;
+    if (mb_objc_is_host_class((mb_class_t *)cls))
+        return mb_h_io_invoke(imp, cls, sel, 0, 0, 0, 0) ? 1 : 0;
+    uint64_t r = 0;
+    if (!mb_h_io_guest_call((uint64_t)(uintptr_t)imp, U(cls), U(sel), 0, 0,
+                            &r))
+        return 0;
+    return r ? 1 : 0;
+}
+
 static uint64_t enc_custom_uid(enc_state_t *s, void *obj) {
     void *cls = object_getClass(obj);
     if (!cls) { enc_fail(s, "object without class"); return 0; }
     if (s->requires_secure) {
-        if (!mb_h_io_call_class(cls, "supportsSecureCoding", 0, 0, 0, 0)) {
+        if (!enc_class_supports_secure(cls)) {
             enc_fail(s, "class does not support secure coding");
             return 0;
         }

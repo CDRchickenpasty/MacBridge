@@ -12,11 +12,13 @@ static int g_model_num = 0;
 static int g_model_name_ok = 0;
 
 @interface HTKeyedModel : NSObject
++ (BOOL)supportsSecureCoding;
 - (void)encodeWithCoder:(NSCoder *)coder;
 - (instancetype)initWithCoder:(NSCoder *)coder;
 @end
 
 @implementation HTKeyedModel
++ (BOOL)supportsSecureCoding { return YES; }
 - (void)encodeWithCoder:(NSCoder *)coder {
     [coder encodeInt:77 forKey:@"num"];
     [coder encodeObject:@"hello" forKey:@"str"];
