@@ -213,7 +213,8 @@ static void *dec_value_dict(dec_state_t *s, mb_h_io_bnode_t *node) {
         text[sv->len] = 0;
         const char *p = text;
         for (int i = 0; i < nvals; i++) {
-            while (*p && (*p == '{' || *p == ' ' || *p == ',' || *p == '\t'))
+            while (*p && (*p == '{' || *p == '}' || *p == ' ' || *p == ',' ||
+                          *p == '\t'))
                 p++;
             char *end = NULL;
             vals[i] = strtod(p, &end);

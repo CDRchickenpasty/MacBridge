@@ -1199,12 +1199,7 @@ static mb_h_io_bnode_t *enc_value_node(enc_state_t *s, void *obj) {
     const uint8_t *bytes = NULL;
     size_t size = 0;
     const char *type = NULL;
-    int got = mb_h_io_value_get(obj, &bytes, &size, &type);
-    if (getenv("MB_OBJC_DEBUG"))
-        fprintf(stderr, "encvalue: obj=%p class=%s got=%d bytes=%p size=%zu type=%s\n",
-                obj, obj ? object_getClassName(obj) : "?", got,
-                (const void *)bytes, size, type ? type : "(null)");
-    if (!got || !type) return NULL;
+    if (!mb_h_io_value_get(obj, &bytes, &size, &type) || !type) return NULL;
     mb_h_io_bnode_t *d = mb_h_io_bnode_new(MB_BN_DICT);
     if (!d) return NULL;
     uint64_t cls = enc_class_uid(s, NSValue_class(), NULL);
