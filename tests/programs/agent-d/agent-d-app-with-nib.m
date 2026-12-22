@@ -3,7 +3,7 @@
 #include "nib_fixture_expect.h"
 
 extern int mb_appkit_nib_available(void);
-extern NSArray *mb_nib_load_named(const char *nib_name, void *owner);
+extern NSArray *mb_nib_load_named(const char *nib_name, id owner);
 
 @interface DAppNibMarker : NSObject
 @end

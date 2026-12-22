@@ -21,13 +21,13 @@ static int nib_expect_graph(NSArray *result, const char *tag) {
     } while (0)
     NIB_CK(result != nil, "result");
     if (!result) return 0;
-    NIB_CK([result count] == 4, "count");
+    NIB_CK([result count] == (NSUInteger)4, "count");
     NSWindow *win = nil;
     NSTextField *field = nil;
     NSButton *btn = nil;
     NSMenu *menu = nil;
     NSUInteger n = [result count];
-    if (n > 4) n = 4;
+    if (n > (NSUInteger)4) n = (NSUInteger)4;
     for (NSUInteger i = 0; i < n; i++) {
         id obj = [result objectAtIndex:i];
         if ([obj isKindOfClass:[NSWindow class]]) {

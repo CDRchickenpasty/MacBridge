@@ -3,7 +3,7 @@
 #include "nib_fixture_expect.h"
 
 extern int mb_appkit_nib_available(void);
-extern NSArray *mb_nib_load_path(const char *path, void *owner);
+extern NSArray *mb_nib_load_path(const char *path, id owner);
 extern char *getenv(const char *name);
 
 @interface DNibMarker : NSObject

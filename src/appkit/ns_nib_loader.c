@@ -741,8 +741,8 @@ static const char *nib_canonical_label(const char *label, char *buf,
         if (strcmp(label, known[i]) == 0) return label;
     for (size_t i = 0; alias[i].prop; i++) {
         if (strcmp(label, alias[i].prop) == 0) {
-            snprintf(buf, cap, "%s", alias[i].sel);
-            return buf;
+            if (nib_copy_name(buf, cap, alias[i].sel)) return buf;
+            return NULL;
         }
     }
     return NULL;
@@ -1004,7 +1004,12 @@ static void *load_file(const char *path, void *owner, const char *what) {
             void *desc = (void *)(uintptr_t)mb_h_io_call_instance(
                 err, "localizedDescription", 0, 0, 0, 0);
             const char *s = desc ? mb_h_io_nsstring_cstr(desc, NULL) : NULL;
-            if (s && s[0]) snprintf(detail, sizeof(detail), "%s", s);
+            if (s && s[0]) {
+                size_t n = strlen(s);
+                if (n >= sizeof(detail)) n = sizeof(detail) - 1;
+                memcpy(detail, s, n);
+                detail[n] = '\0';
+            }
         }
         mb_cf_set_error("nib loader: %s \"%s\": %s", what, path,
                         detail[0] ? detail : "unarchive failed");
