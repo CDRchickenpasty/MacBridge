@@ -90,9 +90,40 @@ int mb_h_io_guest_call(uint64_t fn, uint64_t x0, uint64_t x1, uint64_t x2,
         return 0;
     }
     mb_image_t *src = ctx->img;
-    size_t base_n = src->nsegs;
     int add_stack = g_outer_lo && g_outer_hi > g_outer_lo;
-    size_t extra = add_stack ? 3 : 2;
+    if (add_stack) {
+        int have_stk = 0;
+        for (size_t i = 0; i < src->nsegs; i++) {
+            if (src->segs[i].vmaddr == g_outer_lo &&
+                src->segs[i].vmsize == g_outer_hi - g_outer_lo) {
+                have_stk = 1;
+                break;
+            }
+        }
+        if (!have_stk) {
+            size_t old_n = src->nsegs;
+            mb_seg_map_t *ns = (mb_seg_map_t *)calloc(old_n + 1, sizeof(*ns));
+            if (!ns) {
+                munmap(stub_page, 4096);
+                munmap(ret_page, 4096);
+                return 0;
+            }
+            if (old_n && src->segs)
+                memcpy(ns, src->segs, old_n * sizeof(*ns));
+            mb_seg_map_t *os = &ns[old_n];
+            memcpy(os->segname, "__MB_HIO_OSTK", 14);
+            os->vmaddr = g_outer_lo;
+            os->vmsize = g_outer_hi - g_outer_lo;
+            os->maxprot = 3;
+            os->initprot = 3;
+            os->mapped = 1;
+            free(src->segs);
+            src->segs = ns;
+            src->nsegs = old_n + 1;
+        }
+    }
+    size_t base_n = src->nsegs;
+    size_t extra = 2;
     mb_seg_map_t *segs = (mb_seg_map_t *)calloc(base_n + extra,
                                                 sizeof(*segs));
     if (!segs) {
@@ -116,15 +147,6 @@ int mb_h_io_guest_call(uint64_t fn, uint64_t x0, uint64_t x1, uint64_t x2,
     ss->maxprot = 7;
     ss->initprot = 5;
     ss->mapped = 1;
-    if (add_stack) {
-        mb_seg_map_t *os = &segs[base_n + 2];
-        memcpy(os->segname, "__MB_HIO_OSTK", 14);
-        os->vmaddr = g_outer_lo;
-        os->vmsize = g_outer_hi - g_outer_lo;
-        os->maxprot = 3;
-        os->initprot = 3;
-        os->mapped = 1;
-    }
     mb_image_t fake = *src;
     fake.segs = segs;
     fake.nsegs = base_n + extra;

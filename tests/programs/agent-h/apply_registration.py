@@ -47,6 +47,16 @@ def replace_once(path, old, new, label):
     print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
 
 
+def ensure_block(path, marker, old, new, label):
+    """Insert a docs block once, even if later agents inserted text next to
+    the old anchor (the block is recognized by its own marker text)."""
+    text = read_text(path)
+    if marker in text:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    replace_once(path, old, new, label)
+
+
 def ensure_manifest_comment(path, header):
     text = read_text(path)
     if header in text:
@@ -88,13 +98,18 @@ def main():
     print("ok tests/run.sh: foundation/*.c wildcard includes agent H")
 
     # 1. src/shims.c: include, init call and lookup hook.
-    replace_once(
-        p("src", "shims.c"),
-        '#include "shims.h"\n',
-        '#include "mb_foundation_io.h"\n'
-        '#include "shims.h"\n',
-        "shims.c include mb_foundation_io.h",
-    )
+    shims_path = p("src", "shims.c")
+    if '#include "mb_foundation_io.h"' in read_text(shims_path):
+        print(f"ok {shims_path}: shims.c include mb_foundation_io.h "
+              "(already applied)")
+    else:
+        replace_once(
+            shims_path,
+            '#include "shims.h"\n',
+            '#include "mb_foundation_io.h"\n'
+            '#include "shims.h"\n',
+            "shims.c include mb_foundation_io.h",
+        )
     replace_once(
         p("src", "shims.c"),
         "void mb_shims_init(void) {\n"
@@ -155,13 +170,18 @@ def main():
   fi
 
 """
-    replace_once(
-        p("tests", "run.sh"),
-        "  # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)\n",
-        agent_h_block
-        + "  # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)\n",
-        "tests/run.sh agent H suite hook",
-    )
+    runsh_path = p("tests", "run.sh")
+    if "agent H: Foundation I/O and serialization ObjC guest tests" in read_text(runsh_path):
+        print(f"ok {runsh_path}: tests/run.sh agent H suite hook "
+              "(already applied)")
+    else:
+        replace_once(
+            runsh_path,
+            "  # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)\n",
+            agent_h_block
+            + "  # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)\n",
+            "tests/run.sh agent H suite hook",
+        )
 
     # 3. tests/programs.manifest: agent H tests use the ObjC runner, so only
     #    a comment is added (no build-clang-programs.sh entry).
@@ -228,8 +248,9 @@ its DESIGN.md for the approved DH-E1..DH-E6 scope and known gaps.  No
 existing Foundation or CF file is edited.
 
 """
-    replace_once(
+    ensure_block(
         p("ARCHITECTURE.md"),
+        "## Foundation I/O and serialization (agent H)\n",
         "## Design rules\n",
         arch_block + "## Design rules\n",
         "ARCHITECTURE.md agent H section",
@@ -250,8 +271,9 @@ existing Foundation or CF file is edited.
 | JSON/plist options, streaming, ICU regex, nib loading, proxy/relative dates | missing | explicit errors or documented limits; not claimed |
 
 """
-    replace_once(
+    ensure_block(
         p("COMPATIBILITY.md"),
+        "## Foundation I/O and serialization (agent H)\n",
         "## AArch64 instruction engine (`src/arm64.c`)\n",
         compat_block + "## AArch64 instruction engine (`src/arm64.c`)\n",
         "COMPATIBILITY.md agent H table",
@@ -267,8 +289,9 @@ existing Foundation or CF file is edited.
   (`run-agent-h.sh`, idempotent `apply_registration.py`); validated
   branch-locally with `make` and `tests/run.sh`.
 """
-    replace_once(
+    ensure_block(
         p("CHANGELOG.md"),
+        "- foundation: agent H I/O and serialization breadth — NSFileManager\n",
         "## 0.3.6 (in development)\n\n",
         "## 0.3.6 (in development)\n\n" + changelog_block,
         "CHANGELOG.md agent H entry",
@@ -294,10 +317,11 @@ main.c link-context hook; no existing Foundation, CF or AppKit file is
 edited.
 
 """
-    replace_once(
+    ensure_block(
         p("ARCHITECTURE.md"),
-        "## Design rules\n",
-        wave3_arch_block + "## Design rules\n",
+        "## Keyed archiving and Foundation breadth (agent H, Wave 3)\n",
+        "## Foundation I/O and serialization (agent H)\n",
+        wave3_arch_block + "## Foundation I/O and serialization (agent H)\n",
         "ARCHITECTURE.md agent H Wave 3 section",
     )
     wave3_compat_block = """## Keyed archiving and Foundation breadth (agent H, Wave 3)
@@ -317,10 +341,11 @@ edited.
 | TLS/HTTPS, chunked HTTP, ICU regex, KVC/KVO, NSNotificationCenter, NSInvocation, nib loading, NSKeyedArchiver XML | missing | explicit errors or documented limits; nib loading is agent D's |
 
 """
-    replace_once(
+    ensure_block(
         p("COMPATIBILITY.md"),
-        "## AArch64 instruction engine (`src/arm64.c`)\n",
-        wave3_compat_block + "## AArch64 instruction engine (`src/arm64.c`)\n",
+        "## Keyed archiving and Foundation breadth (agent H, Wave 3)\n",
+        "## Foundation I/O and serialization (agent H)\n",
+        wave3_compat_block + "## Foundation I/O and serialization (agent H)\n",
         "COMPATIBILITY.md agent H Wave 3 table",
     )
     wave3_changelog = """- foundation: agent H Wave 3 keyed archiving and Foundation breadth —
@@ -334,10 +359,12 @@ edited.
   and JSON options; main.c link-context hook via apply_registration.py;
   tests in `tests/programs/agent-h/` (12 new).
 """
-    replace_once(
+    ensure_block(
         p("CHANGELOG.md"),
-        "## 0.3.6 (in development)\n\n",
-        "## 0.3.6 (in development)\n\n" + wave3_changelog,
+        "- foundation: agent H Wave 3 keyed archiving and Foundation breadth",
+        "- foundation: agent H I/O and serialization breadth — NSFileManager\n",
+        wave3_changelog
+        + "- foundation: agent H I/O and serialization breadth — NSFileManager\n",
         "CHANGELOG.md agent H Wave 3 entry",
     )
     roadmap = read_text(p("ROADMAP.md"))
@@ -369,8 +396,6 @@ edited.
         write_text(p("ROADMAP.md"), "".join(lines))
         print(f"{'would patch' if CHECK else 'patched'} "
               f"{p('ROADMAP.md')}: ROADMAP.md Wave 3 note")
-    if marker not in roadmap and wave3_marker in roadmap:
-        pass
     roadmap = read_text(p("ROADMAP.md"))
     marker = "Foundation I/O + serialization (agent H"
     if marker in roadmap:
