@@ -90,6 +90,12 @@ jobs:
               build/mb-loader tests/fixtures/agent-h/agent-h-keyed-archive \
               2>&1 | tail -20 || true
           fi
+          echo "== keyed-unarchive-data trace =="
+          if [ -x tests/fixtures/agent-h/agent-h-keyed-unarchive-data ]; then
+            env -u MB_JIT MB_JIT=0 MB_OBJC_DEBUG=1 \
+              build/mb-loader tests/fixtures/agent-h/agent-h-keyed-unarchive-data \
+              2>&1 | tail -20 || true
+          fi
           echo "== end agent-h =="
       - name: Registration idempotency on plain main 054dec2
         run: |
