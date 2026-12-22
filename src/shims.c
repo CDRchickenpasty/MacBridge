@@ -1429,6 +1429,8 @@ static const shim_entry_t g_shims[] = {
 typedef struct { const char *name; void *addr; } data_sym_t;
 
 int mb_shim_call(void *fn, const uint64_t args[6], uint64_t *ret) {
+    if (mb_cf_shim_call(fn, args, ret)) return 1;
+    if (mb_appkit_shim_call(fn, args, ret)) return 1;
     if (mb_xpc_shim_call(fn, args, ret)) return 1;
     if (mb_cf_shim_call(fn, args, ret)) return 1;
     if (mb_appkit_shim_call(fn, args, ret)) return 1;

@@ -46,3 +46,21 @@ agent-e-operation-queue O2
 
 # Agent I: XPC / CFMessagePort guest ARM64 programs.
 agent-i-xpc-no-server O2
+agent-a-shim-fp        O2
+agent-a-cg-byvalue     O2
+agent-a-ct-byvalue     O2
+agent-a-oslog          O2
+agent-a-platform       O2
+agent-a-libsystem-audit O2
+
+# Agent F Wave 3: real fonts, moderate CG/CT guest ARM64 programs.
+agent-f-cg-path O2
+agent-f-cg-dash O2
+agent-f-cg-clip O2
+agent-f-cg-ctm O2
+agent-f-cg-gradient-linear O2
+agent-f-cg-gradient-radial O2
+agent-f-cg-byvalue O2
+agent-f-ct-attributed O2
+agent-f-ct-framesetter O2
+agent-f-ct-realtext O2

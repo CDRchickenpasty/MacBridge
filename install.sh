@@ -155,6 +155,7 @@ BIN="$HOME/.local/bin"; SHARE="$HOME/.local/share/macbridge"
 mkdir -p "$BIN" "$SHARE"
 cp -a "$SRC/macbridge" "$SRC/uninstall.sh" "$SRC/README.md" "$SRC/LICENSE" "$SHARE/" 2>/dev/null || true
 cp -a "$SRC"/src "$SRC"/scripts "$SRC"/tests "$SRC"/packaging "$SRC"/Makefile "$SRC"/lib "$SHARE/" 2>/dev/null || true
+python3 "$SHARE/src/replacements/gen_replacements.py" --root "$SHARE" "$SHARE/replacements" >/dev/null 2>&1 || true
 [[ -f $SRC/VERSION ]] && cp "$SRC/VERSION" "$SHARE/"
 [[ -x $SRC/build/mb-loader ]] && cp "$SRC/build/mb-loader" "$SHARE/mb-loader"
 chmod +x "$SHARE/macbridge" "$SHARE/uninstall.sh" "$SHARE/mb-loader" 2>/dev/null || true

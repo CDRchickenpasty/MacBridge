@@ -32,13 +32,15 @@ Legend: **CI-tested** = executed by GitHub Actions on Ubuntu/Debian/Arch;
 | `LC_LOAD_UPWARD_DYLIB`, `LC_LAZY_LOAD_DYLIB` | parsed and loaded eagerly; missing weak/lazy dependency resolves NULL |
 | `LC_ID_DYLIB` | install-name matching/deduplication |
 | `LC_RPATH` | @rpath expansion with @executable_path/@loader_path |
-| `LC_BUILD_VERSION` / `LC_VERSION_MIN_*` | parsed and recorded; symbol matching is name-only (versions not compared) |
+| `LC_BUILD_VERSION` / `LC_VERSION_MIN_*` | parsed and recorded (platform 1..12, tool records stored); symbol matching is name-only (versions not compared) |
 | `LC_DYLD_INFO(_ONLY)` | rebase/bind/weak/lazy streams applied eagerly; types 1/2/3; `BIND_OPCODE_THREADED` is an explicit error |
-| `LC_DYLD_CHAINED_FIXUPS` | pointer formats `DYLD_CHAINED_PTR_64` and `_64_OFFSET`; imports formats 1/2/3; multi-start is an explicit error |
+| `LC_DYLD_CHAINED_FIXUPS` | pointer formats `DYLD_CHAINED_PTR_64`/`_64_OFFSET` and `DYLD_CHAINED_PTR_32`/`_32_CACHE`/`_32_FIRMWARE`; imports formats 1/2/3; multi-start page chains supported (DB3.3 A); arm64e formats 7/9/12 are explicit errors |
 | `LC_DYLD_EXPORTS_TRIE` | export lookup incl. re-export terminals |
 | `LC_SYMTAB` / `LC_DYSYMTAB` | defined-symbol fallback / pointer sections for self-check and ObjC readout |
-| `dyld_shared_cache` dylibs | standalone files only; explicit error quoting the path (DB3 b) |
+| Apple install names | load-time map (DB3.1 A): libSystem.B/libSystem -> shim table; libobjc.A, Foundation, AppKit, CoreFoundation, CoreGraphics, CoreText, Dispatch, Security -> replacement dylibs under MB_REPLACE_PREFIX (MB_DYLD_MAP override); other /usr/lib or /System/Library paths -> explicit `not provided` error naming the quoted path and framework (DB3.5) |
 | dlclose | no-op; images stay mapped and handles remain usable |
+| `__objc_stubs` | exposed for C; clang 15+ 16-byte stubs calling objc_msgSend (DB3.4 A) |
+| `__objc_classrefs`, `__objc_superrefs` | pointer sections exposed beside classlist/selrefs/protolist |
 
 ## CoreFoundation subset (agent D)
 
@@ -62,6 +64,22 @@ Legend: **CI-tested** = executed by GitHub Actions on Ubuntu/Debian/Arch;
 | .app loader (binary Info.plist, Contents/Frameworks) | implemented | Contents/MacOS/<exec>; mb_dyld_dlopen when mb_dyld.h present; marked fallback; exit status propagated |
 | Window rendering | implemented | X11 pixels + built-in 5x7 ASCII bitmap font; no CoreGraphics/Quartz/CA/Metal |
 | NSMenu/NSButton/NSTextView/nib/Auto Layout/native menu bar | missing | deferred; not claimed |
+
+## Keyed archiving and Foundation breadth (agent H, Wave 3)
+
+| Feature | Status | Notes |
+|---|---|---|
+| NSKeyedArchiver/NSKeyedUnarchiver | CI-tested | bplist00 graph; custom NSCoding via guest callbacks; NSValue/NSIndexSet; binary output only; dictionary fallback for AppKit class dicts (D nib contract) |
+| NSValue/NSIndexSet | CI-tested | scalar/pointer/struct NSValue; sorted non-overlapping index ranges |
+| NSDateFormatter/NSNumberFormatter | CI-tested | ICU-lite pattern subset; DecimalStyle/NoStyle; small built-in locale table (en_US/en_US_POSIX/en_GB/de_DE/fr_FR) |
+| NSLocale/NSTimeZone/NSCalendar/NSDateComponents | CI-tested | fixed-offset UTC/GMT names; Gregorian only; strict component validation |
+| NSProcessInfo | CI-tested | arguments/environment/processName/processIdentifier from loader _NXArgc/_NXArgv/_environ |
+| NSFileHandle | CI-tested | host fd read/write/seek/close; writing opens/truncates |
+| NSTimer + NSRunLoop addTimer:forMode: | CI-tested | D public CFRunLoopTimer host API; guest callback re-entry |
+| NSURL HTTP + NSURLSession/NSURLRequest/NSURLResponse/NSHTTPURLResponse | CI-tested | plain HTTP only; synchronous resume; no TLS/chunked/redirects/cookies/cache |
+| NSBundle en.lproj + inDirectory: | CI-tested | en.lproj development-region lookup only |
+| NSPropertyListSerialization all types/options; NSJSONSerialization options | CI-tested | binary null/UID via H bplist00 reader; XML has no null; mutable containers/leaves, pretty/sorted keys |
+| TLS/HTTPS, chunked HTTP, ICU regex, KVC/KVO, NSNotificationCenter, NSInvocation, nib loading, NSKeyedArchiver XML | missing | explicit errors or documented limits; nib loading is agent D's |
 
 ## Foundation I/O and serialization (agent H)
 
@@ -91,6 +109,29 @@ Legend: **CI-tested** = executed by GitHub Actions on Ubuntu/Debian/Arch;
 | XPC error objects, XPC_TYPE_*, null/bool/double/uuid | missing | NULL is the only failure event; documented, no silent no-op |
 | NSXPCConnection / ObjC XPC wrappers | missing | deferred (DI-E5) |
 | Authentication / entitlements | missing | filesystem permissions only (DI-E4) |
+
+## CoreFoundation subset (agent D)
+
+| Feature | Status | Notes |
+|---|---|---|
+| CFString / CFArray / CFDictionary / CFNumber / CFBoolean | implemented | CFBasic opaque handles; CFType callbacks retain/release/compare |
+| CFData / CFURL / CFDate | implemented | binary plist support objects; URL from filesystem path |
+| CFRunLoop | implemented | single-threaded main loop; sources, timers, self-pipe, X11/fd polling |
+| CFBundle + bplist00 | implemented | binary Info.plist only; CFBundleExecutable/identifier; XML plist returns NULL with error |
+| CFBinaryPListCreate | implemented | returns CFTypeRef decoded root; truncated/XML/null rejected with error |
+| CFString/CFArray/CFRunLoop host shims | implemented | mb_cf_shim_lookup/mb_cf_shim_call wired by registration script |
+| Allocator/locales/formatters/mutable CF types/streams/XML plist | missing | deferred; not claimed |
+
+## AppKit subset and .app bundles (agent D)
+
+| Feature | Status | Notes |
+|---|---|---|
+| NSApplication / NSResponder / NSWindow / NSView / NSTextField | implemented | C-shim path; X11 under Xvfb; Cmd-Q, close button and timer terminate |
+| NSEvent / responder chain | implemented | key/flag/mouse events from X11; no text input/IME |
+| C-shim delegate + ObjC bridge hook | implemented | delegate guest re-entry via mb_a64_run; ObjC bridge post-merge |
+| .app loader (binary Info.plist, Contents/Frameworks) | implemented | Contents/MacOS/<exec>; mb_dyld_dlopen when mb_dyld.h present; marked fallback; exit status propagated |
+| Window rendering | implemented | X11 pixels + built-in 5x7 ASCII bitmap font; no CoreGraphics/Quartz/CA/Metal |
+| NSMenu/NSButton/NSTextView/nib/Auto Layout/native menu bar | missing | deferred; not claimed |
 
 ## AArch64 instruction engine (`src/arm64.c`)
 
@@ -166,6 +207,19 @@ CoreAudio, Metal.
 | Associated objects | CI-tested | retain/copy/assign policies, dropped on object destroy, mutex-serialised |
 | `mb_objc_register_image(handle_or_img)` | CI-tested | NULL = main image; idempotent per image/handle/classlist; strict per-handle section reads; protocols -> selrefs -> classes -> categories -> queued `+load` |
 | Thread-safe weak references | CI-tested | weak/refcount tables under the `mb_thread.h` mutex; `objc_loadWeakRetained` retains under the lock; concurrent release/load/store/destroy test |
+| KVC (`valueForKey:` / `setValue:forKey:` + key paths) | CI-tested | getter/setter/ivar auto-discovery, `+accessInstanceVariablesDirectly`, NSNumber boxing, undefined-key methods, batch dictionary access; `tests/programs/agent-c/agent-c-kvc.m` |
+| KVO (single key) | CI-tested | automatic setter KVO via per-class `NSKVONotifying_<Class>`, New/Old/Initial/Prior options, change dictionary kind/old/new keys, context-specific removal; `agent-c-kvo-basic.m`, `agent-c-kvo-options.m` |
+| NSNotificationCenter / NSNotification / NSNotificationQueue | CI-tested | selector and block observations, name/object filtering, tokens, `userInfo`, synchronous queue enqueue; `agent-c-notification-selector.m`, `agent-c-notification-block.m` |
+| NSMethodSignature / NSInvocation | CI-tested | type-encoding parser, integer/pointer arguments (indices 2..5), x0 return, `invokeWithTarget:`, `retainArguments`, `performSelector:`; `agent-c-invocation.m` |
+| Method swizzling / replacement | CI-tested | `class_addMethod`, `class_replaceMethod`, `method_setImplementation`, `method_exchangeImplementations`, argument/return introspection, `object_setClass`; mutates the same method table used by class registration (host-registered Foundation/AppKit-path class methods can be swapped and restored); `agent-c-swizzle.m` |
+| Class clusters / NS<->CF bridge | CI-tested | `__NSCFString`/`__NSCFArray`/`__NSCFDictionary`/`__NSCFNumber`/`__NSCFData` factories, cached NSString<->CFString/NSArray<->CFArray/NSNumber<->CFNumber/NSData<->CFData identity, type-ID mapping; `agent-c-bridging.m` |
+| `@synchronized` | CI-tested | per-object recursive mutex, nested regions and guest thread exclusion; `agent-c-sync.m` |
+| NSFastEnumeration | CI-tested | `countByEnumeratingWithState:objects:count:` on NSArray/NSDictionary with guest-arena batches; `agent-c-fastenum.m` |
+| NSProxy | CI-tested | root proxy class with `methodSignatureForSelector:`/`forwardInvocation:` forwarding through `invokeWithTarget:`; `agent-c-proxy.m` |
+| Struct/union `@property` synthesis | CI-tested | <=16-byte integer/pointer composites via a guest return trampoline (x0/x1) and host setter (x2/x3); **HFA structs (CGPoint/CGRect) are NOT synthesized** (no FP-field layout; use manual accessors); `agent-c-struct-property.m` |
+| `+initialize` thread safety | CI-tested | one initializer per class, other threads wait on the init condition before dispatch; `agent-c-initialize-thread.m` |
+| Weak zeroing stress | CI-tested | weak slots zeroed under concurrent allocate/release; `agent-c-weak-stress.m` |
+| Documented gaps (Wave 3) | explicit | collection KVO (Insertion/Removal/Replacement, indexes key) and dotted KVO key paths not observed; observers not retained; direct ivar KVO needs manual will/did; NSInvocation struct/float/double args, struct returns, >4 user arguments and object return retention; direct `CFGetTypeID` on an NS object, CFDictionary -> NS, CFBoolean/CFURL/CFDate; HFA structs (CGPoint/CGRect) are not synthesized as properties, nor are FP/HFA or >16-byte structs and array/vector properties; swizzling classifies IMPs outside the main image segments as host; notification queue/coalescing is synchronous; enumeration mutation not detected; NSProxy default `methodSignatureForSelector:` is nil |
 | Documented gaps | explicit | guest block copy/dispose helper invocation and byref keep/destroy helpers, guest `copy` IMPs under COPY policy (retain fallback), `protocol_getMethodDescription` types word (single-x0 shim return), struct/union/array/vector `@property` synthesis, arena-bounded buffers (bump arena slots not reclaimed until process exit; `shim_free` skips them), `@throw` unwinding (DC-E1 c) |
 
 
@@ -244,3 +298,57 @@ and call it later.
 | NSOperation / NSOperationQueue | CI-tested (no blocks: addOperation:/wait; with blocks: addOperationWithBlock:/blockOperationWithBlock:) | host ObjC classes; `maxConcurrentOperationCount`, suspend/resume, mainQueue, operationCount |
 | Barrier APIs, fd/read/write/memory-pressure sources, `dispatch_queue_create_with_target`, `dispatch_walltime` | missing | deferred, documented in `tests/programs/agent-e/DESIGN.md` |
 | NSOperation subclassing (`-main`/`-start`), dependencies, priorities, KVO | missing | deferred |
+
+## Full-register shim ABI and libSystem additions (agent A Wave 3)
+
+| Feature | Status | Notes |
+|---|---|---|
+| `mb_shim_abi_v_t` full-register ABI (x0..x7 + d0..d7 in; x0/x1 + v0..v3 out) | CI-tested | `src/mb_shim_abi.h`; `mb_shim_call()` keeps its x0..x5 signature for legacy callers; `mb_shim_call_fp()`/`mb_shim_lookup_by_abi()` expose the convention |
+| By-value CG/CT symbols (Apple names) | CI-tested (guest) | adapters translate CGRect/CGPoint/CGColorComponents/CGFloat/CFString into agent F's pointer-form core; the legacy pointer-form register shape is still accepted for F's tests (heuristic probe, documented) |
+| libm double functions (31: sin/cos/tan/asin/acos/atan/atan2/sinh/cosh/tanh/sqrt/pow/exp/exp2/expm1/log/log2/log10/log1p/cbrt/hypot/fabs/floor/ceil/round/fmod/fmin/fmax/copysign/ldexp/modf) | CI-tested (guest) | `MB_SHIM_ABI_FP` (d0/d0-d1 in, v0 out); `modf` writes its integer out pointer through x0 |
+| os_log family (`_os_log`, `_os_log_create`, `_os_log_with_type`, `_os_log_impl`, `_os_log_error_impl`, `_os_log_default`) | CI-tested (guest + stderr assertion) | `mb-oslog: subsystem: category: type: message` on stderr; stack-slot varargs at the caller SP; `%@`/`%{public}@` as a C string; `_os_log_impl` prints the format only; `MB_OSLOG=0` silences; no syslog |
+| Platform version probes (`___isPlatformVersionAtLeast`, `___isOSVersionAtLeast`) | CI-tested (guest) | default current version 14.0.0; `MB_MACOS_VERSION`/`MB_PLATFORM_VERSION` override (untested) |
+| `clock_gettime_nsec_np`, `getpagesize`, `uname`, `dlopen`/`dlsym`/`dlclose` | CI-tested (guest) | `clock_gettime_nsec_np` maps the Darwin clock ids; `uname` fills the Darwin 5x256 `utsname`; `dlopen`/`dlsym`/`dlclose` wrap agent B's `mb_dyld_*`; `getpagesize` returns the host page size (4 KiB, not Apple's 16 KiB) |
+| `strlcpy`, `strlcat`, `strnlen`, `strspn`, `strcspn`, `strpbrk`, `memmem`, `bcmp` | CI-tested (guest) | BSD/glibc-missing string helpers as INT shims |
+| `sysctl`/`sysctlbyname`, `fcntl`/`ioctl`/`poll`, signals, `posix_spawn`, `_os_unfair_lock_*`, float libm, `dlerror` | missing | explicit gaps (`SHIM_GAP_AUDIT.md`) |
+| By-value probe limitation | limited | an Apple by-value caller whose unspecified x1/x2 happens to be a readable guest pointer to a plausible struct is treated as the pointer form; the `_CTLineDraw` context registry is deterministic |
+
+`src/shims.c` stays the source of truth for guest bind resolution:
+agent B's replacement libSystem dylib re-exports the same shim names and
+does not define duplicate symbols; XPC symbols remain agent I's and
+libdispatch symbols agent E's.
+
+## AppKit Wave 3 controls, menus, nib loader and run loop (agent D)
+
+| Feature | Status | Notes |
+|---|---|---|
+| NSControl / NSButton / NSTextField delegate / NSTextView | implemented | target/action click, controlTextDidChange:, plain-text string/editable |
+| NSAlert / NSWindowController / NSPanel | implemented | transient modal window + one X11 pump; nib-name init guarded by H; floating flag |
+| NSScrollView / NSProgressIndicator / NSTabView(+Item) | implemented | documentView + vertical flag; determinate/indeterminate; add/select/count |
+| NSMenu / NSMenuItem (in-app) | implemented | title/items/action/enabled/submenu; no X11/global menu bar |
+| Nib loader (`mb_appkit_nib_available`, `mb_nib_load_named/path`) | implemented with H Wave 3, attributed on main 054dec2 | H `mb_fio_keyed_unarchive_top`/`mb_fio_keyed_free_top` graph walk; builds NSWindow/NSPanel/views/controls/NSMenu/NSMenuItem/NSAlert/NSWindowController/NSTabViewItem, wires NSNib outlet/control connectors; generated bplist00 fixture; unknown class dicts pass through, unknown connector selector errors |
+| Real X11 WM hints + Q keycode/Cmd-Q + WM_DELETE + resize | implemented | WM_CLASS/WM_NORMAL_HINTS/WM_PROTOCOLS/_NET_WM_NAME; Xvfb hints checked, real-WM decorations attributed |
+| ObjC guest NSView subclass drawRect → F pointer-form CG | implemented | content view drawRect over white backdrop; dirty rect in FP snapshot; 5x7 text over blit; no by-value CG shims |
+| Run-loop pump (`mb_appkit_runloop_pump`) | implemented | E main-queue pump + CFRunLoopRunInMode + X11 fd/timers on the main thread |
+| X11 menu bar / Auto Layout / CoreAnimation / rich text / full nib decoding | missing | deferred; not claimed |
+
+## CoreGraphics and CoreText Wave 3 subset (agent F)
+
+Wave 3 adds real TrueType `glyf` fonts (antialiased outline coverage,
+hhea/hmtx metrics, cmap 0/4/6/12, simple + XY composite; **CFF/OTTO
+deferred** with an explicit load failure), attributed runs
+(font/color/underline, scalar offsets), `CTFramesetter` greedy wrapping,
+affine CTMs, save/restore state, antialiased clipping paths/rects, line
+cap/join/miter/dash state, retained `CGPath`, offscreen bitmap contexts
+and snapshots, blend modes (normal/multiply/screen/overlay/copy/plus
+lighter), device RGB/gray color spaces, linear + two-circle radial
+gradients, and **PNG deferred** (`CGImageCreateWithPNGData` returns NULL
++ `mb_cg_last_error`).  Shadows are deferred (DF3.4 option a).  Wave 2
+bitmap text, binary pixel-center fill/stroke and exact pixel outputs are
+preserved for the default state.  Pointer-form ABI only; agent A's
+FP-register adapter maps Apple by-value calls (`CGPoint`/`CGRect`/
+`CGColorComponents`/`CGAffineTransform`/`double` in v0-v3/d0) to the
+pointer-form core.  Agent-f guest tests are compiled with
+`-fno-vectorize -fno-slp-vectorize` (only for `tests/programs/agent-f/*`)
+because the shared arm64 engine lacks some FCSEL/NEON auto-vectorized
+forms; other agents' suites keep their existing flags and are unaffected.

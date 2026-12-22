@@ -8,8 +8,8 @@ Legend: **not started**, **in development**, **implemented (CI-tested)**, **plan
 | 2 | ARM64 "Hello World" via translated Darwin syscalls / libSystem | implemented (CI-tested) | `hello_bind`, `hello_chain` -> "Hello, world!" on x86-64 |
 | 3 | ARM64 dynamic linking + basic libSystem | in development | dyld opcodes, chained fixups, export trie, shim dispatch; dyld image graph, eager binds, two-level/reexport/weak symbols and ObjC section exposure (agent B) |
 | 4 | Unmodified ARM64 macOS CLI applications | in development | widen AArch64 decoder + libSystem shims |
-| 5 | Basic Objective-C Foundation app | in development | ObjC runtime + minimal Foundation + language gaps (agent C: ABI 2 metadata, dispatch stub, ARC/weak, @property synthesis, blocks, protocols, associated objects, NSMutableString, stack-passed varargs, register_image; `tests/programs/agent-c/`); Foundation I/O + serialization (agent H: NSFileManager/NSURL/NSData file ops/plist/JSON/NSUserDefaults/NSBundle/NSDate/NSRegularExpression; `tests/programs/agent-h/`) |
-| 6 | First GUI app in a native Linux window | in development | AppKit subset + X11/Xvfb + .app loader (agent D); software CoreGraphics + minimal CoreText (agent F, own 5x7 bitmap font); CoreAnimation/Metal deferred |
+| 5 | Basic Objective-C Foundation app | in development | ObjC runtime + minimal Foundation + language gaps (agent C: ABI 2 metadata, dispatch stub, ARC/weak, @property synthesis, blocks, protocols, associated objects, NSMutableString, stack-passed varargs, register_image; `tests/programs/agent-c/`); Foundation I/O + serialization (agent H: NSFileManager/NSURL/NSData file ops/plist/JSON/NSUserDefaults/NSBundle/NSDate/NSRegularExpression; `tests/programs/agent-h/`); Wave 3 keyed archiving + Foundation breadth (agent H: NSKeyedArchiver/NSKeyedUnarchiver, NSValue/NSIndexSet, formatters/locale/timezone/calendar, NSProcessInfo/NSFileHandle/NSTimer, NSURLSession HTTP, NSBundle en.lproj, plist/JSON options; `tests/programs/agent-h/`) |
+| 6 | First GUI app in a native Linux window | in development | AppKit subset + X11/Xvfb + .app loader (agent D); software CoreGraphics + minimal CoreText (agent F, own 5x7 bitmap font + Wave 3 real TTF fonts, attributed layout, CTM/clip/gradients); CoreAnimation/Metal deferred |
 | 7 | ARM64→x86-64 dynamic recompilation + block cache | planned | decoder in `src/arm64.c` is the front end; add x86-64 codegen + cache |
 | 8 | Wider frameworks, Metal→Vulkan, real apps | planned | Metal translation design after MoltenVK/DXVK model |
 
@@ -45,6 +45,26 @@ SendRequest/Invalidate over an AF_UNIX stream transport in `$MB_XPC_DIR`/
 NSXPCConnection, authentication or run-loop source.  Guest tests:
 `tests/programs/agent-i/run-xpc-test.sh`; registration:
 `tests/programs/agent-i/apply_registration.py`.
+
+## Objective-C runtime breadth (agent C, Wave 3)
+
+Landed: KVC (`valueForKey:`/`setValue:` + key paths), KVO (single key,
+automatic setter KVO, New/Old/Initial/Prior), NSNotificationCenter and
+NSNotificationQueue, NSMethodSignature/NSInvocation, method swizzling /
+replacement, `__NSCF*` class clusters + NS<->CF bridge, `@synchronized`,
+NSFastEnumeration, NSProxy forwarding, struct/union `@property` synthesis
+(<=16 bytes non-FP; HFA structs such as CGPoint/CGRect are skipped),
+`+initialize` thread safety.  Remaining gaps:
+collection KVO and dotted KVO key paths, NSInvocation struct/float
+arguments and struct returns, direct CFGetTypeID on NS objects,
+CFDictionary -> NS, HFA (CGPoint/CGRect) and >16-byte struct properties,
+enumeration mutation detection, notification queue coalescing.  Tests:
+`tests/programs/agent-c/agent-c-kvc.m`, `agent-c-kvo-basic.m`,
+`agent-c-kvo-options.m`, `agent-c-notification-selector.m`,
+`agent-c-notification-block.m`, `agent-c-invocation.m`,
+`agent-c-swizzle.m`, `agent-c-bridging.m`, `agent-c-struct-property.m`,
+`agent-c-sync.m`, `agent-c-initialize-thread.m`,
+`agent-c-weak-stress.m`, `agent-c-fastenum.m`, `agent-c-proxy.m`.
 
 ## Next work items
 
