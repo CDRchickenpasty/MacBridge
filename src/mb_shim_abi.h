@@ -76,15 +76,16 @@ void *mb_shim_lookup_by_abi(const char *name, mb_shim_abi_kind_t *kind_out);
 int mb_shim_call_fp(void *fn, mb_shim_abi_v_t *abi);
 
 /* Engine <-> shim bridge.  src/arm64.c calls mb_shim_abi_prepare() with
- * x0..x7, the v0..v7 low halves (d0..d7) and the guest stack pointer
- * (Apple variadic stack slots) before mb_shim_call(), then
- * mb_shim_abi_finish() after the legacy x0 result has been stored: it
- * merges x1 and v0..v3 back only when the called shim was
- * MB_SHIM_ABI_FP.  The state is per host thread (each guest worker
- * thread has its own).  prepare clears any previous pending state. */
-void mb_shim_abi_prepare(uint64_t sp, const uint64_t x[8],
-                         const uint64_t v[32][2]);
-void mb_shim_abi_finish(uint64_t *x, uint64_t v[32][2]);
+ * x[0..7] = x0..x7, the flat v array v[2*i] = low 64 bits of v_i (the
+ * d_i argument registers, i = 0..7; v[2*i + 1] = high half) and the
+ * guest stack pointer (Apple variadic stack slots) before
+ * mb_shim_call(), then mb_shim_abi_finish() after the legacy x0 result
+ * has been stored: it merges x1 and v0..v3 (v[2*i] = low, v[2*i + 1] =
+ * high, i = 0..3) back only when the called shim was MB_SHIM_ABI_FP.
+ * The state is per host thread (each guest worker thread has its own).
+ * prepare clears any previous pending state. */
+void mb_shim_abi_prepare(uint64_t sp, const uint64_t *x, const uint64_t *v);
+void mb_shim_abi_finish(uint64_t *x, uint64_t *v);
 
 /* 1 when [addr, addr + len) is readable guest memory on the current
  * thread: the current image's segments, an agent A worker's synthetic
