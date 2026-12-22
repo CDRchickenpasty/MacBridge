@@ -144,6 +144,32 @@ static nib_entry_t *nib_ctx_find(nib_ctx_t *ctx, void *hobj) {
     return NULL;
 }
 
+static int nib_ctx_has_cptr(nib_ctx_t *ctx, void *cptr) {
+    if (!ctx || !cptr) return 0;
+    for (size_t i = 0; i < ctx->count; i++)
+        if (ctx->entries[i]->cptr == cptr) return 1;
+    return 0;
+}
+
+/* NSWindow_initWithContentRect creates an internal default content view.
+ * A nib's setContentView: connector replaces it; drop that unreferenced
+ * default view (never wrapped, no subviews/state) so the load does not
+ * leak it as a definite loss.  A decoded content view stays owned by
+ * its graph entry/cache and is never freed here. */
+static void nib_window_set_content(nib_ctx_t *ctx, struct mb_nswindow *w,
+                                   struct mb_nsview *v) {
+    if (!w) return;
+    struct mb_nsview *old = w->content_view;
+    NSWindow_setContentView(w, v);
+    if (old && old != v && !nib_ctx_has_cptr(ctx, old) &&
+        old->head.magic == MB_NS_MAGIC && old->head.kind == MB_NS_KIND_VIEW &&
+        old->nsubviews == 0 && old->subviews == NULL && old->text == NULL &&
+        old->text_len == 0 && old->delegate == NULL && old->target == NULL &&
+        old->action == NULL && old->document_view == NULL &&
+        old->tab_items == NULL)
+        free(old);
+}
+
 static nib_entry_t *nib_ctx_add(nib_ctx_t *ctx, void *hobj) {
     if (!ctx || !hobj) return NULL;
     if (ctx->count == ctx->cap) {
@@ -481,7 +507,7 @@ static int nib_build_window(nib_ctx_t *ctx, nib_entry_t *e, void *hobj,
         nib_entry_t *ve = nib_resolve_entry(ctx, cv, depth + 1);
         if (ctx->failed) return 0;
         if (ve && ve->cptr && nib_is_view_name(ve->class_name))
-            NSWindow_setContentView(w, ve->cptr);
+            nib_window_set_content(ctx, w, (struct mb_nsview *)ve->cptr);
     }
     return 1;
 }
@@ -772,7 +798,8 @@ static int nib_apply_outlet(nib_ctx_t *ctx, nib_entry_t *src, void *dst_h,
                      "not a view");
             return 0;
         }
-        NSWindow_setContentView(src->cptr, dst ? dst->cptr : NULL);
+        nib_window_set_content(ctx, (struct mb_nswindow *)src->cptr,
+                               dst ? (struct mb_nsview *)dst->cptr : NULL);
         return 1;
     }
     if (strcmp(selname, "setDelegate:") == 0) {
