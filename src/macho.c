@@ -576,6 +576,15 @@ void mb_stack_bounds(uint64_t *lo, uint64_t *hi) {
     if (hi) *hi = g_stack_hi;
 }
 
+/* Restore bounds saved before a nested mb_a64_run (agent D
+ * ObjC bridge re-entry): the suspended outer engine must keep
+ * accepting addresses on its own stack after the nested guest
+ * IMP returns. */
+void mb_stack_set_bounds(uint64_t lo, uint64_t hi) {
+    g_stack_lo = lo;
+    g_stack_hi = hi;
+}
+
 int mb_build_stack(int argc, char **argv, char **envp,
                    uint64_t *sp_out, uint64_t *argv_out, uint64_t *envp_out,
                    uint64_t *apple_out, char *err, size_t errlen) {

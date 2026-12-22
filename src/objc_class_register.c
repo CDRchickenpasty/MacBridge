@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
 
 #include "objc_internal.h"
 
@@ -232,6 +233,28 @@ static int g_hook_active;
 static void *g_dealloc_active_obj;
 static void *g_cxx_active_obj;
 
+/* +initialize thread safety: one initializing class at a time, guarded by
+ * a condition variable; other threads wait for the initializing thread to
+ * finish before dispatching their message. */
+static pthread_mutex_t g_init_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_init_cond = PTHREAD_COND_INITIALIZER;
+static mb_class_info_t *g_init_running_info;
+static unsigned long g_init_running_thread;
+
+static void mb_init_finish_current(void) {
+    unsigned long me = (unsigned long)pthread_self();
+    pthread_mutex_lock(&g_init_lock);
+    if (g_init_running_info && g_init_running_thread == me) {
+        mb_class_info_t *ci = g_init_running_info;
+        g_init_running_info = NULL;
+        g_init_running_thread = 0;
+        ci->init_state = 2;
+        ci->init_owner = 0;
+        pthread_cond_broadcast(&g_init_cond);
+    }
+    pthread_mutex_unlock(&g_init_lock);
+}
+
 static int mb_sel_eq(const char *a, const char *b) {
     return a && b && strcmp(a, b) == 0;
 }
@@ -415,6 +438,7 @@ int mb_objc_try_hook(mb_lookup_out_t *out) {
 }
 
 void mb_objc_hook_done(void) {
+    mb_init_finish_current();
     if (g_dealloc_active_obj) {
         void *obj = g_dealloc_active_obj;
         g_dealloc_active_obj = NULL;
@@ -429,7 +453,12 @@ void mb_objc_hook_done(void) {
 }
 
 int mb_objc_prepare_initialize(uint64_t receiver, mb_lookup_out_t *out) {
-    if (g_hook_active || !receiver) return 0;
+    unsigned long me = (unsigned long)pthread_self();
+    if (!receiver) return 0;
+    if (g_hook_active) {
+        if (!g_init_running_info) return 0;          /* load/dealloc/cxx hook */
+        if (g_init_running_thread == me) return 0;   /* nested in our own */
+    }
     mb_class_t *rcls = *(mb_class_t **)(uintptr_t)receiver;
     if (!rcls) return 0;
     mb_class_t *target = mb_objc_is_meta_class(rcls) ? (mb_class_t *)(uintptr_t)receiver
@@ -444,10 +473,22 @@ int mb_objc_prepare_initialize(uint64_t receiver, mb_lookup_out_t *out) {
     for (int i = n - 1; i >= 0; i--) {
         mb_class_t *c = chain[i];
         mb_class_info_t *ci = mb_objc_register_info(c);
-        if (!ci || ci->initialized) continue;
-        ci->initialized = 1;
+        if (!ci) continue;
         mb_method_entry_t *m = mb_find_own_initialize(c);
+        pthread_mutex_lock(&g_init_lock);
+        while (ci->init_state == 1 && ci->init_owner != me)
+            pthread_cond_wait(&g_init_cond, &g_init_lock);
+        if (ci->init_state == 2) {
+            pthread_mutex_unlock(&g_init_lock);
+            continue;
+        }
         if (m) {
+            ci->init_state = 1;
+            ci->init_owner = me;
+            ci->initialized = 1;
+            g_init_running_info = ci;
+            g_init_running_thread = me;
+            pthread_mutex_unlock(&g_init_lock);
             g_hook_active = 1;
             out->imp = (uint64_t)(uintptr_t)m->imp;
             out->kind = MB_IMP_HOOK;
@@ -456,6 +497,10 @@ int mb_objc_prepare_initialize(uint64_t receiver, mb_lookup_out_t *out) {
             out->sel = (uint64_t)(uintptr_t)mb_objc_intern_sel("initialize");
             return 1;
         }
+        ci->init_state = 2;
+        ci->init_owner = 0;
+        ci->initialized = 1;
+        pthread_mutex_unlock(&g_init_lock);
     }
     return 0;
 }
@@ -463,8 +508,14 @@ int mb_objc_prepare_initialize(uint64_t receiver, mb_lookup_out_t *out) {
 /* ------------------------------------------------------ image registration */
 
 static void *g_bootstrap_image;
+/* Image whose classes are being registered right now: dyld registers the
+ * main image's ObjC metadata during link, before mb_appkit_set_link_ctx /
+ * mb_objc_bootstrap, so segment appends made while synthesizing (the
+ * struct-getter trampoline page) fall back to this image. */
+static void *g_reg_image;
 
 void *mb_objc_bootstrap_image(void) { return g_bootstrap_image; }
+void *mb_objc_registration_image(void) { return g_reg_image; }
 
 /* Per-image registration: walk protocols -> selrefs -> classes
  * (superclass-first through mb_objc_register_info's recursion) ->
@@ -545,8 +596,11 @@ int mb_objc_register_image(void *handle_or_img) {
     uint64_t cat = 0, catc = 0;
     if (mb_objc_catlist(handle_or_img, resolved, &cat, &catc) != 0)
         return MB_ERR_FORMAT;
+    void *prev_reg_image = g_reg_image;
+    g_reg_image = resolved ? resolved : handle_or_img;
     int rc = mb_objc_register_sections_full(cl, clc, sr, src, pl, plc,
                                             cat, catc);
+    g_reg_image = prev_reg_image;
     if (rc != MB_OK) return rc;
     if (g_nimg_regs < 32) {
         g_img_regs[g_nimg_regs].handle = handle_or_img;
@@ -576,6 +630,7 @@ int mb_objc_bootstrap(void *img) {
     if (!img) return MB_ERR_FORMAT;
     mb_objc_runtime_init();
     g_bootstrap_image = img;
+    mb_objc_kvo_attach_slots(img);
     int rc = mb_objc_register_image(img);
     if (rc != MB_OK) return rc;
     if (getenv("MB_OBJC_DEBUG")) mb_objc_debug_dump();

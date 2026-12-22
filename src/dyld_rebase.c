@@ -278,10 +278,17 @@ static int dyld_apply_rebase_stream(dyld_env_t *env, mb_dyld_node_t *node) {
     return MB_OK;
 }
 
+static int dyld_chained_node_ptr_info(mb_dyld_node_t *node, int *is32,
+                                        int *has_bind_bit);
+
 /* Self-check for chained-fixups images: pointer sections must hold runtime
- * pointers, not raw dyld_chained_ptr_64 words (bit 63 bind, bits 51..62 next). */
+ * pointers, not raw chained words (bit 63 bind for 64-bit formats; bit 31 bind
+ * for PTR_32 format 3; formats 4/5 are rebase-only). */
 static int dyld_selfcheck_chained_pointers(dyld_env_t *env, mb_dyld_node_t *node) {
     if (!node || !node->lc.has_chained_fixups) return MB_OK;
+    int is32 = 0, has_bind_bit = 0;
+    (void)dyld_chained_node_ptr_info(node, &is32, &has_bind_bit);
+    size_t width = is32 ? 4 : 8;
     for (size_t i = 0; i < node->lc.nsections; i++) {
         mb_dyld_section_t *sec = &node->lc.sections[i];
         uint32_t t = sec->flags & MB_SECTION_TYPE_MASK;
@@ -290,22 +297,33 @@ static int dyld_selfcheck_chained_pointers(dyld_env_t *env, mb_dyld_node_t *node
             t != MB_SECTION_TYPE_MOD_INIT_FUNC_POINTERS &&
             t != MB_SECTION_TYPE_MOD_TERM_FUNC_POINTERS)
             continue;
-        if (sec->size == 0 || (sec->size % 8) != 0) continue;
+        if (sec->size == 0 || (sec->size % width) != 0) continue;
         uint64_t base = sec->addr + node->slide;
         if (!dyld_addr_mapped(node, base, (size_t)sec->size)) continue;
-        /* A raw chained bind has bit 63 set; resolved guest/host pointers
-         * (including slid dylibs mapped above 2^47) have it clear. The next
-         * field overlaps address bits on high bases, so it is not a safe
-         * post-fixup signal; chain walk termination covers rebases. */
-        for (uint64_t off = 0; off < sec->size; off += 8) {
-            uint64_t w = 0;
-            memcpy(&w, (const void *)(uintptr_t)(base + off), 8);
-            if ((w >> 63) != 0) {
-                dyld_seterr(env, MB_ERR_FORMAT,
-                            "\"%s\": unfixed pointer at 0x%llx (%s,%s) after chained fixups",
-                            node->resolved, (unsigned long long)(base + off),
-                            sec->segname, sec->sectname);
-                return MB_ERR_FORMAT;
+        /* 64-bit: a raw chained bind has bit 63 set. 32-bit PTR_32 (format 3):
+         * bit 31 is the bind bit; formats 4/5 have no bind bit. */
+        for (uint64_t off = 0; off < sec->size; off += width) {
+            if (is32) {
+                uint32_t w = 0;
+                memcpy(&w, (const void *)(uintptr_t)(base + off), 4);
+                if (has_bind_bit && (w >> 31) != 0) {
+                    dyld_seterr(env, MB_ERR_FORMAT,
+                                "\"%s\": unfixed 32-bit pointer at 0x%llx (%s,%s) after chained fixups",
+                                node->resolved,
+                                (unsigned long long)(base + off),
+                                sec->segname, sec->sectname);
+                    return MB_ERR_FORMAT;
+                }
+            } else {
+                uint64_t w = 0;
+                memcpy(&w, (const void *)(uintptr_t)(base + off), 8);
+                if ((w >> 63) != 0) {
+                    dyld_seterr(env, MB_ERR_FORMAT,
+                                "\"%s\": unfixed pointer at 0x%llx (%s,%s) after chained fixups",
+                                node->resolved, (unsigned long long)(base + off),
+                                sec->segname, sec->sectname);
+                    return MB_ERR_FORMAT;
+                }
             }
         }
     }

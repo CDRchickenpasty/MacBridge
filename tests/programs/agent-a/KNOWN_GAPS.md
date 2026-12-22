@@ -56,3 +56,33 @@ globally thread-safe beyond those.
   msgh_bits contract.
 - `tests/programs/agent-a/run-validation.sh` — host rights API, worker-JIT
   differential and the stats proof.
+
+## Wave 3 — full-register shim ABI gaps (explicit)
+
+- By-value CG/CT pointer-form probe: an Apple by-value caller whose
+  unspecified x1/x2 is a readable guest pointer to a plausible
+  CGRect/CGPoint/CGColorComponents/CGFloat is treated as F's pointer-form
+  shape (documented in `SHIM_ABI_DESIGN.md`).  `_CTLineDraw` uses the
+  live CGContext registry instead (deterministic for F's tests).
+- `_CTFontCreateWithName` ignores the `CGAffineTransform *matrix` argument;
+  the CT name is read as a C string or through `CFStringGetCStringPtr`.
+- `_CTLineDraw` by-value draws at origin (0,0); there is no text-position
+  API.
+- `_CTLineGetTypographicBounds` writes width to x4 only when x4 is a
+  readable guest pointer; an Apple call with a plausible stale x4 gets an
+  extra 8-byte write there while the v0 result remains correct.
+- `_os_log_impl`/`_os_log_error_impl` print the format string only (the
+  serialized binary buffer is not decoded); `%@` prints a C string, not
+  an ObjC object description; no syslog delivery.
+- `_getpagesize` returns the host page size (4 KiB), not Apple arm64's
+  16 KiB; `_uname` reports a synthetic Darwin 23.0.0 release.
+- Platform version override env vars (`MB_MACOS_VERSION`/
+  `MB_PLATFORM_VERSION`) are implemented but not covered by the guest
+  test (default 14.0.0 is asserted).
+- `sysctl`/`sysctlbyname`, `fcntl`/`ioctl`/`poll`, signals,
+  `posix_spawn`, `_os_unfair_lock_*`, float libm, `dlerror` and
+  `_NSGetExecutablePath` stay unshimmed (`SHIM_GAP_AUDIT.md`).
+- No Apple-built binary is executed; the Wave 3 guest tests are
+  ld64.lld synthetic ARM64 Mach-O programs.
+- Branch-only validation workflow `.github/workflows/agent-a-wave3.yml`
+  is removed before the PR is marked ready.

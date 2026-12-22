@@ -471,6 +471,8 @@ static void mb_objc_free_raw(void *obj) {
 
 void mb_objc_destroy_object(void *obj) {
     if (!obj) return;
+    mb_objc_kvo_object_cleanup(obj);
+    mb_objc_bridge_object_cleanup(obj);
     mb_objc_assoc_remove_all(obj);
     mb_blocks_object_cleanup(obj);
     mb_objc_object_cleanup(obj);

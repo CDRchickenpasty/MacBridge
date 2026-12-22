@@ -2,6 +2,48 @@
 
 ## 0.3.6 (in development)
 
+- CoreGraphics/CoreText Wave 3 (agent F): real TrueType `glyf`
+  parser + antialiased glyph outlines (`ct_truetype.c`, cmap
+  0/4/6/12, composite glyphs, CFF deferred), attributed runs and
+  `CTFramesetter`/`CTFrame` greedy wrap, affine CTM, save/restore,
+  clip paths/rects, caps/joins/miter/dash, retained `CGPath`,
+  offscreen bitmap contexts + `CGBitmapContextCreateImage`, blend
+  modes, RGB/gray color spaces, linear + radial gradients, PNG
+  deferred entry point; host + ten guest interp/JIT tests.
+- dyld: Apple install-name interception (libSystem.B/libSystem shim table;
+  libobjc.A, Foundation, AppKit, CoreFoundation, CoreGraphics, CoreText,
+  Dispatch and Security standalone replacement dylibs with re-export tries;
+  MB_REPLACE_PREFIX / MB_DYLD_MAP overrides; explicit `not provided`
+  errors), chained fixups PTR_32/PTR_32_CACHE/PTR_32_FIRMWARE plus
+  multi-start, `__objc_stubs`/`__objc_classrefs`/`__objc_superrefs`
+  exposure, and LC_BUILD_VERSION tool/platform checks (agent B Wave 3;
+  src/replacements/gen_replacements.py,
+  tests/programs/agent-b/gen-install-name-fixtures.py).
+
+- objc: Wave 3 runtime breadth (agent C): KVC (`valueForKey:`/
+  `setValue:` + key paths + `+accessInstanceVariablesDirectly`),
+  KVO (single-key observation, per-class `NSKVONotifying_<Class>`
+  setter overrides, New/Old/Initial/Prior and change dictionary keys),
+  NSNotificationCenter/NSNotification/NSNotificationQueue (selector +
+  block observations, tokens, userInfo), NSMethodSignature/NSInvocation
+  (subset b: integer/pointer args, x0 return), method swizzling and
+  replacement API, `__NSCF*` class clusters + cached NS<->CF bridge,
+  `@synchronized` per-object recursive mutex, NSFastEnumeration for
+  NSArray/NSDictionary, NSProxy forwarding, struct/union `@property`
+  synthesis (<=16 bytes non-FP; HFA CGPoint/CGRect skipped), and
+  `+initialize` thread safety; 14 new
+  guest tests in `tests/programs/agent-c/` (`agent-c-kvc`,
+  `agent-c-kvo-basic`, `agent-c-kvo-options`,
+  `agent-c-notification-selector`, `agent-c-notification-block`,
+  `agent-c-invocation`, `agent-c-swizzle`, `agent-c-bridging`,
+  `agent-c-struct-property`, `agent-c-sync`, `agent-c-initialize-thread`,
+  `agent-c-weak-stress`, `agent-c-fastenum`, `agent-c-proxy`).
+- known gaps (explicit, not silent): collection KVO and dotted KVO key
+  paths, NSInvocation struct/float/double arguments and struct returns,
+  direct `CFGetTypeID` on NS objects and CFDictionary -> NS,
+  HFA (CGPoint/CGRect) and >16-byte struct properties, enumeration mutation detection,
+  notification queue coalescing, NSProxy default methodSignature nil.
+
 - xpc: minimal XPC C API (connections, string/int64/data/array/
   dictionary objects, retain/release) plus CFMessagePort local/remote/
   SendRequest/Invalidate over an AF_UNIX stream transport in
@@ -34,6 +76,16 @@
   when `src/mb_blocks.h` is present, `_f` variants always work.  Guest tests
   in `tests/programs/agent-e/run-agent-e.sh`; registration is an idempotent
   script in `tests/programs/agent-e/apply_registration.py`.
+- foundation: agent H Wave 3 keyed archiving and Foundation breadth —
+  NSKeyedArchiver/NSKeyedUnarchiver bplist00 graph (H-owned reader with
+  UID/null, custom NSCoding guest callbacks, dictionary fallback),
+  NSValue/NSIndexSet, ICU-lite date/number formatters with a small locale
+  table, fixed-offset NSTimeZone, Gregorian NSCalendar/NSDateComponents,
+  NSProcessInfo, NSFileHandle, NSTimer on CFRunLoopTimer and NSRunLoop
+  addTimer:forMode:, NSURL HTTP components and synchronous plain-HTTP
+  NSURLSession, NSBundle en.lproj/inDirectory:, plist all types/options
+  and JSON options; main.c link-context hook via apply_registration.py;
+  tests in `tests/programs/agent-h/` (12 new).
 - foundation: agent H I/O and serialization breadth — NSFileManager
   (create/remove/list/exists), file NSURL, NSData
   dataWithContentsOfFile:/writeToFile:atomically:, NSPropertyListSerialization
@@ -154,6 +206,35 @@
   beyond v0, long double returns. Registration in
   `tests/programs/agent-d/apply_registration.py`; design in
   `tests/programs/agent-d/OBJC_COCOA_DESIGN.md`.
+
+- full-register shim ABI (agent A Wave 3): `src/mb_shim_abi.h`
+  publishes `mb_shim_abi_v_t`/`mb_shim_abi_kind_t` (x0..x7 and d0..d7 in;
+  x0/x1 and v0..v3 out); `mb_shim_call()` keeps its x0..x5 signature and
+  routes through `mb_shim_call_fp()` inside the agent G unwind window,
+  with `mb_shim_abi_prepare()`/`mb_shim_abi_finish()` in `src/arm64.c`.
+  Apple by-value CG/CT symbols translate into agent F's pointer-form
+  core (dual-form probe keeps F's tests passing).  Added os_log family
+  (`mb-oslog: ...` on stderr, stack-slot formatter, `MB_OSLOG=0`
+  silences), `___isPlatformVersionAtLeast`/`___isOSVersionAtLeast`
+  (14.0.0 default), `clock_gettime_nsec_np`, `getpagesize`, `uname`,
+  `strlcpy/strlcat/strnlen/strspn/strcspn/strpbrk/memmem/bcmp`,
+  `dlopen/dlsym/dlclose` and 31 libm double functions.  Guest tests:
+  `agent-a-shim-fp`, `agent-a-cg-byvalue`, `agent-a-ct-byvalue`,
+  `agent-a-oslog`, `agent-a-platform`, `agent-a-libsystem-audit`.
+
+- appkit-wave3 (agent D): NSControl/NSButton, editable NSTextField
+  delegate, NSTextView, NSAlert, NSWindowController, NSPanel,
+  NSScrollView, NSProgressIndicator, NSTabView, in-app NSMenu/NSMenuItem,
+  nib loader against H's published `mb_keyed_archiver.h` contract
+  (`mb_fio_keyed_unarchive_top`/`mb_fio_keyed_free_top`, graph walk,
+  AppKit object build and NSNib connector wiring; H-attributed when
+  H's header is absent), generated bplist00 nib fixture, real X11 WM
+  hints + Xkb/Apple keycode Cmd-Q + WM_DELETE/resize, NSView subclass
+  drawRect → F pointer-form CG with 5x7 text over the blit, and
+  main-thread run-loop pump (E main queue + CFRunLoop + X11 fd).
+  Guest subclass superclass unwrapping and nested-callback stack-bounds
+  restore (`macho.c` setter request).  Details:
+  `tests/programs/agent-d/WAVE3_APPKIT_DESIGN.md`.
 
 ## 0.3.5 (in development)
 

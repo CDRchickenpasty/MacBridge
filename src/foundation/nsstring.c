@@ -39,7 +39,8 @@ const char *mb_nsstring_cstr(void *str, size_t *len_out) {
 
 void *mb_nsstring_new_owned(char *buf, size_t len, size_t cap) {
     (void)cap;
-    mb_class_t *cls = mb_foundation_nsstring_class();
+    mb_class_t *cls = mb_foundation_nscfstring_class();
+    if (!cls) cls = mb_foundation_nsstring_class();
     void *obj = mb_objc_alloc_raw(cls, 0);
     if (!obj) { free(buf); return NULL; }
     char *g = (char *)mb_objc_guest_alloc(len + 1);
@@ -71,10 +72,11 @@ void mb_nsstring_cleanup(void *obj) {
     if (!obj) return;
     mb_class_t *cls = *(mb_class_t **)obj;
     if (!cls) return;
-    /* Constant strings point into __TEXT and must not be freed. */
-    if (cls != NULL && (cls == mb_foundation_nsstring_class() ||
-                        cls->superclass == mb_foundation_nsstring_class() ||
-                        cls->superclass == NULL)) {
+    /* Constant strings point into __TEXT and must not be freed.  The
+     * cluster class of dynamic strings is __NSCFString; NSConstantString
+     * subclasses it. */
+    mb_class_t *ccls = mb_foundation_class_named("NSConstantString");
+    if (cls != NULL && (cls == ccls || cls->superclass == NULL)) {
         mb_string_t *s = (mb_string_t *)obj;
         /* Buffers are allocated from the guest stack arena; nothing to free
          * from the host heap. NSConstantString instances are untracked. */

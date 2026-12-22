@@ -109,6 +109,8 @@ typedef struct mb_class_info {
     int host;
     int initialized;
     int initialize_scheduled;
+    int init_state;            /* 0 none, 1 initializing, 2 done */
+    unsigned long init_owner;  /* host thread running +initialize */
     mb_method_entry_t *methods;   /* category methods prepended */
     struct mb_class_info *next;
 } mb_class_info_t;
@@ -293,6 +295,7 @@ int mb_objc_register_protocols(void *protolist);
 
 /* Image registration helper: the image passed to mb_objc_bootstrap. */
 void *mb_objc_bootstrap_image(void);
+void *mb_objc_registration_image(void);
 
 /* Image registration helpers (objc_class_register.c). */
 int mb_objc_register_sections(uint64_t classlist, uint64_t classlist_count,
@@ -355,5 +358,75 @@ const mb_host_method_t *mb_nsthread_instance_methods(void);
 const mb_host_method_t *mb_nsthread_class_methods(void);
 const mb_host_method_t *mb_nsrunloop_instance_methods(void);
 const mb_host_method_t *mb_nsrunloop_class_methods(void);
+
+/* ------------------------------------------------- Wave 3 runtime breadth */
+typedef struct {
+    uint64_t x0;   /* integer/pointer/object result */
+    uint64_t x1;   /* second 8-byte word for 16-byte composite results */
+    double v0;     /* floating-point result (d0) */
+    int ok;        /* 1 when the call ran */
+} mb_objc_call_result_t;
+
+/* Guest call bridge (objc_guest_call.c): enter a guest ARM64 IMP from host
+ * C through a synthetic trampoline page, capturing x0/x1/v0; d0 is passed
+ * to the callee.  Nested calls keep every caller's stack acceptable to
+ * mem_ok(). */
+int mb_objc_guest_call(uint64_t fn, uint64_t x0, uint64_t x1, uint64_t x2,
+                       uint64_t x3, uint64_t x4, uint64_t x5, uint64_t d0,
+                       mb_objc_call_result_t *out);
+int mb_objc_call_entry(void *imp, int imp_kind, uint64_t self, uint64_t sel,
+                       uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5,
+                       uint64_t d0, mb_objc_call_result_t *out);
+int mb_objc_send_result(void *target, void *sel, uint64_t a2, uint64_t a3,
+                        uint64_t a4, uint64_t a5, mb_objc_call_result_t *out);
+int mb_objc_add_image_segment(void *addr, size_t size, int prot,
+                              const char *name);
+int mb_objc_imp_is_guest_code(const void *imp);
+int mb_objc_imp_kind_for(const void *imp, const char *types);
+void *mb_objc_struct_get_trampoline(void);
+
+/* KVC / KVO / invocation / fastenum method tables for Foundation setup. */
+const mb_host_method_t *mb_objc_kvc_instance_methods(void);
+const mb_host_method_t *mb_objc_kvc_class_methods(void);
+const mb_host_method_t *mb_objc_kvo_instance_methods(void);
+const mb_host_method_t *mb_objc_invocation_instance_methods(void);
+const mb_host_method_t *mb_objc_invocation_class_methods(void);
+const mb_host_method_t *mb_objc_invocation_nsobject_methods(void);
+int mb_objc_is_method_signature_object(void *obj);
+void mb_objc_method_signature_cleanup(void *obj);
+int mb_objc_invocation_get_return_bits(void *inv_obj, uint64_t *bits_out);
+const mb_host_method_t *mb_objc_fastenum_array_methods(void);
+const mb_host_method_t *mb_objc_fastenum_dict_methods(void);
+void mb_objc_invocation_init(void);
+void mb_objc_notification_center_init(void);
+void mb_objc_proxy_init(void);
+void mb_objc_invocation_object_cleanup(void *obj);
+int mb_objc_is_invocation_object(void *obj);
+int mb_objc_is_notification_object(void *obj);
+void mb_notification_cleanup(void *obj);
+void mb_objc_kvo_object_cleanup(void *obj);
+void mb_objc_bridge_object_cleanup(void *obj);
+void *mb_objc_proxy_forward_imp(void);
+int mb_objc_proxy_forward(void *self, void *sel, uint64_t a2, uint64_t a3,
+                          uint64_t a4, uint64_t a5,
+                          mb_objc_call_result_t *out);
+void *mb_objc_proxy_class(void);
+void *mb_objc_kvo_lookup_symbol(const char *name);
+void mb_objc_kvo_attach_slots(void *img);
+void *mb_objc_prop_struct_get(void *self, void *sel);
+const char *mb_objc_ivar_type_encoding(void *ivar);
+
+/* Concrete class-cluster getters (foundation_init.c). */
+mb_class_t *mb_foundation_nscfstring_class(void);
+mb_class_t *mb_foundation_nscfarray_class(void);
+mb_class_t *mb_foundation_nscfdictionary_class(void);
+mb_class_t *mb_foundation_nscfnumber_class(void);
+mb_class_t *mb_foundation_nscfdata_class(void);
+mb_class_t *mb_foundation_nsinvocation_class(void);
+mb_class_t *mb_foundation_nsmethodsignature_class(void);
+mb_class_t *mb_foundation_nsproxy_class(void);
+mb_class_t *mb_foundation_nsnotification_class(void);
+mb_class_t *mb_foundation_nsnotificationcenter_class(void);
+mb_class_t *mb_foundation_nsnotificationqueue_class(void);
 
 #endif

@@ -108,7 +108,8 @@ int mb_nsnumber_object_equal(void *a, void *b) {
 }
 
 static void *number_new(const char *enc, uint64_t value) {
-    mb_class_t *cls = mb_foundation_nsnumber_class();
+    mb_class_t *cls = mb_foundation_nscfnumber_class();
+    if (!cls) cls = mb_foundation_nsnumber_class();
     void *obj = mb_objc_alloc_raw(cls, 0);
     if (!obj) return NULL;
     mb_number_t *n = (mb_number_t *)obj;

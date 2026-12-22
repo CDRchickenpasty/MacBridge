@@ -15,10 +15,12 @@ when an edit is neither applied nor applicable.
 
 Registration order: F composes after A-D.  Its anchors target the tree at
 045fc0d (A-D registered); in particular the host test block is inserted
-before the final summary, after agent D's AppKit block.  The ci.yml edit is
-additive/non-gating: it only appends this script to the Python syntax list;
-it does not change the clang-arm64 pass/comparison gates, which the
-coordinator updates to the folded integrated totals.
+before the final summary, after agent D's AppKit block.  Wave 3 keeps the
+idempotent anchors and also upgrades the Wave 2 host/ObjC source lists in
+place on 054dec2.  The ci.yml edit is additive/non-gating only: it appends
+this script to the Python syntax list like Wave 2 (on 054dec2 that line
+already contains it, so the ci.yml diff is empty).  Count gates and font
+packages are owned by the coordinator; F does not rewrite them.
 """
 import os
 import sys
@@ -110,6 +112,26 @@ def append_once(path, block, marker, label):
     print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
 
 
+def ensure_lines_before(path, anchor, lines, label):
+    """Insert each missing line before anchor (no duplicate if the line is
+    already present anywhere in the file)."""
+    text = read_text(path)
+    existing = {line.strip() for line in text.splitlines()}
+    missing = [line for line in lines if line.strip() not in existing]
+    if not missing:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    count = text.count(anchor)
+    if count != 1:
+        raise SystemExit(
+            f"{path}: anchor for {label} found {count} times "
+            "(neither old nor new state matches)"
+        )
+    insert = "\n".join(missing) + "\n"
+    write_text(path, text.replace(anchor, insert + anchor, 1))
+    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+
+
 def ensure_manifest(path, header, entries):
     text = read_text(path)
     present = set()
@@ -147,9 +169,11 @@ def main():
     root = os.path.abspath(root if root is not None else ".")
     p = lambda *parts: os.path.join(root, *parts)
     f_srcs = (
-        "src/cg/cg_context.c src/cg/cg_path.c src/cg/cg_color.c "
-        "src/cg/cg_image.c src/ct/ct_font.c src/ct/ct_line.c "
-        "src/ct/ct_glyphs.c"
+        "src/cg/cg_context.c src/cg/cg_path.c src/cg/cg_path_obj.c "
+        "src/cg/cg_color.c src/cg/cg_image.c src/cg/cg_gradient.c "
+        "src/ct/ct_font.c src/ct/ct_line.c src/ct/ct_glyphs.c "
+        "src/ct/ct_truetype.c src/ct/ct_attributed.c "
+        "src/ct/ct_framesetter.c"
     )
 
     # 1. Makefile: build the CG/CT implementation into mb-loader.
@@ -196,9 +220,11 @@ def main():
     #    and the agent F host pixel-test hook.
     run_srcs = (
         '"$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" '
-        '"$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" '
+        '"$HERE/src/cg/cg_path_obj.c" "$HERE/src/cg/cg_color.c" '
+        '"$HERE/src/cg/cg_image.c" "$HERE/src/cg/cg_gradient.c" '
         '"$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" '
-        '"$HERE/src/ct/ct_glyphs.c"'
+        '"$HERE/src/ct/ct_glyphs.c" "$HERE/src/ct/ct_truetype.c" '
+        '"$HERE/src/ct/ct_attributed.c" "$HERE/src/ct/ct_framesetter.c"'
     )
 
     def add_run_srcs(line):
@@ -206,11 +232,16 @@ def main():
             t for t in (
                 '"$HERE/src/cg/cg_context.c"',
                 '"$HERE/src/cg/cg_path.c"',
+                '"$HERE/src/cg/cg_path_obj.c"',
                 '"$HERE/src/cg/cg_color.c"',
                 '"$HERE/src/cg/cg_image.c"',
+                '"$HERE/src/cg/cg_gradient.c"',
                 '"$HERE/src/ct/ct_font.c"',
                 '"$HERE/src/ct/ct_line.c"',
                 '"$HERE/src/ct/ct_glyphs.c"',
+                '"$HERE/src/ct/ct_truetype.c"',
+                '"$HERE/src/ct/ct_attributed.c"',
+                '"$HERE/src/ct/ct_framesetter.c"',
             ) if t not in line
         ]
         if not missing:
@@ -229,11 +260,17 @@ def main():
     )
     replace_once(
         p("tests", "run.sh"),
-        '         -lm -lX11 2>"$BUILD/objc-bridge-build.log"; then\n',
         '         "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \\\n'
         '         "$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" \\\n'
         '         "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\\n'
         '         "$HERE/src/ct/ct_glyphs.c" \\\n'
+        '         -lm -lX11 2>"$BUILD/objc-bridge-build.log"; then\n',
+        '         "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \\\n'
+        '         "$HERE/src/cg/cg_path_obj.c" "$HERE/src/cg/cg_color.c" \\\n'
+        '         "$HERE/src/cg/cg_image.c" "$HERE/src/cg/cg_gradient.c" \\\n'
+        '         "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\\n'
+        '         "$HERE/src/ct/ct_glyphs.c" "$HERE/src/ct/ct_truetype.c" \\\n'
+        '         "$HERE/src/ct/ct_attributed.c" "$HERE/src/ct/ct_framesetter.c" \\\n'
         '         -lm -lX11 2>"$BUILD/objc-bridge-build.log"; then\n',
         "tests/run.sh ObjC bridge host-check sources",
     )
@@ -243,9 +280,12 @@ def main():
        -o "$BUILD/cg-host-test" \\
        "$HERE/tests/programs/agent-f/cg_host_test.c" \\
        "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \\
-       "$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" \\
+       "$HERE/src/cg/cg_path_obj.c" "$HERE/src/cg/cg_color.c" \\
+       "$HERE/src/cg/cg_image.c" "$HERE/src/cg/cg_gradient.c" \\
        "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\
-       "$HERE/src/ct/ct_glyphs.c" -lm 2>"$BUILD/cg-host-build.log"; then
+       "$HERE/src/ct/ct_glyphs.c" "$HERE/src/ct/ct_truetype.c" \\
+       "$HERE/src/ct/ct_attributed.c" "$HERE/src/ct/ct_framesetter.c" \\
+       -lm 2>"$BUILD/cg-host-build.log"; then
     if timeout 10 "$BUILD/cg-host-test" >"$BUILD/cg-host.log" 2>&1; then
       ok "CoreGraphics/CT host pixel checks"
     else
@@ -269,6 +309,30 @@ def main():
         "agent F: CoreGraphics/software rasterizer + CoreText host checks",
         "tests/run.sh agent F host test hook",
     )
+    # Tree at 054dec2 already carries the Wave 2 host block (same marker);
+    # upgrade its compile source list in place.  On a Wave 2 base the
+    # insert above already wrote the new list, so "new in text" skips.
+    replace_once(
+        p("tests", "run.sh"),
+        '  if gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \\\n'
+        '       -o "$BUILD/cg-host-test" \\\n'
+        '       "$HERE/tests/programs/agent-f/cg_host_test.c" \\\n'
+        '       "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \\\n'
+        '       "$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" \\\n'
+        '       "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\\n'
+        '       "$HERE/src/ct/ct_glyphs.c" -lm 2>"$BUILD/cg-host-build.log"; then\n',
+        '  if gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \\\n'
+        '       -o "$BUILD/cg-host-test" \\\n'
+        '       "$HERE/tests/programs/agent-f/cg_host_test.c" \\\n'
+        '       "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \\\n'
+        '       "$HERE/src/cg/cg_path_obj.c" "$HERE/src/cg/cg_color.c" \\\n'
+        '       "$HERE/src/cg/cg_image.c" "$HERE/src/cg/cg_gradient.c" \\\n'
+        '       "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\\n'
+        '       "$HERE/src/ct/ct_glyphs.c" "$HERE/src/ct/ct_truetype.c" \\\n'
+        '       "$HERE/src/ct/ct_attributed.c" "$HERE/src/ct/ct_framesetter.c" \\\n'
+        '       -lm 2>"$BUILD/cg-host-build.log"; then\n',
+        "tests/run.sh agent F host source list (Wave 3 upgrade)",
+    )
 
     # 3. scripts/build-clang-programs.sh: find agent-f guest sources.
     fallback = (
@@ -284,6 +348,18 @@ def main():
         '    src="$HERE/tests/programs/agent-f/$base.c"\n'
         '  fi\n',
         "build-clang-programs.sh agent-f source fallback",
+    )
+    # Agent F guest tests avoid compiler auto-vectorization so they use
+    # only the scalar FP/integer instructions the arm64 engine implements.
+    replace_once(
+        p("scripts", "build-clang-programs.sh"),
+        '  case "$src" in\n    */tests/programs/agent-e/*)\n',
+        '  case "$src" in\n'
+        '    */tests/programs/agent-f/*)\n'
+        '      extra+=(-fno-vectorize -fno-slp-vectorize)\n'
+        '      ;;\n'
+        '    */tests/programs/agent-e/*)\n',
+        "build-clang-programs.sh agent-f no-vectorize flags",
     )
 
     # 4. tests/programs.manifest: eight deterministic O2 guest programs.
@@ -302,13 +378,30 @@ def main():
         ],
     )
 
+    ensure_manifest(
+        p("tests", "programs.manifest"),
+        "# Agent F Wave 3: real fonts, moderate CG/CT guest ARM64 programs.",
+        [
+            "agent-f-cg-path O2",
+            "agent-f-cg-dash O2",
+            "agent-f-cg-clip O2",
+            "agent-f-cg-ctm O2",
+            "agent-f-cg-gradient-linear O2",
+            "agent-f-cg-gradient-radial O2",
+            "agent-f-cg-byvalue O2",
+            "agent-f-ct-attributed O2",
+            "agent-f-ct-framesetter O2",
+            "agent-f-ct-realtext O2",
+        ],
+    )
+
     # 5. src/shims.c: look up and dispatch the CG/CT host exports.
-    replace_once(
+    #    Includes may already be present elsewhere (054dec2 Wave 2 tree),
+    #    so insert only missing lines and never duplicate them.
+    ensure_lines_before(
         p("src", "shims.c"),
         '#include "shims.h"\n',
-        '#include "mb_cg.h"\n'
-        '#include "mb_ct.h"\n'
-        '#include "shims.h"\n',
+        ['#include "mb_cg.h"', '#include "mb_ct.h"'],
         "shims.c CG/CT includes",
     )
     replace_once(
@@ -329,10 +422,12 @@ def main():
     )
 
     # 6. .github/workflows/ci.yml: additive/non-gating only.  Append this
-    #    script to the Python syntax list; do NOT rewrite the clang-arm64
-    #    pass/comparison gates (the coordinator folds A/B/C/D/F into the
-    #    final totals on integrated main).  The line transform survives any
-    #    other scripts appended before/after F on the same line.
+    #    script to the Python syntax list (Wave 2 style); do NOT rewrite any
+    #    clang-arm64 pass/comparison gates or package lines -- the
+    #    coordinator sets the final folded gates and owns ci.yml.  The line
+    #    transform survives any other scripts appended before/after F on the
+    #    same line.  On 054dec2 the line already contains this script (Wave
+    #    2), so the diff is empty there.
     def add_py_compile(line):
         if "tests/programs/agent-f/apply_registration.py" in line:
             return line
@@ -449,6 +544,111 @@ and call it later.
         lambda l: l.startswith("| 6 | First GUI app in a native Linux window |"),
         update_roadmap,
         "ROADMAP.md milestone 6 note",
+    )
+
+    # 8. Wave 3 docs blocks.
+    arch3 = """## Software CoreGraphics/CoreText Wave 3 (agent F)
+
+`src/ct/ct_truetype.c` is an own TrueType `glyf` subset parser
+(sfnt/ttcf header, head/maxp/hhea/hmtx/loca/glyf, cmap formats 0/4/6/12,
+name family/full/PostScript; simple and XY-offset composite glyphs;
+CFF/OTTO fails explicitly).  `ct_font.c` registers real fonts and scales
+hhea/hmtx metrics; `ct_line.c` draws glyph quadratic outlines with
+8-bit antialiased coverage; `ct_attributed.c`/`ct_framesetter.c` add
+font/color/underline runs and greedy word-wrapped frames.  `src/cg/`
+adds affine CTMs, save/restore state, antialiased clip masks, line
+cap/join/miter/dash state, retained `CGPath` (+1 create/retain),
+offscreen `CGBitmapContextCreate`/snapshot, blend modes, RGB/gray
+`CGColorSpace`s, linear and two-circle radial gradients, and an explicit
+PNG-deferred entry point (`CGImageCreateWithPNGData` returns NULL and
+sets last error).  Shadows and CFF outlines are deferred (DF3.4/DF3.1
+options).  Wave 2 pointer-form ABI stays; Apple by-value FP-register
+symbols still need agent A's adapter (the inline pure-math helpers do
+by-value structure construction in the caller).  See
+tests/programs/agent-f/DESIGN-WAVE3.md.
+"""
+    insert_before(
+        p("ARCHITECTURE.md"),
+        "\n## Design rules\n",
+        "\n" + arch3,
+        "## Software CoreGraphics/CoreText Wave 3 (agent F)",
+        "ARCHITECTURE.md Wave 3 CG/CT section",
+    )
+
+    compat3 = """## CoreGraphics and CoreText Wave 3 subset (agent F)
+
+Wave 3 adds real TrueType `glyf` fonts (antialiased outline coverage,
+hhea/hmtx metrics, cmap 0/4/6/12, simple + XY composite; **CFF/OTTO
+deferred** with an explicit load failure), attributed runs
+(font/color/underline, scalar offsets), `CTFramesetter` greedy wrapping,
+affine CTMs, save/restore state, antialiased clipping paths/rects, line
+cap/join/miter/dash state, retained `CGPath`, offscreen bitmap contexts
+and snapshots, blend modes (normal/multiply/screen/overlay/copy/plus
+lighter), device RGB/gray color spaces, linear + two-circle radial
+gradients, and **PNG deferred** (`CGImageCreateWithPNGData` returns NULL
++ `mb_cg_last_error`).  Shadows are deferred (DF3.4 option a).  Wave 2
+bitmap text, binary pixel-center fill/stroke and exact pixel outputs are
+preserved for the default state.  Pointer-form ABI only; agent A's
+FP-register adapter maps Apple by-value calls (`CGPoint`/`CGRect`/
+`CGColorComponents`/`CGAffineTransform`/`double` in v0-v3/d0) to the
+pointer-form core.  Agent-f guest tests are compiled with
+`-fno-vectorize -fno-slp-vectorize` (only for `tests/programs/agent-f/*`)
+because the shared arm64 engine lacks some FCSEL/NEON auto-vectorized
+forms; other agents' suites keep their existing flags and are unaffected.
+"""
+    append_once(
+        p("COMPATIBILITY.md"),
+        compat3,
+        "## CoreGraphics and CoreText Wave 3 subset (agent F)",
+        "COMPATIBILITY.md Wave 3 CG/CT table",
+    )
+
+    changelog3 = (
+        "- CoreGraphics/CoreText Wave 3 (agent F): real TrueType `glyf`\n"
+        "  parser + antialiased glyph outlines (`ct_truetype.c`, cmap\n"
+        "  0/4/6/12, composite glyphs, CFF deferred), attributed runs and\n"
+        "  `CTFramesetter`/`CTFrame` greedy wrap, affine CTM, save/restore,\n"
+        "  clip paths/rects, caps/joins/miter/dash, retained `CGPath`,\n"
+        "  offscreen bitmap contexts + `CGBitmapContextCreateImage`, blend\n"
+        "  modes, RGB/gray color spaces, linear + radial gradients, PNG\n"
+        "  deferred entry point; host + ten guest interp/JIT tests.\n"
+    )
+    insert_after(
+        p("CHANGELOG.md"),
+        "## 0.3.6 (in development)\n\n",
+        changelog3,
+        "CoreGraphics/CoreText Wave 3 (agent F)",
+        "CHANGELOG.md agent F Wave 3 entry",
+    )
+
+    def update_roadmap_wave3(line):
+        if "Wave 3" in line:
+            return line
+        if "own 5x7 bitmap font" in line:
+            return line.replace(
+                "own 5x7 bitmap font",
+                "own 5x7 bitmap font + Wave 3 real TTF fonts, attributed "
+                "layout, CTM/clip/gradients",
+                1,
+            )
+        if "software CoreGraphics + minimal CoreText (agent F)" in line:
+            return line.replace(
+                "software CoreGraphics + minimal CoreText (agent F)",
+                "software CoreGraphics + minimal CoreText (agent F, Wave 3 "
+                "real TTF fonts + attributed layout + CTM/clip/gradients)",
+                1,
+            )
+        body = line.rstrip("\n")
+        if body.endswith(" |"):
+            return body[:-2] + ("; CoreGraphics/CoreText Wave 3 real TTF + "
+                                "attributed + clip/CTM/gradients (agent F) |\n")
+        return line
+
+    edit_line_merge(
+        p("ROADMAP.md"),
+        lambda l: l.startswith("| 6 | First GUI app in a native Linux window |"),
+        update_roadmap_wave3,
+        "ROADMAP.md milestone 6 Wave 3 note",
     )
 
     print("registration check passed (dry run)" if CHECK

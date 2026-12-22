@@ -26,6 +26,13 @@
 
 extern void *mb_appkit_get_link_ctx(void);
 
+/* Setter registered in macho.c by apply_registration.py: mb_a64_run()
+ * builds a fresh stack and replaces the process-wide stack bounds, so the
+ * host adapter saves the caller's bounds and restores them after the
+ * nested guest IMP returns.  Weak so a standalone D build still links. */
+extern void mb_stack_set_bounds(uint64_t lo, uint64_t hi)
+    __attribute__((weak));
+
 #define MB_RET_PAGE 4096u
 #define MB_STUB_PAGE 4096u
 
@@ -69,8 +76,11 @@ int mb_appkit_guest_imp_call(uint64_t fn, uint64_t self, uint64_t selector,
     /* The first re-entry runs while the original outer guest stack bounds
      * are current; remember them because mb_a64_run() replaces the bounds
      * window on every nested call.  Prime the runtime's FP snapshot there. */
+    uint64_t saved_lo = 0, saved_hi = 0;
+    mb_stack_bounds(&saved_lo, &saved_hi);
     if (!g_outer_lo) {
-        mb_stack_bounds(&g_outer_lo, &g_outer_hi);
+        g_outer_lo = saved_lo;
+        g_outer_hi = saved_hi;
         (void)mb_objc_fp_snapshot();
     }
 
@@ -159,6 +169,9 @@ int mb_appkit_guest_imp_call(uint64_t fn, uint64_t self, uint64_t selector,
     int exit_code = 0;
     char err[256] = {0};
     int rc = mb_a64_run(&fctx, 0, NULL, NULL, 0, &exit_code, err, sizeof(err));
+    /* Resume the suspended guest engine on its own stack bounds. */
+    if (saved_lo && mb_stack_set_bounds)
+        mb_stack_set_bounds(saved_lo, saved_hi);
     if (rc == MB_OK) {
         volatile uint64_t *slot = (volatile uint64_t *)(uintptr_t)ret_page;
         out->x0 = slot[0];

@@ -37,7 +37,14 @@ typedef struct {
 
 static mb_class_t *coll_class_from_self(u64 self, mb_class_t *fallback) {
     mb_class_t *c = (mb_class_t *)P(self);
-    if (c && c->isa && mb_objc_is_meta_class(c->isa)) return c;
+    if (c && c->isa && mb_objc_is_meta_class(c->isa)) {
+        /* class-cluster factories return the concrete __NSCF class */
+        if (c == mb_foundation_nsarray_class())
+            return mb_foundation_nscfarray_class();
+        if (c == mb_foundation_nsdictionary_class())
+            return mb_foundation_nscfdictionary_class();
+        return c;
+    }
     return fallback;
 }
 

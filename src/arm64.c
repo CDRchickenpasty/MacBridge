@@ -44,6 +44,7 @@
 #include "darwin_syscall.h"
 #include "mb_thread.h"
 #include "mb_tls.h"
+#include "mb_shim_abi.h"
 
 #define A64_SENTINEL 0xdeadbeef00000000ULL
 
@@ -570,6 +571,22 @@ static void do_svc(a64_cpu_t *c) {
     guest_result(c, r);
 }
 
+/* ---------------------------------------------------------------- shim ABI bridge */
+
+/* Agent A Wave 3: publish the live argument registers for the
+ * full-register shim ABI (src/mb_shim_abi.h) and expose the current
+ * thread's readable guest memory to the by-value CG/CT adapters. */
+static _Thread_local const mb_link_ctx_t *t_shim_ctx;
+
+int mb_shim_abi_guest_readable(uint64_t addr, size_t len) {
+    return t_shim_ctx && mem_ok(t_shim_ctx, addr, len);
+}
+
+static void shim_prepare(a64_cpu_t *c) {
+    t_shim_ctx = c->ctx;
+    mb_shim_abi_prepare(c->sp, c->x, &c->v[0][0]);
+}
+
 /* ---------------------------------------------------------------- branches */
 
 static int do_branch(a64_cpu_t *c, uint64_t target, int link, uint64_t lr) {
@@ -592,6 +609,7 @@ static int do_branch(a64_cpu_t *c, uint64_t target, int link, uint64_t lr) {
         extern void mb_shim_enter(uint64_t) __attribute__((weak));
         if (mb_shim_enter) mb_shim_enter(c->sp);
     }
+    shim_prepare(c);
     mb_unwind_set_current((mb_unwind_state_t *)c);
     int shim_ok = mb_shim_call((void *)(uintptr_t)target, args, &ret);
     int unwind_redirect = mb_unwind_take_redirect();
@@ -604,6 +622,7 @@ static int do_branch(a64_cpu_t *c, uint64_t target, int link, uint64_t lr) {
     if (unwind_redirect)
         return 0;
     c->x[0] = mask_sf(ret, 1);
+    mb_shim_abi_finish(c->x, &c->v[0][0]);
     if (mb_guest_exit_requested) {
         c->exited = 1;
         c->exit_code = mb_guest_exit_code;

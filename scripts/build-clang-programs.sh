@@ -79,6 +79,9 @@ while read -r base opts; do
   if [ ! -f "$src" ] && [ -f "$HERE/tests/programs/agent-a/$base.c" ]; then
     src="$HERE/tests/programs/agent-a/$base.c"
   fi
+  if [ ! -f "$src" ] && [ -f "$HERE/tests/programs/agent-f/$base.c" ]; then
+    src="$HERE/tests/programs/agent-f/$base.c"
+  fi
   if [ ! -f "$src" ] && [ -f "$HERE/tests/programs/agent-e/$base.c" ]; then
     src="$HERE/tests/programs/agent-e/$base.c"
   fi
@@ -98,6 +101,9 @@ while read -r base opts; do
   extra=()
   extra_objs=("$TMP/support.o")
   case "$src" in
+    */tests/programs/agent-f/*)
+      extra+=(-fno-vectorize -fno-slp-vectorize)
+      ;;
     */tests/programs/agent-e/*)
       extra+=(-fblocks -I "$HERE/src")
       if [ "$HAVE_AE_MAIN" = 1 ]; then extra_objs+=("$AE_MAIN_OBJ"); fi

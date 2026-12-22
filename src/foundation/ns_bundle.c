@@ -122,6 +122,80 @@ static u64 bundle_bundlePath(ARGS6) {
     return U(s);
 }
 
+static int bundle_dir_valid(const char *d, size_t len) {
+    if (len == 0) return 1;
+    if (d[0] == '/') return 0;
+    size_t start = 0;
+    for (size_t i = 0; i <= len; i++) {
+        if (i == len || d[i] == '/') {
+            size_t seg = i - start;
+            if (seg == 0) return 0;
+            if (seg == 2 && d[start] == '.' && d[start + 1] == '.') return 0;
+            if (seg == 1 && d[start] == '.') return 0;
+            start = i + 1;
+        }
+    }
+    return 1;
+}
+
+static char *bundle_cat3(const char *a, const char *b, const char *c) {
+    size_t la = a ? strlen(a) : 0, lb = b ? strlen(b) : 0;
+    size_t lc = c ? strlen(c) : 0;
+    char *out = (char *)malloc(la + lb + lc + 1);
+    if (!out) return NULL;
+    size_t o = 0;
+    if (la) { memcpy(out + o, a, la); o += la; }
+    if (lb) { memcpy(out + o, b, lb); o += lb; }
+    if (lc) { memcpy(out + o, c, lc); o += lc; }
+    out[o] = 0;
+    return out;
+}
+
+static char *bundle_find_resource(const char *bundle, size_t blen,
+                                  const char *fname, size_t fnlen,
+                                  const char *dir, size_t dlen) {
+    static const char *const roots[] = {
+        "/Contents/Resources", "/Resources", ""
+    };
+    (void)blen;
+    (void)fnlen;
+    for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]); i++) {
+        char *base = bundle_cat3(bundle, roots[i], "/");
+        if (!base) return NULL;
+        char *prefix = base;
+        if (dlen) {
+            char *withdir = bundle_cat3(prefix, dir, "/");
+            free(prefix);
+            if (!withdir) return NULL;
+            prefix = withdir;
+        }
+        char *loc = bundle_cat3(prefix, "en.lproj/", fname);
+        if (!loc) { free(prefix); return NULL; }
+        if (io_path_exists(loc)) { free(prefix); return loc; }
+        free(loc);
+        char *plain = bundle_cat3(prefix, fname, NULL);
+        free(prefix);
+        if (!plain) return NULL;
+        if (io_path_exists(plain)) return plain;
+        free(plain);
+    }
+    return NULL;
+}
+
+static char *bundle_resource_name(const char *name, size_t nlen,
+                                  const char *type, size_t tlen) {
+    size_t fnlen = nlen + (tlen ? 1 + tlen : 0);
+    char *fname = (char *)malloc(fnlen + 1);
+    if (!fname) return NULL;
+    memcpy(fname, name, nlen);
+    if (tlen) {
+        fname[nlen] = '.';
+        memcpy(fname + nlen + 1, type, tlen);
+    }
+    fname[fnlen] = 0;
+    return fname;
+}
+
 static u64 bundle_pathForResource(ARGS6) {
     (void)sel; (void)a4; (void)a5;
     size_t nlen = 0, tlen = 0;
@@ -131,41 +205,43 @@ static u64 bundle_pathForResource(ARGS6) {
     if (!type) tlen = 0;
     char *bundle = mb_h_io_bundle_path_cstr();
     if (!bundle) return 0;
-
-    size_t fnlen = nlen + (tlen ? 1 + tlen : 0);
-    char *fname = (char *)malloc(fnlen + 1);
+    char *fname = bundle_resource_name(name, nlen, type, tlen);
     if (!fname) { free(bundle); return 0; }
-    memcpy(fname, name, nlen);
-    if (tlen) {
-        fname[nlen] = '.';
-        memcpy(fname + nlen + 1, type, tlen);
-    }
-    fname[fnlen] = '\0';
-
-    static const char *subdirs[] = {
-        "/Contents/Resources/", "/Resources/", "/"
-    };
-    void *result = NULL;
-    size_t blen = strlen(bundle);
-    for (size_t i = 0; i < sizeof(subdirs) / sizeof(subdirs[0]); i++) {
-        size_t slen = strlen(subdirs[i]);
-        size_t clen = blen + slen + fnlen;
-        char *cand = (char *)malloc(clen + 1);
-        if (!cand) continue;
-        memcpy(cand, bundle, blen);
-        memcpy(cand + blen, subdirs[i], slen);
-        memcpy(cand + blen + slen, fname, fnlen);
-        cand[clen] = '\0';
-        if (io_path_exists(cand)) {
-            result = mb_h_io_string_len(cand, clen);
-            free(cand);
-            if (result) break;
-        } else {
-            free(cand);
-        }
-    }
+    char *found = bundle_find_resource(bundle, strlen(bundle), fname,
+                                       strlen(fname), NULL, 0);
     free(fname);
     free(bundle);
+    if (!found) return 0;
+    void *result = mb_h_io_string(found);
+    free(found);
+    return U(result);
+}
+
+static u64 bundle_pathForResourceInDir(ARGS6) {
+    (void)sel; (void)a5;
+    size_t nlen = 0, tlen = 0, dlen = 0;
+    const char *name = mb_h_io_cstr_obj(P(a2), &nlen);
+    const char *type = mb_h_io_cstr_obj(P(a3), &tlen);
+    const char *dir = NULL;
+    if (a4 != 0) {
+        if (!mb_nsstring_is_obj(P(a4))) return 0;
+        dir = mb_h_io_cstr_obj(P(a4), &dlen);
+        if (!dir) return 0;
+    }
+    if (!name || nlen == 0) return 0;
+    if (!type) tlen = 0;
+    if (dir && !bundle_dir_valid(dir, dlen)) return 0;
+    char *bundle = mb_h_io_bundle_path_cstr();
+    if (!bundle) return 0;
+    char *fname = bundle_resource_name(name, nlen, type, tlen);
+    if (!fname) { free(bundle); return 0; }
+    char *found = bundle_find_resource(bundle, strlen(bundle), fname,
+                                       strlen(fname), dir, dlen);
+    free(fname);
+    free(bundle);
+    if (!found) return 0;
+    void *result = mb_h_io_string(found);
+    free(found);
     return U(result);
 }
 
@@ -174,6 +250,8 @@ static const mb_host_method_t *bundle_instance_methods(void) {
         {"bundlePath", "@16@0:8", (void *)bundle_bundlePath},
         {"pathForResource:ofType:", "@32@0:8@16@24",
          (void *)bundle_pathForResource},
+        {"pathForResource:ofType:inDirectory:", "@40@0:8@16@24@32",
+         (void *)bundle_pathForResourceInDir},
         {NULL, NULL, NULL}
     };
     return m;

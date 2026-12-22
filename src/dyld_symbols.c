@@ -187,6 +187,16 @@ static int dyld_node_lookup_export(dyld_env_t *env, mb_dyld_node_t *node,
                                    void **addr_inout, int *weak_def_out) {
     if (!node || !node->img || !name || depth > 16) return 0;
     if (weak_def_out) *weak_def_out = 0;
+    if (node->is_shim) {
+        if (env && env->ctx && env->ctx->lookup_shim) {
+            void *p = env->ctx->lookup_shim(name);
+            if (p) {
+                if (addr_inout) *addr_inout = p;
+                return 1;
+            }
+        }
+        return 0;
+    }
     uint32_t eoff = 0, esize = 0;
     if (dyld_lc_exports(&node->lc, &eoff, &esize) && esize) {
         const uint8_t *trie = node->img->buf + node->img->slice_off + eoff;

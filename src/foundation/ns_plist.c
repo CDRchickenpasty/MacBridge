@@ -1250,7 +1250,8 @@ static int plist_emit_xml(void *plist, io_buf_t *out, char *err,
 /* ------------------------------------------------------------ binary emitter */
 
 typedef enum {
-    BP_BOOL, BP_INT, BP_REAL, BP_DATE, BP_DATA, BP_STR, BP_ARRAY, BP_DICT
+    BP_BOOL, BP_INT, BP_REAL, BP_DATE, BP_DATA, BP_STR, BP_ARRAY, BP_DICT,
+    BP_NULL
 } bp_kind_t;
 
 typedef struct {
@@ -1329,8 +1330,9 @@ static int bp_add_value(bp_writer_t *w, void *obj, int depth) {
         return idx;
     }
     if (mb_h_io_is_nsnull(obj)) {
-        bp_fail(w, "NSNull is not a property list value");
-        return -1;
+        int idx = bp_new_node(w, BP_NULL);
+        if (idx < 0) return -1;
+        return idx;
     }
     if (mb_nsstring_is_obj(obj)) {
         size_t len = 0;
@@ -1514,6 +1516,9 @@ static int plist_emit_binary(void *plist, io_buf_t *out, char *err,
         bp_node_t *n = &w.nodes[i];
         offsets[i] = out->len;
         switch (n->kind) {
+            case BP_NULL:
+                buf_putc(out, 0x00);
+                break;
             case BP_BOOL:
                 buf_putc(out, n->bval ? 0x09 : 0x08);
                 break;
@@ -1617,6 +1622,12 @@ void *mb_h_io_plist_parse_bytes(const uint8_t *bytes, size_t len,
         return NULL;
     }
     if (len >= 8 && memcmp(bytes, "bplist00", 8) == 0) {
+        void *herr = NULL;
+        void *hobj = mb_h_io_bplist_parse_foundation(bytes, len, &herr);
+        if (hobj) {
+            if (format_out) *format_out = NSPropertyListBinaryFormat_v1_0;
+            return hobj;
+        }
         CFTypeRef root = CFBinaryPListCreate(NULL, bytes, len);
         if (!root) {
             const char *cf = mb_cf_last_error();
@@ -1656,7 +1667,8 @@ int mb_h_io_plist_emit_bytes(void *plist, uint64_t format, uint64_t options,
         mb_h_io_set_error((void *)errp, 3850, "invalid property list emit arguments");
         return 0;
     }
-    if (options != 0) {
+    if (options != 0 && options != NSPropertyListMutableContainers &&
+        options != NSPropertyListMutableContainersAndLeaves) {
         mb_h_io_set_error((void *)errp, 3850,
                           "unsupported property list options 0x%llx",
                           (unsigned long long)options);
@@ -1690,10 +1702,56 @@ int mb_h_io_plist_emit_bytes(void *plist, uint64_t format, uint64_t options,
 
 /* ------------------------------------------------------------ class methods */
 
+static void *plist_make_mutable(void *obj, int leaves, int depth) {
+    if (!obj || depth > PLIST_MAX_DEPTH) return obj;
+    if (mb_h_io_is_nsnull(obj) || mb_nsnumber_is_obj(obj) ||
+        mb_nsdata_is_obj(obj) || mb_h_io_is_nsdate(obj))
+        return obj;
+    if (mb_nsarray_is_obj(obj)) {
+        void **items = NULL;
+        size_t n = 0;
+        if (!mb_h_io_array_get(obj, &items, &n)) return obj;
+        void *ma = mb_h_io_mutable_array_new();
+        if (!ma) return obj;
+        objc_autorelease(ma);
+        for (size_t i = 0; i < n; i++) {
+            void *it = plist_make_mutable(items ? items[i] : NULL, leaves,
+                                          depth + 1);
+            if (it) mb_h_io_call_instance(ma, "addObject:", U(it), 0, 0, 0);
+        }
+        return ma;
+    }
+    if (mb_nsdictionary_is_obj(obj)) {
+        void **keys = NULL, **vals = NULL;
+        size_t n = 0;
+        if (!mb_h_io_dict_get(obj, &keys, &vals, &n)) return obj;
+        void *md = mb_h_io_mutable_dict_new();
+        if (!md) return obj;
+        objc_autorelease(md);
+        for (size_t i = 0; i < n; i++) {
+            void *k = plist_make_mutable(keys ? keys[i] : NULL, leaves,
+                                         depth + 1);
+            void *v = plist_make_mutable(vals ? vals[i] : NULL, leaves,
+                                         depth + 1);
+            if (k && v) mb_h_io_dict_set(md, k, v);
+        }
+        return md;
+    }
+    if (leaves && mb_nsstring_is_obj(obj)) {
+        void *mc = (void *)mb_foundation_nsmutablestring_class();
+        if (!mc) return obj;
+        void *ms = (void *)(uintptr_t)mb_h_io_call_class(
+            mc, "stringWithString:", U(obj), 0, 0, 0);
+        return ms ? ms : obj;
+    }
+    return obj;
+}
+
 static u64 pl_class_withData(ARGS6) {
     (void)sel;
     mb_h_io_clear_error((void *)(uintptr_t)a5);
-    if (a3 != 0) {
+    if (a3 != 0 && a3 != NSPropertyListMutableContainers &&
+        a3 != NSPropertyListMutableContainersAndLeaves) {
         mb_h_io_set_error((void *)(uintptr_t)a5, 3840,
                           "unsupported property list options 0x%llx",
                           (unsigned long long)a3);
@@ -1716,6 +1774,11 @@ static u64 pl_class_withData(ARGS6) {
         }
         return 0;
     }
+    if (a3 == NSPropertyListMutableContainers ||
+        a3 == NSPropertyListMutableContainersAndLeaves)
+        obj = plist_make_mutable(obj,
+                                 a3 == NSPropertyListMutableContainersAndLeaves,
+                                 0);
     if (a4) {
         uint64_t *fmtp = (uint64_t *)(uintptr_t)a4;
         *fmtp = fmt;
@@ -1724,9 +1787,10 @@ static u64 pl_class_withData(ARGS6) {
 }
 
 static u64 pl_class_dataWithPlist(ARGS6) {
-    (void)sel; (void)a5;
+    (void)sel;
     mb_h_io_clear_error((void *)(uintptr_t)a5);
-    if (a4 != 0) {
+    if (a4 != 0 && a4 != NSPropertyListMutableContainers &&
+        a4 != NSPropertyListMutableContainersAndLeaves) {
         mb_h_io_set_error((void *)(uintptr_t)a5, 3850,
                           "unsupported property list options 0x%llx",
                           (unsigned long long)a4);
@@ -1735,7 +1799,7 @@ static u64 pl_class_dataWithPlist(ARGS6) {
     uint8_t *bytes = NULL;
     size_t len = 0;
     void *err = NULL;
-    if (!mb_h_io_plist_emit_bytes(P(a2), a3, 0, &bytes, &len, &err)) {
+    if (!mb_h_io_plist_emit_bytes(P(a2), a3, a4, &bytes, &len, &err)) {
         if (err) {
             void **dst = (void **)(uintptr_t)a5;
             if (dst) *dst = err;

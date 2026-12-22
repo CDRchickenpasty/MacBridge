@@ -795,89 +795,215 @@ static int dyld_inflate_symbols(const uint8_t *src, size_t src_size,
 }
 
 static int dyld_chained_ptr_format(uint16_t ptr_format) {
-    /* MachO.h: ARM64E=1 (legacy fixture alias), PTR_64=2, PTR_64_OFFSET=6.
-     * Formats 1 and 2 hold an absolute preferred target (add slide); 6 holds
-     * an offset from the image base. */
-    return ptr_format == 1 || ptr_format == 2 || ptr_format == 6;
+    /* MachO.h: 1 = legacy fixture alias for ARM64E/PTR_64, 2 = PTR_64,
+     * 3 = PTR_32, 4 = PTR_32_CACHE, 5 = PTR_32_FIRMWARE,
+     * 6 = PTR_64_OFFSET. Formats 1/2/3/5 carry a vmaddr target; formats
+     * 4/6 carry a runtime offset (4: from the image base, acting as the
+     * cache base because no shared-cache parser exists; 6: from image base). */
+    return ptr_format == 1 || ptr_format == 2 || ptr_format == 3 ||
+           ptr_format == 4 || ptr_format == 5 || ptr_format == 6;
+}
+
+static int dyld_chained_ptr_is_32bit(uint16_t ptr_format) {
+    return ptr_format == 3 || ptr_format == 4 || ptr_format == 5;
 }
 
 static int dyld_chained_ptr_is_offset(uint16_t ptr_format) {
-    return ptr_format == 6;
+    return ptr_format == 4 || ptr_format == 6;
+}
+
+/* Self-check helper (used by dyld_rebase.c): report whether the image uses
+ * a 32-bit chain and whether that format has a bind bit (PTR_32 only). */
+static int dyld_chained_node_ptr_info(mb_dyld_node_t *node, int *is32,
+                                        int *has_bind_bit) {
+    if (is32) *is32 = 0;
+    if (has_bind_bit) *has_bind_bit = 0;
+    if (!node || !node->img || !node->lc.has_chained_fixups ||
+        !node->lc.chained_size)
+        return 0;
+    const mb_dyld_lc_t *lc = &node->lc;
+    const mb_image_t *img = node->img;
+    if ((uint64_t)img->slice_off + lc->chained_off + lc->chained_size >
+        img->size)
+        return 0;
+    const uint8_t *fix = img->buf + img->slice_off + lc->chained_off;
+    size_t fix_size = lc->chained_size;
+    if (fix_size < 28) return 0;
+    uint32_t starts_off = rd32(fix + 4);
+    if ((uint64_t)starts_off + 4 > fix_size) return 0;
+    const uint8_t *starts = fix + starts_off;
+    size_t starts_size = fix_size - starts_off;
+    uint32_t seg_count = rd32(starts);
+    if ((uint64_t)4 + (uint64_t)seg_count * 4 > starts_size) return 0;
+    for (uint32_t si = 0; si < seg_count; si++) {
+        uint32_t so = rd32(starts + 4 + (size_t)si * 4);
+        if (so == 0) continue;
+        if (so >= starts_size || starts_size - so < 22) continue;
+        const uint8_t *ss = starts + so;
+        uint16_t ptr_format = rd16(ss + 6);
+        if (dyld_chained_ptr_is_32bit(ptr_format)) {
+            if (is32) *is32 = 1;
+            if (has_bind_bit) *has_bind_bit = (ptr_format == 3);
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /* Walk one chained-fixup chain starting at seg_off (segment-relative bytes).
- * Formats 1 (legacy PTR_64 fixtures) and 2 (DYLD_CHAINED_PTR_64) hold an
- * absolute vmaddr target and add the image slide; format 6
- * (DYLD_CHAINED_PTR_64_OFFSET) holds a vm offset and adds the image base.
- * All three use a 12-bit next field counted in 4-byte strides and 24-bit bind
- * ordinals. */
+ * 64-bit formats 1/2/6 use 8-byte entries; 32-bit formats 3/4/5 use 4-byte
+ * entries (DB3.3 A). Every format uses a 4-byte stride for the next field.
+ * Format 3 is PTR_32: bind bit 31, ordinal 20 bits, addend 6 bits, next 5
+ * bits; rebase target is a 26-bit vmaddr and values greater than
+ * max_valid_pointer are non-pointers restored by subtracting the Apple bias.
+ * Format 4 is PTR_32_CACHE: rebase-only, target 30 bits + next 2 bits;
+ * the target is an offset from the image base (no shared cache is parsed).
+ * Format 5 is PTR_32_FIRMWARE: rebase-only, 26-bit vmaddr target + next 6. */
 static int dyld_chained_walk(dyld_env_t *env, mb_dyld_node_t *node,
                                mb_seg_map_t *seg, uint64_t seg_off,
                                uint16_t ptr_format,
                                const mb_chained_import_t *imports,
-                               uint32_t imports_count) {
+                               uint32_t imports_count,
+                               uint32_t max_valid_pointer) {
     uint64_t image_base = node->base;
     uint64_t off = seg_off;
     uint64_t guard = 0;
+    int is32 = dyld_chained_ptr_is_32bit(ptr_format);
     for (;;) {
         uint64_t addr = seg->vmaddr + off;
-        if (off + 8 > seg->vmsize) {
+        if (off + (is32 ? 4u : 8u) > seg->vmsize) {
             dyld_seterr(env, MB_ERR_FORMAT,
                         "\"%s\": LC_DYLD_CHAINED_FIXUPS chain node at 0x%llx outside segment %s",
                         node->resolved, (unsigned long long)addr, seg->segname);
             return MB_ERR_FORMAT;
         }
-        uint64_t raw = 0;
-        memcpy(&raw, (const void *)(uintptr_t)addr, 8);
-        int is_bind = (int)((raw >> 63) & 1ULL);
-        uint64_t next = (raw >> 51) & 0xFFFULL;
+        uint64_t next = 0;
         int rc = MB_OK;
-        if (is_bind) {
-            uint32_t ordinal = (uint32_t)(raw & 0xFFFFFFULL);
-            uint64_t inline_addend = (raw >> 24) & 0xFFULL;
-            if (ordinal >= imports_count) {
-                dyld_seterr(env, MB_ERR_FORMAT,
-                            "\"%s\": LC_DYLD_CHAINED_FIXUPS bind ordinal %u >= imports_count %u",
-                            node->resolved, ordinal, imports_count);
-                return MB_ERR_FORMAT;
+        if (is32) {
+            uint32_t raw32 = 0;
+            memcpy(&raw32, (const void *)(uintptr_t)addr, 4);
+            if (ptr_format == 3) {
+                int is_bind = (int)((raw32 >> 31) & 1u);
+                next = (raw32 >> 26) & 0x1Fu;
+                if (is_bind) {
+                    uint32_t ordinal = raw32 & 0xFFFFFu;
+                    uint64_t inline_addend = (raw32 >> 20) & 0x3Fu;
+                    if (ordinal >= imports_count) {
+                        dyld_seterr(env, MB_ERR_FORMAT,
+                                    "\"%s\": LC_DYLD_CHAINED_FIXUPS bind ordinal %u >= imports_count %u",
+                                    node->resolved, ordinal, imports_count);
+                        return MB_ERR_FORMAT;
+                    }
+                    uint64_t value = 0;
+                    int st = dyld_resolve_ordinal(
+                        env, node,
+                        dyld_chained_ordinal(imports[ordinal].lib_ordinal),
+                        imports[ordinal].name, imports[ordinal].weak,
+                        (void **)&value);
+                    if (st == 3) return MB_ERR_FORMAT;
+                    if (st == 2) {
+                        dyld_missing_add(env, imports[ordinal].name);
+                        env->failed = 1;
+                        value = 0;
+                    } else if (st == 1) {
+                        value = 0;
+                        if (env->ctx) env->ctx->weak_bind_count++;
+                    }
+                    uint64_t v = value + (uint64_t)imports[ordinal].addend +
+                                 inline_addend;
+                    rc = dyld_write_u32(env, node, addr, (uint32_t)v,
+                                         "chained fixup bind");
+                    if (rc != MB_OK) return rc;
+                    if (env->ctx) env->ctx->chained_fixups_count++;
+                } else {
+                    uint32_t target = raw32 & 0x3FFFFFFu;
+                    uint32_t v;
+                    if (target > max_valid_pointer) {
+                        /* Out-of-range rebases are non-pointers: undo the
+                         * Apple bias (64MB + max_valid_pointer) / 2. */
+                        uint32_t bias = (uint32_t)((0x4000000ULL +
+                                                    (uint64_t)max_valid_pointer) /
+                                                    2ULL);
+                        v = (uint32_t)(target - bias);
+                    } else {
+                        v = (uint32_t)((uint64_t)target + node->slide);
+                    }
+                    rc = dyld_write_u32(env, node, addr, v,
+                                         "chained fixup rebase");
+                    if (rc != MB_OK) return rc;
+                    if (env->ctx) env->ctx->chained_fixups_count++;
+                }
+            } else if (ptr_format == 4) {
+                next = (raw32 >> 30) & 0x3u;
+                uint64_t target = raw32 & 0x3FFFFFFFu;
+                uint32_t v = (uint32_t)(image_base + target);
+                rc = dyld_write_u32(env, node, addr, v,
+                                     "chained fixup rebase");
+                if (rc != MB_OK) return rc;
+                if (env->ctx) env->ctx->chained_fixups_count++;
+            } else {                                      /* format 5 */
+                next = (raw32 >> 26) & 0x3Fu;
+                uint64_t target = raw32 & 0x3FFFFFFu;
+                uint32_t v = (uint32_t)(target + node->slide);
+                rc = dyld_write_u32(env, node, addr, v,
+                                     "chained fixup rebase");
+                if (rc != MB_OK) return rc;
+                if (env->ctx) env->ctx->chained_fixups_count++;
             }
-            uint64_t value = 0;
-            int st = dyld_resolve_ordinal(env, node,
-                                           dyld_chained_ordinal(imports[ordinal].lib_ordinal),
-                                           imports[ordinal].name,
-                                           imports[ordinal].weak,
-                                           (void **)&value);
-            if (st == 3) return MB_ERR_FORMAT;
-            if (st == 2) {
-                dyld_missing_add(env, imports[ordinal].name);
-                env->failed = 1;
-                value = 0;
-            } else if (st == 1) {
-                value = 0;
-                if (env->ctx) env->ctx->weak_bind_count++;
-            }
-            uint64_t v = value + (uint64_t)imports[ordinal].addend + inline_addend;
-            rc = dyld_write_u64(env, node, addr, v, "chained fixup bind");
-            if (rc != MB_OK) return rc;
-            if (env->ctx) env->ctx->chained_fixups_count++;
         } else {
-            uint64_t target = raw & 0xFFFFFFFFFULL;      /* 36 bits */
-            uint64_t high8 = (raw >> 36) & 0xFFULL;
-            uint64_t v = 0;
-            if (target != 0 || high8 != 0) {
-                uint64_t base_target;
-                if (dyld_chained_ptr_is_offset(ptr_format))
-                    base_target = image_base + target;
-                else
-                    base_target = target + node->slide;
-                v = (base_target & 0x00FFFFFFFFFFFFFFULL) | (high8 << 56);
+            uint64_t raw = 0;
+            memcpy(&raw, (const void *)(uintptr_t)addr, 8);
+            int is_bind = (int)((raw >> 63) & 1ULL);
+            next = (raw >> 51) & 0xFFFULL;
+            if (is_bind) {
+                uint32_t ordinal = (uint32_t)(raw & 0xFFFFFFULL);
+                uint64_t inline_addend = (raw >> 24) & 0xFFULL;
+                if (ordinal >= imports_count) {
+                    dyld_seterr(env, MB_ERR_FORMAT,
+                                "\"%s\": LC_DYLD_CHAINED_FIXUPS bind ordinal %u >= imports_count %u",
+                                node->resolved, ordinal, imports_count);
+                    return MB_ERR_FORMAT;
+                }
+                uint64_t value = 0;
+                int st = dyld_resolve_ordinal(
+                    env, node,
+                    dyld_chained_ordinal(imports[ordinal].lib_ordinal),
+                    imports[ordinal].name, imports[ordinal].weak,
+                    (void **)&value);
+                if (st == 3) return MB_ERR_FORMAT;
+                if (st == 2) {
+                    dyld_missing_add(env, imports[ordinal].name);
+                    env->failed = 1;
+                    value = 0;
+                } else if (st == 1) {
+                    value = 0;
+                    if (env->ctx) env->ctx->weak_bind_count++;
+                }
+                uint64_t v = value + (uint64_t)imports[ordinal].addend +
+                             inline_addend;
+                rc = dyld_write_u64(env, node, addr, v, "chained fixup bind");
+                if (rc != MB_OK) return rc;
+                if (env->ctx) env->ctx->chained_fixups_count++;
+            } else {
+                uint64_t target = raw & 0xFFFFFFFFFULL;      /* 36 bits */
+                uint64_t high8 = (raw >> 36) & 0xFFULL;
+                uint64_t v = 0;
+                if (target != 0 || high8 != 0) {
+                    uint64_t base_target;
+                    if (dyld_chained_ptr_is_offset(ptr_format))
+                        base_target = image_base + target;
+                    else
+                        base_target = target + node->slide;
+                    v = (base_target & 0x00FFFFFFFFFFFFFFULL) | (high8 << 56);
+                }
+                rc = dyld_write_u64(env, node, addr, v,
+                                     "chained fixup rebase");
+                if (rc != MB_OK) return rc;
+                if (env->ctx) env->ctx->chained_fixups_count++;
             }
-            rc = dyld_write_u64(env, node, addr, v, "chained fixup rebase");
-            if (rc != MB_OK) return rc;
-            if (env->ctx) env->ctx->chained_fixups_count++;
         }
         if (next == 0) break;
-        off += next * 4;                     /* 4-byte stride, PTR_64 */
+        off += next * 4;                     /* 4-byte stride for all formats */
         if (++guard > 1000000ULL) {
             dyld_seterr(env, MB_ERR_FORMAT,
                         "\"%s\": LC_DYLD_CHAINED_FIXUPS chain too long (loop?)",
@@ -1047,6 +1173,7 @@ static int dyld_apply_chained_fixups(dyld_env_t *env, mb_dyld_node_t *node) {
         uint32_t ss_size = rd32(ss);
         uint16_t page_size = rd16(ss + 4);
         uint16_t ptr_format = rd16(ss + 6);
+        uint32_t max_valid_pointer = rd32(ss + 16);
         uint16_t page_count = rd16(ss + 20);
         if (page_size != 0x1000 && page_size != 0x4000) {
             dyld_seterr(env, MB_ERR_FORMAT,
@@ -1056,7 +1183,7 @@ static int dyld_apply_chained_fixups(dyld_env_t *env, mb_dyld_node_t *node) {
         }
         if (!dyld_chained_ptr_format(ptr_format)) {
             dyld_seterr(env, MB_ERR_FORMAT,
-                        "\"%s\": LC_DYLD_CHAINED_FIXUPS pointer format %u not supported (only DYLD_CHAINED_PTR_64 (2)/_64_OFFSET (6)/legacy 1)",
+                        "\"%s\": LC_DYLD_CHAINED_FIXUPS pointer format %u not supported (64-bit: 1/2/6; 32-bit: 3/4/5; arm64e: 7/9/12 not claimed)",
                         node->resolved, ptr_format);
             rc = MB_ERR_FORMAT; goto out;
         }
@@ -1091,7 +1218,7 @@ static int dyld_apply_chained_fixups(dyld_env_t *env, mb_dyld_node_t *node) {
                     uint16_t e = rd16(ss + 22 + (size_t)idx * 2);
                     closed = (e & 0x8000) != 0;          /* PTR_START_LAST */
                     uint16_t start = (uint16_t)(e & 0x7FFFu);
-                    if (start > page_size) {
+                    if (start >= page_size) {
                         dyld_seterr(env, MB_ERR_FORMAT,
                                     "\"%s\": LC_DYLD_CHAINED_FIXUPS multi-start offset 0x%x exceeds page size (segment %s, page %u)",
                                     node->resolved, start, seg->segname, pg);
@@ -1107,7 +1234,8 @@ static int dyld_apply_chained_fixups(dyld_env_t *env, mb_dyld_node_t *node) {
                         rc = MB_ERR_FORMAT; goto out;
                     }
                     rc = dyld_chained_walk(env, node, seg, off, ptr_format,
-                                             imports, imports_count);
+                                             imports, imports_count,
+                                             max_valid_pointer);
                     if (rc != MB_OK) goto out;
                     idx++;
                 }
@@ -1121,7 +1249,8 @@ static int dyld_apply_chained_fixups(dyld_env_t *env, mb_dyld_node_t *node) {
                     rc = MB_ERR_FORMAT; goto out;
                 }
                 rc = dyld_chained_walk(env, node, seg, off, ptr_format,
-                                         imports, imports_count);
+                                         imports, imports_count,
+                                         max_valid_pointer);
                 if (rc != MB_OK) goto out;
             }
         }
