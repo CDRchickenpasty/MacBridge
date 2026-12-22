@@ -112,6 +112,26 @@ def append_once(path, block, marker, label):
     print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
 
 
+def ensure_lines_before(path, anchor, lines, label):
+    """Insert each missing line before anchor (no duplicate if the line is
+    already present anywhere in the file)."""
+    text = read_text(path)
+    existing = {line.strip() for line in text.splitlines()}
+    missing = [line for line in lines if line.strip() not in existing]
+    if not missing:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    count = text.count(anchor)
+    if count != 1:
+        raise SystemExit(
+            f"{path}: anchor for {label} found {count} times "
+            "(neither old nor new state matches)"
+        )
+    insert = "\n".join(missing) + "\n"
+    write_text(path, text.replace(anchor, insert + anchor, 1))
+    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+
+
 def ensure_manifest(path, header, entries):
     text = read_text(path)
     present = set()
@@ -376,12 +396,12 @@ def main():
     )
 
     # 5. src/shims.c: look up and dispatch the CG/CT host exports.
-    replace_once(
+    #    Includes may already be present elsewhere (054dec2 Wave 2 tree),
+    #    so insert only missing lines and never duplicate them.
+    ensure_lines_before(
         p("src", "shims.c"),
         '#include "shims.h"\n',
-        '#include "mb_cg.h"\n'
-        '#include "mb_ct.h"\n'
-        '#include "shims.h"\n',
+        ['#include "mb_cg.h"', '#include "mb_ct.h"'],
         "shims.c CG/CT includes",
     )
     replace_once(
@@ -571,7 +591,10 @@ bitmap text, binary pixel-center fill/stroke and exact pixel outputs are
 preserved for the default state.  Pointer-form ABI only; agent A's
 FP-register adapter maps Apple by-value calls (`CGPoint`/`CGRect`/
 `CGColorComponents`/`CGAffineTransform`/`double` in v0-v3/d0) to the
-pointer-form core.
+pointer-form core.  Agent-f guest tests are compiled with
+`-fno-vectorize -fno-slp-vectorize` (only for `tests/programs/agent-f/*`)
+because the shared arm64 engine lacks some FCSEL/NEON auto-vectorized
+forms; other agents' suites keep their existing flags and are unaffected.
 """
     append_once(
         p("COMPATIBILITY.md"),
