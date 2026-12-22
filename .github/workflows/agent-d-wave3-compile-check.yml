@@ -35,6 +35,7 @@ jobs:
             xdpyinfo -display :98 >/dev/null 2>&1 && break
             sleep 0.1
           done
+          bash tests/programs/agent-d/build-test-app.sh > /tmp/raw-ta.log 2>&1
           bash tests/programs/agent-d/build-objc-app.sh > /tmp/raw-oa.log 2>&1
           bash tests/programs/agent-d/build-objc-tests.sh > /tmp/raw-ot.log 2>&1
           bash tests/run.sh > /tmp/raw-run.log 2>&1; rr=$?
@@ -82,7 +83,8 @@ jobs:
             echo "--- make tail ---"; tail -15 /tmp/make.log
             echo "--- objc tests tail ---"; tail -8 /tmp/ot.log
             echo "--- run FAIL lines ---"; grep -n "^FAIL:" /tmp/run.log | tail -20
-            echo "--- run tail ---"; tail -80 /tmp/run.log
+            echo "--- run tail ---"; tail -30 /tmp/run.log
             echo "--- JIT differential count ---"; grep -c "JIT differential" /tmp/run.log
+            echo "--- raw report ---"; cat /tmp/raw-report.txt
           } > /tmp/compile-report.txt
           cat /tmp/compile-report.txt
