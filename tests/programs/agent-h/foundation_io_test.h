@@ -75,8 +75,14 @@ enum {
 @interface NSURL : NSObject
 + (instancetype)fileURLWithPath:(NSString *)path;
 + (instancetype)fileURLWithPath:(NSString *)path isDirectory:(BOOL)isDir;
++ (instancetype)URLWithString:(NSString *)string;
 - (NSString *)path;
 - (BOOL)isFileURL;
+- (NSString *)absoluteString;
+- (NSString *)scheme;
+- (NSString *)host;
+- (NSNumber *)port;
+- (NSString *)query;
 @end
 
 @interface NSPropertyListSerialization : NSObject
@@ -364,19 +370,6 @@ enum {
 
 @interface NSRunLoop (AgentHTimer)
 - (void)addTimer:(NSTimer *)timer forMode:(NSString *)mode;
-@end
-
-@interface NSURL : NSObject
-+ (instancetype)fileURLWithPath:(NSString *)path;
-+ (instancetype)fileURLWithPath:(NSString *)path isDirectory:(BOOL)isDir;
-+ (instancetype)URLWithString:(NSString *)string;
-- (NSString *)path;
-- (BOOL)isFileURL;
-- (NSString *)absoluteString;
-- (NSString *)scheme;
-- (NSString *)host;
-- (NSNumber *)port;
-- (NSString *)query;
 @end
 
 @interface NSURLRequest : NSObject
