@@ -1,5 +1,6 @@
 build/
-tests/fixtures/
+/tests/fixtures/*
+!/tests/fixtures/apple/
 *.o
 __pycache__/
 *.pyc

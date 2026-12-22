@@ -37,6 +37,9 @@ install: build/mb-loader
 	install -Dm755 build/mb-loader $(DESTDIR)$(PREFIX)/bin/mb-loader
 
 clean:
-	rm -rf build tests/fixtures tests/__pycache__ src/__pycache__
+	rm -rf build tests/__pycache__ src/__pycache__
+	@if [ -d tests/fixtures ]; then \
+		find tests/fixtures -mindepth 1 -maxdepth 1 ! -name apple -exec rm -rf {} +; \
+	fi
 
 .PHONY: all fixtures test install clean
