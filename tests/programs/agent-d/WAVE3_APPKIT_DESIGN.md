@@ -488,8 +488,12 @@ D-owned implementation (Wave 3 T4–T10):
   NSAlert (transient titled window + one X11 pump + close)/NSWindowController/
   NSPanel/NSScrollView/NSProgressIndicator/NSTabView/NSTabViewItem/NSMenu/
   NSMenuItem + current CG context.  Unity-included from `ns_appkit_classes.c`.
-- `src/appkit/ns_nib_loader.c` (126) — weak H `mb_fio_keyed_unarchive_top`
-  contract, `mb_appkit_nib_available`, `mb_nib_load_path`/`named`.
+- `src/appkit/ns_nib_loader.c` (1171) — H Wave 3
+  `mb_keyed_archiver.h` contract (`mb_fio_keyed_archive_available`,
+  `mb_fio_keyed_unarchive_top`/`free_top`), graph walk, D AppKit object
+  build and NSNib connector wiring, default content view cleanup on
+  replacement, old weak fallback when H's header is absent,
+  `mb_appkit_nib_available`, `mb_nib_load_path`/`named`.
   Unity-included from `ns_appkit_classes.c`.
 - `src/cf/cf_runloop_dispatch.c` (38) — `mb_appkit_runloop_pump`.
   Unity-included from `ns_appkit_classes.c`.  (The unity includes keep
@@ -517,14 +521,20 @@ D-owned implementation (Wave 3 T4–T10):
 Tests and registration (T11/T12):
 - `tests/programs/agent-d/agent-d-controls.m` (154),
   `agent-d-menu.m` (47), `agent-d-runloop.m` (37),
-  `agent-d-drawrect.m` (65), `agent-d-nib.m` (23),
-  `agent-d-app-with-nib.m` (28), `agent-d-delegate-full.m` (96),
+  `agent-d-drawrect.m` (65), `agent-d-nib.m` (33),
+  `agent-d-app-with-nib.m` (36), `agent-d-delegate-full.m` (96),
   `agent-d-wm.m` (220) — Wave 3 guest tests.
+- `tests/programs/agent-d/gen_nib_fixture.py` (129) — bplist00 nib
+  fixture generator (`$top` window/field/button/menu + four outlet
+  connectors, class dicts, NSValue rects, NSArray subviews/items).
+- `tests/programs/agent-d/nib_fixture_expect.h` (70) — shared graph
+  assertions for the nib and app-with-nib tests.
 - `tests/programs/agent-d/build-objc-tests.sh` (47) — builds all 11 ObjC
   guest tests.
-- `tests/programs/agent-d/apply_registration.py` (1079) — idempotent
+- `tests/programs/agent-d/apply_registration.py` (1121) — idempotent
   registration script (including the `macho.c` stack-bounds setter, the
-  Wave 3 `tests/run.sh` block and the ci.yml 115 JIT-count request).
+  Wave 3 `tests/run.sh` block with fixture generation/env passing and
+  the ci.yml 115 JIT-count request).
 - `tests/programs/agent-d/WAVE3_APPKIT_DESIGN.md` — this design/record.
 
 ---
@@ -561,8 +571,10 @@ guest tests add N_D = 17 checks and M_D = 8 JIT differential comparisons):
   window, NSButton `NibButton` under the view with target == window and
   action == `nibAction:`, NSMenu `DNibMenu` with one enabled `DNibItem`
   action == `nibMenuAction:`; shared UID identity preserved) and print
-  `OK agent-d-nib` / `OK agent-d-app-with-nib`.  See section 7 for the
-  H+D scratch validation counts.
+  `OK agent-d-nib` / `OK agent-d-app-with-nib`.  In the H+D scratch tree
+  both pass interpreter and JIT (`agent-d-nib` direct path, JIT
+  `agent-d-app-with-nib` bundle lookup) and print the success lines; see
+  section 7 for the validation counts.
 - `agent-d-delegate-full` (D-owned) — closing the last window inside the
   run loop calls `applicationWillFinishLaunching:`,
   `applicationDidFinishLaunching:`,
@@ -584,26 +596,67 @@ guest tests add N_D = 17 checks and M_D = 8 JIT differential comparisons):
   JIT differential + Cmd-Q trace check.
 - Existing `ObjCApp`/`TestApp` tests remain unchanged; no weakening or
   skips.  Baseline gate: `>=302+N` checks / `>=107+M` comparisons;
-  branch run Passed: 319 Failed: 0 Skipped: 0 (N_D = 17, M_D = 8).
+  branch (D-only, no H Wave 3 header) run Passed: 319 Failed: 0
+  Skipped: 0 (N_D = 17, M_D = 8); H+D scratch tree run Passed: 344
+  Failed: 0 Skipped: 0 with 127 PASS JIT differential lines (H Wave 3
+  adds N_H = 24, M_H = 12; D adds the 17 checks/8 comparisons plus the
+  fixture-generation check when H's header is present).
 
 ---
 
 ## 7. CI result (branch-local validation and PR checks)
 
-The temporary branch workflow ran job `157327223895` at `174ca91`
-(2m23s): `APPLY check=0 apply=0 rerun=0 make=0 TestApp=0 ObjCApp=0
-ObjCTests=0 RUN=0`.  The registered tree (main `054dec2`-based branch +
-`apply_registration.py`) ran `tests/run.sh` under Xvfb with **Passed: 319
-Failed: 0  Skipped: 0** and **115 JIT differential PASS lines**
-(baseline 302/107; N_D = 17, M_D = 8).  The `--check` dry run listed the
-expected Wave 3 registration requests (macho.c setter, run.sh Wave 3
-block, shims/main wiring, ci.yml 115 count, docs blocks); the second apply
-printed only `already applied` and no patch.  The raw branch (no
-registration script) built with gcc and clang `-Werror` and ran main's
-block of `tests/run.sh` at **Passed: 302  Failed: 0  Skipped: 0**,
-**107 JIT differential PASS lines**, so the opened PR runs the standard
-15 checks with no shared-file edits on the branch.  The temporary
-validation workflow is removed from the final branch head.
+The nib-loader follow-up validated on temporary workflow runs at code
+and test head `adecc44` (raw/D-only/H+D steps all passed) and a focused
+UBSAN+Valgrind H+D run at `2d1a585` (the default-content-view cleanup
+fix).
+- **Raw D branch** (no registration script, no H Wave 3 files): gcc and
+  clang `-Werror` builds clean; `tests/run.sh` **Passed: 302  Failed: 0
+  Skipped: 0**, **107 PASS JIT differential lines**; direct
+  `agent-d-nib` and `agent-d-app-with-nib` runs exit 0 with the explicit
+  `(H attributed: NSKeyedUnarchiver absent)` OK lines.
+- **Registered D-only tree** (main `054dec2`-based branch + D
+  `apply_registration.py`): `--check`/apply/second `--check`/second apply
+  all succeed idempotently (no `would patch` or `patched` on reruns); gcc
+  build clean; `tests/run.sh` **Passed: 319  Failed: 0  Skipped: 0**,
+  **115 PASS JIT differential lines** (baseline 302/107; N_D = 17,
+  M_D = 8); both nib tests exit 0 with the H-attributed OK lines (the
+  fixture-generation check is gated on `src/mb_keyed_archiver.h`, so it
+  is absent here).
+- **H PR #32 (`855ff68`) + D scratch tree** (main `054dec2` + H's 38
+  changed files + H `apply_registration.py` + D `apply_registration.py`):
+  H and D check/apply reruns are idempotent; gcc and clang `-Werror`
+  builds clean; TestApp.app, ObjCApp.app and all 11 ObjC guest tests
+  build; `tests/run.sh` **Passed: 344  Failed: 0  Skipped: 0**,
+  **127 PASS JIT differential lines** (baseline 302/107; H Wave 3 adds
+  24 checks/12 comparisons; D adds 17 checks/8 comparisons plus the
+  fixture-generation check); agent H's suite reports 20/20 `RESULT ...
+  PASS` lines; `agent-d-nib` (interpreter, direct path) and
+  `agent-d-app-with-nib` (JIT, bundle lookup) both exit 0 and print
+  `OK agent-d-nib` / `OK agent-d-app-with-nib`.  The 21 fixture
+  assertions cover the parsed graph (4 top-level objects,
+  window/field/button/menu properties, shared UID identity and
+  connectors).
+- **UBSAN + Valgrind** (H+D scratch tree at `2d1a585`, `MB_JIT=0`): gcc
+  `-fsanitize=undefined` rebuild plus ObjC test/fixture regeneration
+  clean; both nib tests exit 0 with `OK agent-d-nib` / `OK
+  agent-d-app-with-nib` and no UBSAN reports (`halt_on_error=1`).
+  Valgrind memcheck on the normal loader: **ERROR SUMMARY: 0 errors from
+  0 contexts**, **definitely lost: 0 bytes in 0 blocks**, indirectly lost
+  0, possibly lost 0, still reachable 60,340 bytes in 1,702 blocks
+  (process-lifetime D/H caches) for both nib tests.  Freeing the
+  replaced default window content view (`nib_window_set_content`)
+  removed the only definite loss (the 248-byte default NSView created by
+  `NSWindow_initWithContentRect`).  ASan's protected shadow gap collides
+  with the guest Mach-O preferred base `0x100000000` (mb-loader reports
+  the preferred range already mapped on the host), so ASan is a
+  runtime-mapping gap rather than a loader error.
+- **PR #31 checks** at `adecc44`: **15/15 passed**, including the
+  `Clang + LLVM ARM64 Mach-O programs` job (raw branch **Passed: 302**,
+  **107 JIT differentials**).  The final cleanup commit removes the
+  temporary workflow and updates this record only; no shared or
+  A/B/C/E/F/G/H/I file is edited on the branch, so the opened PR keeps
+  the standard 15 checks with no branch workflow in its diff.
 
 ---
 
@@ -620,13 +673,18 @@ validation workflow is removed from the final branch head.
   images/fonts/cells) and full `NSNibConnector` variants are not claimed;
   unknown `$classname` dictionaries pass through (top level) or are
   traced/skipped (nested), and an unknown connector selector is an
-  explicit load error.  D does not parse `$objects` a second time.
+  explicit load error.  D does not parse `$objects` a second time.  The
+  generated fixture exercises only the listed subset; a real
+  ibtool-compiled nib's object/connector shape is not validated.
 - **No Auto Layout/CoreAnimation/Metal**; no NSGraphicsContext/CTM/
   clipping layer.  drawRect is one ObjC→F CG pass for the content view
   (a guest custom content view or the default no-op NSView; guest
   subviews are not dispatched to drawRect).  The dirty NSRect is published
   in the guest FP snapshot (d0–d3), not loaded into FP argument registers
   by the nested engine call; A's by-value CG shims are post-merge.
+  ASan runs of guest binaries hit the preferred `0x100000000` range
+  inside ASan's protected shadow gap; UBSAN and Valgrind are used for
+  sanitizer checks of the nib loader instead.
 - **No real font rendering through F**: the existing D 5x7 bitmap font
   stays over the CG blit for text/control subviews; F CT glyph bitmap is
   a separate path.
@@ -705,5 +763,7 @@ main-thread loop, and draw via Objective-C `drawRect:` calling F's
 CoreGraphics (pointer-form; by-value through A's shims when merged).
 Still missing: X11 menu bar, Auto Layout/CoreAnimation, rich text/font
 shaping, full nib/storyboard decoding, and the documented 64-bit/HFA C
-ABI gaps; nib claims wait on H's NSKeyedUnarchiver and the WM decoration
-visual check waits on a real WM (attributed under Xvfb).
+ABI gaps; nib loading uses H's published Wave 3 keyed-archive contract
+(validated with H PR #32 in the scratch tree; H-attributed on main
+054dec2) and the WM decoration visual check waits on a real WM
+(attributed under Xvfb).
