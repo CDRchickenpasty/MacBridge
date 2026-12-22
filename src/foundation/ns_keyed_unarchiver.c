@@ -499,8 +499,8 @@ static int dec_open_tree(dec_state_t *s, const uint8_t *bytes, size_t len,
     mb_h_io_bnode_t *ver = mb_h_io_bnode_dict_get(root, "$version");
     mb_h_io_bnode_t *top = mb_h_io_bnode_dict_get(root, "$top");
     mb_h_io_bnode_t *objs = mb_h_io_bnode_dict_get(root, "$objects");
-    if (!ar || ar->kind != MB_BN_STRING || ar->len != 14 ||
-        memcmp(ar->bytes, "NSKeyedArchiver", 14) != 0) {
+    if (!ar || ar->kind != MB_BN_STRING || ar->len != 15 ||
+        memcmp(ar->bytes, "NSKeyedArchiver", 15) != 0) {
         mb_h_io_bplist_tree_free(root);
         mb_h_io_set_error((void *)errp, 3840, "unknown keyed archive class");
         return 0;

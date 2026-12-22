@@ -1769,8 +1769,8 @@ int mb_h_io_keyed_is_archive_bytes(const uint8_t *bytes, size_t len) {
     if (root && root->kind == MB_BN_DICT) {
         mb_h_io_bnode_t *ar = mb_h_io_bnode_dict_get(root, "$archiver");
         mb_h_io_bnode_t *ver = mb_h_io_bnode_dict_get(root, "$version");
-        if (ar && ar->kind == MB_BN_STRING && ar->len == 14 &&
-            memcmp(ar->bytes, "NSKeyedArchiver", 14) == 0 &&
+        if (ar && ar->kind == MB_BN_STRING && ar->len == 15 &&
+            memcmp(ar->bytes, "NSKeyedArchiver", 15) == 0 &&
             ver && ver->kind == MB_BN_INT && ver->i == 100000)
             ok = 1;
     }
