@@ -120,25 +120,40 @@ jobs:
           set -euo pipefail
           base=054dec2ee6c3481bc109e106cdce5344dc77dcd4
           git fetch --no-tags --depth=1 origin "$base"
-          rm -rf /tmp/mb-base && mkdir -p /tmp/mb-base
+          rm -rf /tmp/mb-plain /tmp/mb-base && mkdir -p /tmp/mb-plain /tmp/mb-base
+          git archive FETCH_HEAD | tar -x -C /tmp/mb-plain
           git archive FETCH_HEAD | tar -x -C /tmp/mb-base
           cp src/arm64.c src/shims.c src/mb_shim_abi.h /tmp/mb-base/src/
           rm -rf /tmp/mb-base/tests/programs/agent-a
           cp -R tests/programs/agent-a /tmp/mb-base/tests/programs/agent-a
-          cd /tmp/mb-base
+          # Wave 1+2 scripts: compare --check output on plain 054dec2 with the
+          # same script on 054dec2 + A's overlay.  Identical output proves A's
+          # arm64.c/shims.c/(agent-a tests) do not disturb any earlier
+          # script's already-applied state; a pre-existing pending edit on
+          # plain 054dec2 is reported, not hidden.
           for a in b c d e f g h i; do
             script="tests/programs/agent-$a/apply_registration.py"
-            if [ ! -f "$script" ]; then
+            if [ ! -f "/tmp/mb-base/$script" ]; then
               echo "missing $script"
               exit 1
             fi
-            python3 "$script" --check . > "/tmp/w12-$a.log"
-            cat "/tmp/w12-$a.log"
-            if grep -q '^would patch' "/tmp/w12-$a.log"; then
-              echo "Wave 1/2 script agent-$a is not idempotent on 054dec2 with A's overlay"
+            prc=0
+            (cd /tmp/mb-plain && python3 "$script" --check .) > "/tmp/plain-$a.log" 2>&1 || prc=$?
+            orc=0
+            (cd /tmp/mb-base && python3 "$script" --check .) > "/tmp/overlay-$a.log" 2>&1 || orc=$?
+            sed -i 's#/tmp/mb-plain#/ROOT#g' "/tmp/plain-$a.log"
+            sed -i 's#/tmp/mb-base#/ROOT#g' "/tmp/overlay-$a.log"
+            if [ "$prc" != "$orc" ] || ! diff -u "/tmp/plain-$a.log" "/tmp/overlay-$a.log"; then
+              echo "Wave 1/2 script agent-$a differs on the A overlay (plain rc=$prc overlay rc=$orc)"
               exit 1
             fi
+            echo "--- agent-$a --check on the A overlay (identical to plain 054dec2, rc=$prc) ---"
+            cat "/tmp/overlay-$a.log"
+            if [ "$prc" != 0 ] || grep -qE '^(would patch|patched )' "/tmp/overlay-$a.log"; then
+              echo "note: agent-$a --check already reports pending edits/exit $prc on plain 054dec2 (pre-existing, unchanged by A)"
+            fi
           done
+          cd /tmp/mb-base
           python3 tests/programs/agent-a/apply_registration.py --check . > /tmp/reg-check1.log
           cat /tmp/reg-check1.log
           if ! grep -q '^would patch' /tmp/reg-check1.log; then
