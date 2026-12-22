@@ -66,7 +66,8 @@ def chained_cmd(off, size):
 
 
 def emit(path, base, filetype, *, deps=(), id_name=None, main=False,
-         chained_payload=None, objc_classlist=False, data_words=None):
+         chained_payload=None, objc_classlist=False, data_words=None,
+         data_words32=None):
     text_vm = base
     data_vm = base + 0x2000
     text_sections = []
@@ -106,6 +107,9 @@ def emit(path, base, filetype, *, deps=(), id_name=None, main=False,
     for off, word in (data_words or {}).items():
         assert 0 <= off <= DATA_SIZE - 8 and (off % 8) == 0, off
         struct.pack_into("<Q", buf, 0x2000 + off, word)
+    for off, word in (data_words32 or {}).items():
+        assert 0 <= off <= DATA_SIZE - 4 and (off % 4) == 0, off
+        struct.pack_into("<I", buf, 0x2000 + off, word)
     if chained_payload is not None:
         buf.extend(chained_payload)
     assert len(buf) == file_end, (len(buf), file_end)
@@ -128,6 +132,35 @@ def bind_word(ordinal, inline_addend=0, next_off=0):
     assert 0 <= inline_addend < 256
     assert 0 <= next_off <= 0xFFF
     return ordinal | (inline_addend << 24) | (next_off << 51) | (1 << 63)
+
+
+def rebase32_word(target, next_off=0):
+    """dyld_chained_ptr_32_rebase: target:26 (vmaddr), next:5, bind:1 == 0."""
+    assert 0 <= target < (1 << 26)
+    assert 0 <= next_off <= 0x1F
+    return target | (next_off << 26)
+
+
+def bind32_word(ordinal, addend=0, next_off=0):
+    """dyld_chained_ptr_32_bind: ordinal:20, addend:6, next:5, bind:1 == 1."""
+    assert 0 <= ordinal < (1 << 20)
+    assert 0 <= addend < 64
+    assert 0 <= next_off <= 0x1F
+    return ordinal | (addend << 20) | (next_off << 26) | (1 << 31)
+
+
+def cache_rebase32_word(target, next_off=0):
+    """dyld_chained_ptr_32_cache_rebase: target:30, next:2."""
+    assert 0 <= target < (1 << 30)
+    assert 0 <= next_off <= 0x3
+    return target | (next_off << 30)
+
+
+def firmware_rebase32_word(target, next_off=0):
+    """dyld_chained_ptr_32_firmware_rebase: target:26, next:6."""
+    assert 0 <= target < (1 << 26)
+    assert 0 <= next_off <= 0x3F
+    return target | (next_off << 26)
 
 
 def build_imports(imports, imports_format, names):
@@ -156,7 +189,8 @@ def build_imports(imports, imports_format, names):
 def chained_payload(ptr_format, page_start, extra_starts, segment_size,
                     imports=(), imports_format=1, symbols_format=0,
                     compress_level=6, compress_strategy=None, names_prefix=b"",
-                    corrupt_symbols=None, expect_deflate_type=None):
+                    corrupt_symbols=None, expect_deflate_type=None,
+                    max_valid_pointer=0):
     """Build an LC_DYLD_CHAINED_FIXUPS payload.
 
     page_start: list of uint16 entries for the page_start[] array.
@@ -193,8 +227,8 @@ def chained_payload(ptr_format, page_start, extra_starts, segment_size,
     starts_in_image_len = 4 + seg_count * 4
     page_count = len(page_start)
     ss_size = 22 + 2 * (page_count + len(extra_starts))
-    ss = struct.pack("<IHHQIH", ss_size, PAGE, ptr_format, 0x2000, 0,
-                     page_count)
+    ss = struct.pack("<IHHQIH", ss_size, PAGE, ptr_format, 0x2000,
+                     max_valid_pointer & 0xFFFFFFFF, page_count)
     ss += struct.pack("<%dH" % page_count, *page_start)
     ss += struct.pack("<%dH" % len(extra_starts), *extra_starts)
     assert len(ss) == ss_size, (len(ss), ss_size)
@@ -217,18 +251,20 @@ def make_chain_fixture(outdir, name, base, ptr_format, page_start,
                        symbols_format=0, compress_level=6,
                        compress_strategy=None, names_prefix=b"",
                        corrupt_symbols=None, deps_extra=(),
-                       expect_deflate_type=None):
+                       expect_deflate_type=None, words32=None,
+                       max_valid_pointer=0):
     """Create a chained-fixups MH_EXECUTE and return (path, slot_offsets)."""
     payload = chained_payload(ptr_format, page_start, extra_starts, DATA_SIZE,
                               imports, imports_format, symbols_format,
                               compress_level, compress_strategy, names_prefix,
-                              corrupt_symbols, expect_deflate_type)
+                              corrupt_symbols, expect_deflate_type,
+                              max_valid_pointer)
     deps = list(deps_extra)
     if imports:
         deps.insert(0, "/usr/lib/libSystem.B.dylib")
     path = os.path.join(outdir, name)
     emit(path, base, MH_EXECUTE, deps=deps, main=True,
-         chained_payload=payload, data_words=words)
+         chained_payload=payload, data_words=words, data_words32=words32)
     return path
 
 
@@ -237,8 +273,9 @@ def main():
     os.makedirs(outdir, exist_ok=True)
     expected = []
 
-    def expect(name, vmaddr, value):
-        expected.append((name, vmaddr, value & 0xFFFFFFFFFFFFFFFF))
+    def expect(name, vmaddr, value, width=8):
+        mask = (1 << (width * 8)) - 1
+        expected.append((name, vmaddr, value & mask, width))
 
     # ---- pointers: format 2 (DYLD_CHAINED_PTR_64) + high8 + stride 4
     base = 0x400000000
@@ -281,6 +318,66 @@ def main():
     expect("chain-multi-offset", base + 0x2020, base + 0x2100)
     expect("chain-multi-offset", base + 0x2040, base + 0x2080)
 
+    # ---- 32-bit formats (DB3.3 A): PTR_32 (3), PTR_32_CACHE (4),
+    # PTR_32_FIRMWARE (5) and multi-start PTR_32 chains. Bases stay below
+    # 64MB so the 26-bit targets and the 32-bit runtime pointers fit.
+    base = 0x1000000
+    words32 = {0x10: rebase32_word(base + 0x2000, 4),
+               0x20: rebase32_word(base + 0x2010, 0)}
+    make_chain_fixture(outdir, "chain-ptr32", base, 3, [0x10], [],
+                       {}, words32=words32, max_valid_pointer=0x3FFFFFF)
+    expect("chain-ptr32", base + 0x2010, base + 0x2000, 4)
+    expect("chain-ptr32", base + 0x2020, base + 0x2010, 4)
+
+    # PTR_32 bind: ordinal 0 (libSystem shim _write), imports format 1,
+    # import addend 0x1000 and inline addend 0x20.
+    base = 0x1010000
+    words32 = {0x10: bind32_word(0, 0x20, 0)}
+    make_chain_fixture(outdir, "chain-ptr32-bind", base, 3, [0x10], [],
+                       {}, imports=[("_write", 1, 0, 0x1000)],
+                       imports_format=1, words32=words32,
+                       max_valid_pointer=0x3FFFFFF)
+    expect("chain-ptr32-bind", base + 0x2010, 0x11110000 + 0x1000 + 0x20, 4)
+
+    # PTR_32 out-of-range rebase: target 0x3001000 > max_valid_pointer
+    # 0x2000000, bias (64MB + max_valid_pointer)/2 = 0x3000000, value 0x1000.
+    base = 0x1020000
+    words32 = {0x10: rebase32_word(0x3001000, 0)}
+    make_chain_fixture(outdir, "chain-ptr32-nonptr", base, 3, [0x10], [],
+                       {}, words32=words32, max_valid_pointer=0x2000000)
+    expect("chain-ptr32-nonptr", base + 0x2010, 0x1000, 4)
+
+    # PTR_32_CACHE (4): rebase-only, target is an offset from the image base
+    # (the image acts as its own cache; no shared-cache parser this wave).
+    base = 0x1030000
+    words32 = {0x10: cache_rebase32_word(0x2000, 4),
+               0x20: cache_rebase32_word(0x2010, 0)}
+    make_chain_fixture(outdir, "chain-ptr32-cache", base, 4, [0x10], [],
+                       {}, words32=words32)
+    expect("chain-ptr32-cache", base + 0x2010, base + 0x2000, 4)
+    expect("chain-ptr32-cache", base + 0x2020, base + 0x2010, 4)
+
+    # PTR_32_FIRMWARE (5): rebase-only, 26-bit absolute vmaddr target.
+    base = 0x1040000
+    words32 = {0x10: firmware_rebase32_word(base + 0x2000, 4),
+               0x20: firmware_rebase32_word(base + 0x2010, 0)}
+    make_chain_fixture(outdir, "chain-ptr32-firmware", base, 5, [0x10], [],
+                       {}, words32=words32)
+    expect("chain-ptr32-firmware", base + 0x2010, base + 0x2000, 4)
+    expect("chain-ptr32-firmware", base + 0x2020, base + 0x2010, 4)
+
+    # PTR_32 multi-start page chain: same overflow-index mechanism.
+    base = 0x1050000
+    words32 = {0x10: rebase32_word(base + 0x2000, 4),
+               0x20: rebase32_word(base + 0x2100, 0),
+               0x40: rebase32_word(base + 0x2080, 0)}
+    make_chain_fixture(outdir, "chain-multi32", base, 3,
+                       [0x8000 | 1], [0x0010, 0x8000 | 0x0040], {},
+                       words32=words32, max_valid_pointer=0x3FFFFFF)
+    expect("chain-multi32", base + 0x2010, base + 0x2000, 4)
+    expect("chain-multi32", base + 0x2020, base + 0x2100, 4)
+    expect("chain-multi32", base + 0x2040, base + 0x2080, 4)
+
     # ---- zlib symbol pools: stored, fixed-Huffman, dynamic-Huffman blocks
     # Each bind has imports-format-2 addend 0x1000 and inline addend 0x20;
     # host-test's shim resolver returns 0x11110000 for _write.
@@ -308,10 +405,10 @@ def main():
                        imports=[("_write", 1, 0, 0)], imports_format=2,
                        symbols_format=1, corrupt_symbols=bad_zlib)
 
-    # ---- unsupported pointer format -> explicit quoted error
+    # ---- unsupported pointer format (arm64e userland 9) -> explicit error
     base = 0x405000000
     words = {0x10: rebase_word(base + 0x2000, 0, 0)}
-    make_chain_fixture(outdir, "chain-bad-format", base, 3, [0x10], [], words)
+    make_chain_fixture(outdir, "chain-bad-format", base, 9, [0x10], [], words)
 
     # ---- malformed multi-start overflow index -> explicit quoted error
     base = 0x405100000
@@ -340,8 +437,8 @@ def main():
 
     manifest = os.path.join(outdir, "chained-expected.txt")
     with open(manifest, "w", encoding="utf-8") as f:
-        for name, vmaddr, value in expected:
-            f.write("%s 0x%x 0x%x\n" % (name, vmaddr, value))
+        for name, vmaddr, value, width in expected:
+            f.write("%s 0x%x 0x%x %d\n" % (name, vmaddr, value, width))
     print("generated chained/ObjC-loader fixtures in", outdir)
 
 

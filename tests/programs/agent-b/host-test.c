@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <unistd.h>
 
 #include "macho.h"
 #include "dyld.h"
@@ -44,6 +45,15 @@ static void *test_lookup_shim(const char *name) {
     if (!name) return NULL;
     if (strcmp(name, "_write") == 0) return (void *)(uintptr_t)0x11110000ULL;
     if (strcmp(name, "_exit") == 0) return (void *)(uintptr_t)0x22220000ULL;
+    if (strcmp(name, "_objc_msgSend") == 0)
+        return (void *)(uintptr_t)0x33330000ULL;
+    if (strcmp(name, "_sel_registerName") == 0)
+        return (void *)(uintptr_t)0x44440000ULL;
+    if (strcmp(name, "_OBJC_CLASS_$_NSObject") == 0)
+        return (void *)(uintptr_t)0x55550000ULL;
+    if (strcmp(name, "_NSLog") == 0) return (void *)(uintptr_t)0x66660000ULL;
+    if (strcmp(name, "_CFStringCreateWithBytes") == 0)
+        return (void *)(uintptr_t)0x77770000ULL;
     return NULL;
 }
 
@@ -119,6 +129,7 @@ struct expected_slot {
     char name[64];
     uint64_t addr;
     uint64_t value;
+    int width;
 };
 
 static int read_expected(const char *manifest, struct expected_slot *slots,
@@ -130,13 +141,15 @@ static int read_expected(const char *manifest, struct expected_slot *slots,
     while (fgets(line, sizeof(line), f)) {
         char name[64];
         unsigned long long addr = 0, value = 0;
+        int width = 8;
         if (line[0] == '#' || line[0] == '\n') continue;
-        if (sscanf(line, "%63s %llx %llx", name, &addr, &value) != 3)
+        if (sscanf(line, "%63s %llx %llx %d", name, &addr, &value, &width) < 3)
             continue;
         if (n < max) {
             snprintf(slots[n].name, sizeof(slots[n].name), "%s", name);
             slots[n].addr = (uint64_t)addr;
             slots[n].value = (uint64_t)value;
+            slots[n].width = width == 4 ? 4 : 8;
             n++;
         }
     }
@@ -178,12 +191,18 @@ static void check_chained_positive(const char *dir, const char *name,
         for (int i = 0; i < nslots; i++) {
             if (strcmp(slots[i].name, name) != 0) continue;
             uint64_t got = 0;
-            memcpy(&got, (const void *)(uintptr_t)slots[i].addr, 8);
+            if (slots[i].width == 4) {
+                uint32_t got32 = 0;
+                memcpy(&got32, (const void *)(uintptr_t)slots[i].addr, 4);
+                got = got32;
+            } else {
+                memcpy(&got, (const void *)(uintptr_t)slots[i].addr, 8);
+            }
             snprintf(what, sizeof(what),
-                     "%s: slot 0x%llx got 0x%llx want 0x%llx", name,
-                     (unsigned long long)slots[i].addr,
+                     "%s: slot 0x%llx got 0x%llx want 0x%llx (%d-byte)",
+                     name, (unsigned long long)slots[i].addr,
                      (unsigned long long)got,
-                     (unsigned long long)slots[i].value);
+                     (unsigned long long)slots[i].value, slots[i].width);
             check(got == slots[i].value, what);
             matched++;
         }
@@ -316,7 +335,7 @@ static void run_chained_and_order_tests(const char *dir) {
     struct expected_slot slots[64];
     snprintf(manifest, sizeof(manifest), "%s/chained-expected.txt", dir);
     int nslots = read_expected(manifest, slots, 64);
-    check(nslots == 13, "chained manifest parsed (13 expected slots)");
+    check(nslots == 24, "chained manifest parsed (24 expected slots)");
     static const struct {
         const char *name;
         int count;
@@ -325,6 +344,12 @@ static void run_chained_and_order_tests(const char *dir) {
         { "chain-ptr64-offset", 2 },
         { "chain-multi", 3 },
         { "chain-multi-offset", 3 },
+        { "chain-ptr32", 2 },
+        { "chain-ptr32-bind", 1 },
+        { "chain-ptr32-nonptr", 1 },
+        { "chain-ptr32-cache", 2 },
+        { "chain-ptr32-firmware", 2 },
+        { "chain-multi32", 3 },
         { "chain-zlib-stored", 1 },
         { "chain-zlib-fixed", 1 },
         { "chain-zlib-dynamic", 1 },
@@ -335,21 +360,286 @@ static void run_chained_and_order_tests(const char *dir) {
     check_chained_error(dir, "chain-zlib-bad",
                         "LC_DYLD_CHAINED_FIXUPS compressed symbol pool zlib inflate failed");
     check_chained_error(dir, "chain-bad-format",
-                        "LC_DYLD_CHAINED_FIXUPS pointer format 3 not supported");
+                        "LC_DYLD_CHAINED_FIXUPS pointer format 9 not supported");
     check_chained_error(dir, "chain-multi-bad",
                         "LC_DYLD_CHAINED_FIXUPS multi-start index 1 out of bounds");
     check_objc_registration_tests(dir);
 }
 
+/* ---------------------------------------------------------- Wave 3: Apple */
+
+static void check_repl_map(const char *repl_dir, const char *apple,
+                           const char *file) {
+    char want[4096], what[512];
+    snprintf(want, sizeof(want), "%s/%s", repl_dir, file);
+    mb_dyld_install_name_map_t m = mb_dyld_install_name_map(apple);
+    snprintf(what, sizeof(what), "install-name map %s -> %s", apple, file);
+    check(m.kind == MB_DYLD_MAP_REPLACEMENT && m.name &&
+          strcmp(m.name, want) == 0 && access(want, R_OK) == 0 &&
+          m.framework && m.framework[0], what);
+    if (m.kind != MB_DYLD_MAP_REPLACEMENT || !m.name ||
+        strcmp(m.name, want) != 0)
+        fprintf(stderr, "map %s: kind=%d name=%s want=%s\n", apple,
+                (int)m.kind, m.name ? m.name : "(null)", want);
+}
+
+static void check_install_name_map_tests(const char *repl_dir) {
+    char saved[4096] = {0};
+    const char *old = getenv("MB_REPLACE_PREFIX");
+    if (old) snprintf(saved, sizeof(saved), "%s", old);
+    setenv("MB_REPLACE_PREFIX", repl_dir, 1);
+    unsetenv("MB_DYLD_MAP");
+
+    mb_dyld_install_name_map_t m =
+        mb_dyld_install_name_map("/usr/lib/libSystem.B.dylib");
+    check(m.kind == MB_DYLD_MAP_SHIM, "map libSystem.B.dylib -> shim");
+    m = mb_dyld_install_name_map("/usr/lib/libSystem.dylib");
+    check(m.kind == MB_DYLD_MAP_SHIM, "map libSystem.dylib -> shim");
+
+    check_repl_map(repl_dir, "/usr/lib/libobjc.A.dylib", "libobjc.A.dylib");
+    check_repl_map(repl_dir,
+                   "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+                   "Foundation");
+    check_repl_map(repl_dir,
+                   "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
+                   "AppKit");
+    check_repl_map(repl_dir,
+                   "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+                   "CoreFoundation");
+    check_repl_map(repl_dir,
+                   "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+                   "CoreGraphics");
+    check_repl_map(repl_dir,
+                   "/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText",
+                   "CoreText");
+    check_repl_map(repl_dir, "/usr/lib/system/libdispatch.dylib",
+                   "libdispatch.dylib");
+    check_repl_map(repl_dir,
+                   "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+                   "Security");
+
+    m = mb_dyld_install_name_map(
+        "/System/Library/Frameworks/QuickTime.framework/Versions/A/QuickTime");
+    check(m.kind == MB_DYLD_MAP_MISSING && m.framework &&
+          strcmp(m.framework, "QuickTime") == 0,
+          "map unshipped Apple framework -> missing/QuickTime");
+
+    setenv("MB_DYLD_MAP",
+           "/usr/lib/libcustom.dylib=/tmp/custom-replacement.dylib", 1);
+    m = mb_dyld_install_name_map("/usr/lib/libcustom.dylib");
+    check(m.kind == MB_DYLD_MAP_REPLACEMENT && m.name &&
+          strcmp(m.name, "/tmp/custom-replacement.dylib") == 0,
+          "MB_DYLD_MAP override maps custom Apple path");
+    setenv("MB_DYLD_MAP", "/usr/lib/libfake.dylib=shim", 1);
+    m = mb_dyld_install_name_map("/usr/lib/libfake.dylib");
+    check(m.kind == MB_DYLD_MAP_SHIM, "MB_DYLD_MAP override shim");
+    setenv("MB_DYLD_MAP", "/usr/lib/libgone.dylib=missing", 1);
+    m = mb_dyld_install_name_map("/usr/lib/libgone.dylib");
+    check(m.kind == MB_DYLD_MAP_MISSING, "MB_DYLD_MAP override missing");
+    unsetenv("MB_DYLD_MAP");
+
+    if (saved[0]) setenv("MB_REPLACE_PREFIX", saved, 1);
+    else unsetenv("MB_REPLACE_PREFIX");
+}
+
+static void check_replacement_load_tests(const char *dir, const char *repl_dir) {
+    char path[4096], err[1024] = {0}, lasterr[1024] = {0};
+    char saved[4096] = {0};
+    const char *old = getenv("MB_REPLACE_PREFIX");
+    if (old) snprintf(saved, sizeof(saved), "%s", old);
+    setenv("MB_REPLACE_PREFIX", repl_dir, 1);
+    unsetenv("MB_DYLD_MAP");
+
+    snprintf(path, sizeof(path), "%s/apple-objc-main", dir);
+    mb_image_t img;
+    mb_link_ctx_t ctx;
+    memset(&img, 0, sizeof(img));
+    memset(&ctx, 0, sizeof(ctx));
+    reset_objc_regs();
+    int rc = mb_macho_open(path, &img, err, sizeof(err));
+    check(rc == MB_OK, "apple-objc-main: open");
+    if (rc == MB_OK) {
+        rc = mb_macho_map(&img, err, sizeof(err));
+        check(rc == MB_OK, "apple-objc-main: map");
+        if (rc == MB_OK) {
+            ctx.img = &img;
+            ctx.lookup_shim = test_lookup_shim;
+            rc = mb_link_image(&ctx, err, sizeof(err));
+            check(rc == MB_OK,
+                  "apple-objc-main: install-name replacement links");
+            if (rc != MB_OK) fprintf(stderr, "apple-objc-main: %s\n", err);
+            if (rc == MB_OK) {
+                uint64_t got = 0;
+                memcpy(&got, (const void *)(uintptr_t)0x430002010ULL, 8);
+                check(got == 0x33330000ULL,
+                      "apple-objc-main: _objc_msgSend bound via replacement re-export");
+                check(ctx.chained_fixups_count == 1,
+                      "apple-objc-main: one chained fixup applied");
+                check(mb_dyld_image_count() == 2,
+                      "apple-objc-main: main + replacement images");
+                mb_image_t *ri = mb_dyld_image_at(1);
+                check(ri && mb_image_path(ri) &&
+                      strstr(mb_image_path(ri), "libobjc.A.dylib") != NULL,
+                      "apple-objc-main: replacement image path");
+                check(mb_dyld_lookup(ri, "_objc_msgSend") ==
+                      (void *)(uintptr_t)0x33330000ULL,
+                      "apple-objc-main: mb_dyld_lookup via replacement trie");
+                check(mb_dyld_lookup_flat("_objc_msgSend") ==
+                      (void *)(uintptr_t)0x33330000ULL,
+                      "apple-objc-main: flat lookup finds replacement symbol");
+                void *h = mb_dyld_dlopen("/usr/lib/libobjc.A.dylib");
+                check(h != NULL && h == ri,
+                      "dlopen Apple install name returns loaded replacement");
+                if (h) {
+                    check(mb_dyld_dlsym(h, "_objc_msgSend") ==
+                          (void *)(uintptr_t)0x33330000ULL,
+                          "dlsym on replacement handle resolves re-export");
+                    check(mb_dyld_dlclose(h) == 0,
+                          "dlclose replacement handle is a no-op");
+                }
+                void *hs = mb_dyld_dlopen("/usr/lib/libSystem.B.dylib");
+                check(hs != NULL, "dlopen libSystem.B.dylib returns shim handle");
+                if (hs)
+                    check(mb_dyld_dlsym(hs, "_write") ==
+                          (void *)(uintptr_t)0x11110000ULL,
+                          "dlsym on libSystem shim handle");
+                void *hm = mb_dyld_dlopen(
+                    "/System/Library/Frameworks/QuickTime.framework/Versions/A/QuickTime");
+                mb_dyld_last_error(lasterr, sizeof(lasterr));
+                check(hm == NULL && strstr(lasterr, "not provided") != NULL &&
+                      strstr(lasterr, "\"QuickTime\"") != NULL,
+                      "dlopen unshipped framework: explicit not provided");
+            }
+            mb_macho_close(&img);
+        }
+    }
+    mb_link_ctx_free(&ctx);
+    reset_objc_regs();
+
+    /* Strong Apple framework dependency that is not shipped. */
+    memset(&img, 0, sizeof(img));
+    memset(&ctx, 0, sizeof(ctx));
+    memset(err, 0, sizeof(err));
+    snprintf(path, sizeof(path), "%s/apple-missing-main", dir);
+    reset_objc_regs();
+    rc = mb_macho_open(path, &img, err, sizeof(err));
+    check(rc == MB_OK, "apple-missing-main: open");
+    if (rc == MB_OK) {
+        rc = mb_macho_map(&img, err, sizeof(err));
+        check(rc == MB_OK, "apple-missing-main: map");
+        if (rc == MB_OK) {
+            ctx.img = &img;
+            ctx.lookup_shim = test_lookup_shim;
+            rc = mb_link_image(&ctx, err, sizeof(err));
+            check(rc == MB_ERR_IO && strstr(err, "not provided") != NULL &&
+                  strstr(err,
+                         "\"/System/Library/Frameworks/QuickTime.framework/Versions/A/QuickTime\"") != NULL &&
+                  strstr(err, "\"QuickTime\"") != NULL,
+                  "apple-missing-main: strong missing framework error");
+            if (rc == MB_OK) fprintf(stderr, "apple-missing-main unexpectedly linked\n");
+        }
+        mb_macho_close(&img);
+    }
+    mb_link_ctx_free(&ctx);
+    reset_objc_regs();
+
+    /* Known replacement, but MB_REPLACE_PREFIX points where it is absent. */
+    setenv("MB_REPLACE_PREFIX", dir, 1);
+    memset(&img, 0, sizeof(img));
+    memset(&ctx, 0, sizeof(ctx));
+    memset(err, 0, sizeof(err));
+    snprintf(path, sizeof(path), "%s/apple-objc-main", dir);
+    reset_objc_regs();
+    rc = mb_macho_open(path, &img, err, sizeof(err));
+    check(rc == MB_OK, "apple replacement missing: open main");
+    if (rc == MB_OK) {
+        rc = mb_macho_map(&img, err, sizeof(err));
+        check(rc == MB_OK, "apple replacement missing: map main");
+        if (rc == MB_OK) {
+            ctx.img = &img;
+            ctx.lookup_shim = test_lookup_shim;
+            rc = mb_link_image(&ctx, err, sizeof(err));
+            check(rc == MB_ERR_IO && strstr(err, "not provided") != NULL &&
+                  strstr(err, "\"/usr/lib/libobjc.A.dylib\"") != NULL &&
+                  strstr(err, "replacement dylib") != NULL &&
+                  strstr(err, "missing") != NULL,
+                  "apple replacement missing: explicit not provided error");
+        }
+        mb_macho_close(&img);
+    }
+    mb_link_ctx_free(&ctx);
+    reset_objc_regs();
+    if (saved[0]) setenv("MB_REPLACE_PREFIX", saved, 1);
+    else unsetenv("MB_REPLACE_PREFIX");
+}
+
+static void check_wave3_objc_sections(const char *dir) {
+    char path[4096], lasterr[1024] = {0};
+    snprintf(path, sizeof(path), "%s/apple-sections.dylib", dir);
+    reset_objc_regs();
+    void *h = mb_dyld_dlopen(path);
+    mb_dyld_last_error(lasterr, sizeof(lasterr));
+    check(h != NULL, "dlopen apple-sections.dylib with LC_BUILD_VERSION tools");
+    if (!h) fprintf(stderr, "apple-sections: %s\n", lasterr);
+    if (h) {
+        void *cr = NULL, *sr = NULL;
+        size_t crn = 0, srn = 0;
+        int rc = mb_dyld_objc_refs(h, &cr, &crn, &sr, &srn);
+        check(rc == 0 && crn == 2 && cr &&
+              ((const uint64_t *)cr)[0] == 0xa1a1 &&
+              ((const uint64_t *)cr)[1] == 0xa2a2,
+              "mb_dyld_objc_refs classrefs count/pointers");
+        check(rc == 0 && srn == 1 && sr &&
+              ((const uint64_t *)sr)[0] == 0xb1b1,
+              "mb_dyld_objc_refs superrefs count/pointers");
+        void *st = NULL;
+        size_t stn = 0;
+        uint32_t stub = 0;
+        rc = mb_dyld_objc_stubs(h, &st, &stn, &stub);
+        check(rc == 0 && st != NULL && stn == 32 && stub == 16 &&
+              ((const uint32_t *)st)[0] == 0x90000001,
+              "mb_dyld_objc_stubs exposes 16-byte clang stubs");
+        void *gd = NULL;
+        size_t gs = 0;
+        check(mb_dyld_get_section(h, "__TEXT", "__objc_stubs", &gd, &gs) == 1 &&
+              gd == st && gs == 32,
+              "generic get_section finds __objc_stubs");
+        check(mb_dyld_supports_objc_stubs() == 1,
+              "mb_dyld_supports_objc_stubs reports clang stubs");
+        check(mb_dyld_objc_refs((void *)0x1234, &cr, &crn, &sr, &srn) < 0,
+              "mb_dyld_objc_refs invalid handle is an error");
+        check(mb_dyld_objc_stubs((void *)0x1234, &st, &stn, &stub) < 0,
+              "mb_dyld_objc_stubs invalid handle is an error");
+    }
+    mb_dyld_reset();
+    reset_objc_regs();
+
+    snprintf(path, sizeof(path), "%s/apple-bad-platform.dylib", dir);
+    h = mb_dyld_dlopen(path);
+    mb_dyld_last_error(lasterr, sizeof(lasterr));
+    check(h == NULL && strstr(lasterr, "LC_BUILD_VERSION platform 13 unsupported") != NULL &&
+          strstr(lasterr, path) != NULL,
+          "bad LC_BUILD_VERSION platform is a quoted error");
+    snprintf(path, sizeof(path), "%s/apple-bad-buildsize.dylib", dir);
+    h = mb_dyld_dlopen(path);
+    mb_dyld_last_error(lasterr, sizeof(lasterr));
+    check(h == NULL && strstr(lasterr, "LC_BUILD_VERSION ntools 1 does not fit cmdsize 24") != NULL &&
+          strstr(lasterr, path) != NULL,
+          "bad LC_BUILD_VERSION ntools/cmdsize is a quoted error");
+    mb_dyld_reset();
+    reset_objc_regs();
+}
+
 int main(int argc, char **argv) {
     if (argc < 4) {
-        fprintf(stderr, "usage: host-test <stub-objc.dylib> <stub-objc-main> <libsym.dylib> [fixture-dir]\n");
+        fprintf(stderr, "usage: host-test <stub-objc.dylib> <stub-objc-main> <libsym.dylib> [fixture-dir] [replacements-dir]\n");
         return 2;
     }
     const char *objc_dylib = argv[1];
     const char *objc_main = argv[2];
     const char *libsym = argv[3];
     const char *fixture_dir = argc >= 5 ? argv[4] : NULL;
+    const char *repl_dir = argc >= 6 ? argv[5] : NULL;
     char lasterr[512] = {0};
 
     reset_objc_regs();
@@ -450,6 +740,11 @@ int main(int argc, char **argv) {
     }
 
     if (fixture_dir) run_chained_and_order_tests(fixture_dir);
+    if (fixture_dir && repl_dir) {
+        check_install_name_map_tests(repl_dir);
+        check_replacement_load_tests(fixture_dir, repl_dir);
+        check_wave3_objc_sections(fixture_dir);
+    }
 
     printf("Host checks: %d passed, %d failed\n", g_checks - g_failures, g_failures);
     return g_failures ? 1 : 0;

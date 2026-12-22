@@ -41,6 +41,7 @@
 #define MB_DYLD_MAX_RPATHS 16
 #define MB_DYLD_MAX_SECTIONS 1024
 #define MB_DYLD_MAX_UNHANDLED 16
+#define MB_DYLD_MAX_TOOLS 16
 
 #define DYLD_DEP_LOAD 0
 #define DYLD_DEP_WEAK 1
@@ -67,6 +68,7 @@ typedef struct {
     char sectname[17];
     uint64_t addr, size;
     uint32_t offset, align, flags;
+    uint32_t reserved1, reserved2, reserved3;
 } mb_dyld_section_t;
 
 typedef struct {
@@ -105,6 +107,9 @@ typedef struct {
     uint32_t unhandled[MB_DYLD_MAX_UNHANDLED];
     size_t nunhandled;
     uint32_t unhandled_overflow;
+    uint32_t tool_ids[MB_DYLD_MAX_TOOLS];
+    uint32_t tool_versions[MB_DYLD_MAX_TOOLS];
+    size_t ntools_stored;
     int has_main, has_unixthread;
 } mb_dyld_lc_t;
 
@@ -113,6 +118,8 @@ struct mb_dyld_node {
     int owned;
     int is_main;
     int appended;
+    int is_shim;            /* dlopen(libSystem[.B].dylib) pseudo-node */
+    int img_owned;          /* the pseudo-node owns its mb_image_t */
     int state;
     int topo_state;
     int objc_registered;     /* B guard; C's register call is also idempotent */
@@ -491,6 +498,7 @@ static const char *dyld_dep_cmd_name(const mb_dyld_dep_t *d) {
 #include "dyld_rebase.c"
 #include "dyld_bind.c"
 #include "dyld_objc_sections.c"
+#include "dyld_install_names.c"
 
 static int dyld_map_dylib(dyld_env_t *env, mb_dyld_node_t *node) {
     mb_image_t *img = node->img;
@@ -696,6 +704,12 @@ static void dyld_reset_state(void) {
     for (size_t i = g_dyld.nnodes; i > 0; i--) {
         mb_dyld_node_t *node = g_dyld.nodes[i - 1];
         if (!node) continue;
+        if (node->is_shim) {
+            if (node->img_owned) free(node->img);
+            dyld_lc_free(&node->lc);
+            free(node);
+            continue;
+        }
         if (!node->owned) {
             dyld_lc_free(&node->lc);
             free(node);
@@ -738,15 +752,61 @@ static int dyld_load_node(dyld_env_t *env, const char *requested,
 static int dyld_load_deps(dyld_env_t *env, mb_dyld_node_t *node) {
     for (size_t i = 0; i < node->lc.ndeps; i++) {
         mb_dyld_dep_t *d = &node->lc.deps[i];
-        if (strstr(d->name, "libSystem.B.dylib") ||
-            strstr(d->name, "libSystem.dylib")) {
+        mb_dyld_install_name_map_t map = mb_dyld_install_name_map(d->name);
+        int weak_edge = (d->kind == DYLD_DEP_WEAK || d->kind == DYLD_DEP_LAZY);
+        if (map.kind == MB_DYLD_MAP_SHIM) {
             d->kind = DYLD_DEP_SHIM;
             d->node = NULL;
             continue;
         }
         char path[4096] = {0};
-        int found = dyld_resolve_dep_path(node, d->name, path, sizeof(path));
-        int weak_edge = (d->kind == DYLD_DEP_WEAK || d->kind == DYLD_DEP_LAZY);
+        if (map.kind == MB_DYLD_MAP_MISSING) {
+            if (weak_edge) {
+                dyld_logf(env->verbose,
+                          "\"%s\": weak %s \"%s\" not provided (%s); resolving to NULL",
+                          node->resolved, dyld_dep_cmd_name(d), d->name,
+                          map.framework ? map.framework : "no replacement");
+                d->node = NULL;
+                continue;
+            }
+            if (map.framework && map.replacement && map.replacement[0]) {
+                dyld_seterr(env, MB_ERR_IO,
+                            "\"%s\": %s \"%s\": not provided (framework \"%s\"; replacement dylib \"%s\" missing)",
+                            node->resolved, dyld_dep_cmd_name(d), d->name,
+                            map.framework, map.replacement);
+            } else if (map.framework && map.framework[0]) {
+                dyld_seterr(env, MB_ERR_IO,
+                            "\"%s\": %s \"%s\": not provided (framework \"%s\")",
+                            node->resolved, dyld_dep_cmd_name(d), d->name,
+                            map.framework);
+            } else {
+                dyld_seterr(env, MB_ERR_IO,
+                            "\"%s\": %s \"%s\": not provided",
+                            node->resolved, dyld_dep_cmd_name(d), d->name);
+            }
+            return MB_ERR_IO;
+        }
+        int found = 1;
+        if (map.kind == MB_DYLD_MAP_REPLACEMENT && map.name && map.name[0]) {
+            dyld_cpy(path, sizeof(path), map.name);
+            if (!dyld_exists(path)) {
+                if (weak_edge) {
+                    dyld_logf(env->verbose,
+                              "\"%s\": weak %s \"%s\" replacement \"%s\" missing; resolving to NULL",
+                              node->resolved, dyld_dep_cmd_name(d), d->name,
+                              path);
+                    d->node = NULL;
+                    continue;
+                }
+                dyld_seterr(env, MB_ERR_IO,
+                            "\"%s\": %s \"%s\": not provided (framework \"%s\"; replacement dylib \"%s\" missing)",
+                            node->resolved, dyld_dep_cmd_name(d), d->name,
+                            map.framework ? map.framework : "unknown", path);
+                return MB_ERR_IO;
+            }
+        } else {
+            found = dyld_resolve_dep_path(node, d->name, path, sizeof(path));
+        }
         if (!found) {
             if (weak_edge) {
                 dyld_logf(env->verbose,
@@ -983,7 +1043,8 @@ __attribute__((weak)) int mb_objc_register_image(void *handle_or_img) {
 static int dyld_register_objc_images(dyld_env_t *env) {
     for (size_t i = 0; i < g_dyld.norder; i++) {
         mb_dyld_node_t *node = g_dyld.order[i];
-        if (!node || node->objc_registered) continue;
+        if (!node || node->objc_registered || node->is_shim || !node->img)
+            continue;
         int rc = MB_OK;
 #if defined(__has_include)
 #  if __has_include("mb_objc.h")
@@ -1011,7 +1072,7 @@ static int dyld_link_pending(dyld_env_t *env) {
     }
     for (size_t i = 0; i < g_dyld.norder; i++) {
         mb_dyld_node_t *node = g_dyld.order[i];
-        if (node->state == DYLD_STATE_LINKED) continue;
+        if (node->state == DYLD_STATE_LINKED || node->is_shim) continue;
         rc = dyld_link_node_fixups(env, node);
         if (rc != MB_OK) return rc;
         node->state = DYLD_STATE_LINKED;
@@ -1245,14 +1306,74 @@ void *mb_dyld_dlopen(const char *path) {
         dyld_cpy(g_dyld.last_error, sizeof(g_dyld.last_error), errbuf);
         return NULL;
     }
-    mb_dyld_node_t *existing = dyld_find_node_by_path(path, path);
+    mb_dyld_install_name_map_t map = mb_dyld_install_name_map(path);
+    if (map.kind == MB_DYLD_MAP_SHIM) {
+        for (size_t i = 0; i < g_dyld.nnodes; i++) {
+            mb_dyld_node_t *n = g_dyld.nodes[i];
+            if (n && n->is_shim && strcmp(n->load_name, path) == 0)
+                return n->img;
+        }
+        if (g_dyld.nnodes >= MB_DYLD_MAX_IMAGES) {
+            snprintf(errbuf, sizeof(errbuf),
+                     "dlopen(\"%s\"): too many images loaded", path);
+            fprintf(stderr, "mb-loader: dyld: %s\n", errbuf);
+            dyld_cpy(g_dyld.last_error, sizeof(g_dyld.last_error), errbuf);
+            return NULL;
+        }
+        mb_dyld_node_t *n = calloc(1, sizeof(*n));
+        mb_image_t *img = calloc(1, sizeof(*img));
+        if (!n || !img) {
+            free(n); free(img);
+            snprintf(errbuf, sizeof(errbuf),
+                     "dlopen(\"%s\"): out of memory (shim handle)", path);
+            fprintf(stderr, "mb-loader: dyld: %s\n", errbuf);
+            dyld_cpy(g_dyld.last_error, sizeof(g_dyld.last_error), errbuf);
+            return NULL;
+        }
+        n->img = img;
+        n->img_owned = 1;
+        n->is_shim = 1;
+        n->state = DYLD_STATE_LINKED;
+        n->objc_registered = 1;
+        dyld_cpy(n->load_name, sizeof(n->load_name), path);
+        dyld_cpy(n->resolved, sizeof(n->resolved), path);
+        dyld_cpy(n->install_name, sizeof(n->install_name), path);
+        dyld_cpy(img->path, sizeof(img->path), path);
+        g_dyld.nodes[g_dyld.nnodes++] = n;
+        return img;
+    }
+    char resolved[4096] = {0};
+    if (map.kind == MB_DYLD_MAP_REPLACEMENT && map.name && map.name[0])
+        dyld_cpy(resolved, sizeof(resolved), map.name);
+    else
+        dyld_cpy(resolved, sizeof(resolved), path);
+    if (map.kind == MB_DYLD_MAP_MISSING ||
+        (map.kind == MB_DYLD_MAP_REPLACEMENT && !dyld_exists(resolved))) {
+        if (map.framework && map.framework[0]) {
+            if (map.replacement && map.replacement[0])
+                snprintf(errbuf, sizeof(errbuf),
+                         "dlopen(\"%s\"): not provided (framework \"%s\"; replacement dylib \"%s\" missing)",
+                         path, map.framework, map.replacement);
+            else
+                snprintf(errbuf, sizeof(errbuf),
+                         "dlopen(\"%s\"): not provided (framework \"%s\")",
+                         path, map.framework);
+        } else {
+            snprintf(errbuf, sizeof(errbuf),
+                     "dlopen(\"%s\"): not provided", path);
+        }
+        fprintf(stderr, "mb-loader: dyld: %s\n", errbuf);
+        dyld_cpy(g_dyld.last_error, sizeof(g_dyld.last_error), errbuf);
+        return NULL;
+    }
+    mb_dyld_node_t *existing = dyld_find_node_by_path(path, resolved);
     if (existing && existing->state == DYLD_STATE_LINKED) return existing->img;
 
     mb_link_ctx_t *ctx = g_dyld.ctx;
     dyld_env_t env;
     dyld_env_init(&env, ctx, errbuf, sizeof(errbuf), 0);
     mb_dyld_node_t *node = NULL;
-    int rc = dyld_load_node(&env, path, path, &node);
+    int rc = dyld_load_node(&env, path, resolved, &node);
     if (rc != MB_OK) {
         if (errbuf[0]) fprintf(stderr, "mb-loader: dyld: %s\n", errbuf);
         dyld_env_cleanup(&env);
@@ -1311,6 +1432,32 @@ int mb_dyld_objc_sections(void *handle_or_img,
     dyld_env_cleanup(&env);
     return rc;
 }
+
+int mb_dyld_objc_refs(void *handle_or_img,
+                      void **classrefs_out, size_t *classrefs_count,
+                      void **superrefs_out, size_t *superrefs_count) {
+    mb_dyld_node_t *node = dyld_node_for_handle(handle_or_img);
+    if (!node || !node->img) return MB_ERR_FORMAT;
+    dyld_env_t env;
+    dyld_env_init(&env, g_dyld.ctx, NULL, 0, 0);
+    int rc = dyld_objc_refs_common(&env, node, classrefs_out, classrefs_count,
+                                     superrefs_out, superrefs_count);
+    dyld_env_cleanup(&env);
+    return rc;
+}
+
+int mb_dyld_objc_stubs(void *handle_or_img, void **data, size_t *size,
+                       uint32_t *stub_size) {
+    mb_dyld_node_t *node = dyld_node_for_handle(handle_or_img);
+    if (!node || !node->img) return MB_ERR_FORMAT;
+    dyld_env_t env;
+    dyld_env_init(&env, g_dyld.ctx, NULL, 0, 0);
+    int rc = dyld_objc_stubs_common(&env, node, data, size, stub_size);
+    dyld_env_cleanup(&env);
+    return rc;
+}
+
+int mb_dyld_supports_objc_stubs(void) { return 1; }
 
 int mb_dyld_get_section(void *handle_or_img, const char *seg, const char *sect,
                         void **data, size_t *size) {

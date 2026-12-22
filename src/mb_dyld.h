@@ -87,6 +87,52 @@ int mb_dyld_objc_sections(void *handle_or_img,
 int mb_dyld_get_section(void *handle_or_img, const char *seg,
                         const char *sect, void **data, size_t *size);
 
+/* Wave 3 — Apple-built binaries (owner signoff DB3.1 A .. DB3.5 A).
+ *
+ * Install names are mapped at load time (DB3.1 A):
+ *   /usr/lib/libSystem[.B].dylib  -> the host shim table (no file read);
+ *   /usr/lib/libobjc.A.dylib and /System/Library/Frameworks/{Foundation,
+ *   AppKit,CoreFoundation,CoreGraphics,CoreText,Security}.framework/... and
+ *   /usr/lib/system/libdispatch.dylib -> standalone replacement dylibs built
+ *   in src/replacements/ and installed under MB_REPLACE_PREFIX (or the
+ *   default prefix beside mb-loader / ~/.local/share/macbridge);
+ *   any other /usr/lib/ or /System/Library/ path that is not one of our
+ *   replacements -> an explicit "not provided" error naming the path and
+ *   framework (DB3.5; no shared-cache parser this wave).
+ * MB_DYLD_MAP overrides entries with "apple=path" (or apple=shim,
+ * apple=missing) entries separated by ';'. Paths without an Apple prefix
+ * (relative, @rpath, @loader_path, @executable_path, /tmp/...) and
+ * /usr/local, /opt, /Library are normal standalone files. */
+typedef enum {
+    MB_DYLD_MAP_NONE = 0,          /* not an Apple system install name */
+    MB_DYLD_MAP_SHIM = 1,          /* libSystem.B/libSystem shim table */
+    MB_DYLD_MAP_REPLACEMENT = 2,   /* standalone replacement dylib */
+    MB_DYLD_MAP_MISSING = 3        /* Apple path not provided in this wave */
+} mb_dyld_map_kind_t;
+
+typedef struct {
+    mb_dyld_map_kind_t kind;
+    const char *requested;    /* install name asked for (copied) */
+    const char *name;         /* shim label, replacement path, or framework */
+    const char *replacement;  /* replacement file path candidate or NULL */
+    const char *framework;    /* framework/library name for Apple paths */
+} mb_dyld_install_name_map_t;
+
+/* Map one dependency install name. The returned pointers live in static
+ * storage and stay valid until the next call. */
+mb_dyld_install_name_map_t mb_dyld_install_name_map(const char *install_name);
+
+/* Wave 3 ObjC sections: __objc_classrefs/__objc_superrefs are pointer
+ * sections (same mapped-address and entry-count rules as classlist);
+ * __objc_stubs is the clang 15+ 16-byte stub section whose entries call
+ * objc_msgSend (DB3.4 A). Missing sections are not errors: NULL/0. */
+int mb_dyld_objc_refs(void *handle_or_img,
+                      void **classrefs_out, size_t *classrefs_count,
+                      void **superrefs_out, size_t *superrefs_count);
+int mb_dyld_objc_stubs(void *handle_or_img, void **data, size_t *size,
+                       uint32_t *stub_size);
+int mb_dyld_supports_objc_stubs(void);
+
 /* Extra helpers for tests and diagnostics (not part of C/D's contract). */
 int mb_dyld_reset(void);
 int mb_dyld_last_error(char *buf, size_t len);

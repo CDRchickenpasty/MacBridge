@@ -159,6 +159,33 @@ else
   echo "note: gen-chained-fixtures.py absent in this tree; chained/ObjC-loader fixture check omitted"
 fi
 
+# ---- Wave 3: standalone Apple install-name replacement dylibs + fixtures
+python3 "$ROOT/src/replacements/gen_replacements.py" --root "$ROOT" \
+  "$OUT/replacements" || { echo "FAIL: gen-replacements"; exit 1; }
+ok "generate Apple install-name replacement dylibs"
+if [[ -f "$HERE/gen-install-name-fixtures.py" ]]; then
+  python3 "$HERE/gen-install-name-fixtures.py" "$OUT" || {
+    echo "FAIL: gen-install-name-fixtures"; exit 1; }
+  ok "generate install-name fixtures"
+fi
+export MB_REPLACE_PREFIX="$OUT/replacements"
+
+# Synthetic Apple-install-name guest fixture: clang -target arm64-apple-macosx11
+# + ld64.lld linked against the generated libobjc.A replacement (no Apple-built
+# binary is available here; the fixture provenance is synthetic, not Apple ld).
+compile_obj apple-objc.c "$OUT/apple-objc.o" || exit 1
+if link_exe "$OUT/apple-objc" 0x100000000 "$OUT/apple-objc.o" \
+     -L "$OUT" -L "$OUT/replacements" -lobjc.A; then
+  ok "build agent-b-apple-objc (synthetic ld64.lld fixture)"
+  APPLE_GUEST=1
+else
+  echo "note: llvm-mc/ld64.lld could not link against the re-export replacement trie; trying dynamic_lookup"
+  link_exe "$OUT/apple-objc" 0x100000000 "$OUT/apple-objc.o" \
+    -undefined dynamic_lookup -L "$OUT" -lobjc.A || exit 1
+  ok "build agent-b-apple-objc (synthetic ld64.lld dynamic_lookup fixture)"
+  APPLE_GUEST=1
+fi
+
 # ---- host unit test (dlopen/dlsym/dlclose + ObjC section readout)
 gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -I "$ROOT/src" \
     -o "$OUT/host-test" "$HERE/host-test.c" "$ROOT/src/macho.c" \
@@ -203,6 +230,24 @@ run_diff "agent-b-weak missing weak dylib resolves NULL" "OK agent-b-weak" "$OUT
 run_diff "agent-b-two-level picks per-ordinal symbol" "OK agent-b-two-level" "$OUT/two-level"
 run_diff "agent-b-reexport follows LC_REEXPORT_DYLIB" "OK agent-b-reexport" "$OUT/reexport"
 
+if [[ ${APPLE_GUEST:-0} == 1 ]]; then
+  run_diff "agent-b-apple-objc install-name replacement (synthetic ld64.lld)" \
+    "OK agent-b-apple-objc" "$OUT/apple-objc"
+fi
+
+# ---- synthetic missing Apple framework: explicit quoted not-provided error
+out0=$(env -u MB_JIT -u MB_NO_JIT "$BIN" "$OUT/apple-missing-main" 2>&1); rc0=$?
+out1=$(env -u MB_NO_JIT MB_JIT=1 "$BIN" "$OUT/apple-missing-main" 2>&1); rc1=$?
+COMPARISONS=$((COMPARISONS+1))
+if [[ $rc0 == 126 && $rc1 == 126 && "$out0" == "$out1" &&
+      $out0 == *"not provided"* &&
+      $out0 == *'"/System/Library/Frameworks/QuickTime.framework/Versions/A/QuickTime"'* &&
+      $out0 == *'"QuickTime"'* ]]; then
+  ok "JIT differential agent-b-apple-missing-framework == interpreter (rc=126 not provided + quoted path/framework)"
+else
+  bad "agent-b-apple-missing-framework: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
+fi
+
 # ---- hard missing dylib error (T7)
 out0=$(env -u MB_JIT -u MB_NO_JIT "$BIN" "$OUT/missing-hard" 2>&1); rc0=$?
 out1=$(env -u MB_NO_JIT MB_JIT=1 "$BIN" "$OUT/missing-hard" 2>&1); rc1=$?
@@ -216,9 +261,9 @@ else
 fi
 
 # ---- host checks for dlopen/dlsym/dlclose and ObjC section readout
-host_args=("$OUT/stub-objc.dylib" "$OUT/stub-objc-main" "$OUT/libSym.dylib")
-if [[ -f "$HERE/gen-chained-fixtures.py" ]]; then
-  host_args+=("$OUT")
+host_args=("$OUT/stub-objc.dylib" "$OUT/stub-objc-main" "$OUT/libSym.dylib" "$OUT" "$OUT/replacements")
+if [[ ! -f "$HERE/gen-chained-fixtures.py" ]]; then
+  host_args=("${host_args[@]:0:3}")
 fi
 host_out=$("$OUT/host-test" "${host_args[@]}" 2>&1); host_rc=$?
 if [[ $host_rc == 0 && $host_out == *"0 failed"* && $host_out != *"FAIL:"* ]]; then
