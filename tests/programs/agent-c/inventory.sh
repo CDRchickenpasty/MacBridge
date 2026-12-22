@@ -480,7 +480,385 @@ int use_proxy(MyProxy *p) {
 }
 EOF
 
-for name in props blocks protocol assoc varargs kvc kvo sync fastenum swizzle bridging invocation proxy; do
+cat > "$TMP/hfa.m" <<'EOF'
+typedef double CGFloat;
+typedef struct CGPoint { CGFloat x; CGFloat y; } CGPoint;
+typedef struct CGSize { CGFloat width; CGFloat height; } CGSize;
+typedef struct CGRect { CGPoint origin; CGSize size; } CGRect;
+typedef struct _NSRange { unsigned long location; unsigned long length; } NSRange;
+__attribute__((objc_root_class))
+@interface NSObject { Class isa; }
++ (id)alloc;
+- (id)init;
+@end
+@interface HFAView : NSObject {
+    CGPoint _pt;
+    CGSize _sz;
+    CGRect _frame;
+    NSRange _rng;
+}
+@property (nonatomic, assign) CGPoint pt;
+@property (nonatomic, assign) CGSize sz;
+@property (nonatomic, assign) CGRect frame;
+@property (nonatomic, assign) NSRange rng;
+@end
+@implementation HFAView
+@dynamic pt;
+@dynamic sz;
+@dynamic frame;
+@dynamic rng;
+@end
+int use_hfa(HFAView *v, CGFloat x) {
+    CGPoint p = [v pt];
+    p.x = p.x + x;
+    [v setPt:p];
+    CGSize s = [v sz];
+    s.width = s.width + 1.0;
+    [v setSz:s];
+    CGRect r = [v frame];
+    r.size.width = r.size.width + x;
+    [v setFrame:r];
+    NSRange rg = [v rng];
+    rg.length = rg.length + 1;
+    [v setRng:rg];
+    return (int)r.size.width + (int)rg.length;
+}
+EOF
+
+cat > "$TMP/kvocoll.m" <<'EOF'
+typedef unsigned long NSUInteger;
+typedef signed char BOOL;
+__attribute__((objc_root_class))
+@interface NSObject { Class isa; }
++ (id)alloc;
+- (id)init;
+- (void)addObserver:(id)o forKeyPath:(id)kp options:(unsigned long)opt context:(void *)ctx;
+- (void)removeObserver:(id)o forKeyPath:(id)kp;
+- (void)postNotificationName:(id)name object:(id)obj;
+@end
+@interface NSMutableArray : NSObject
+- (void)addObject:(id)o;
+- (void)removeLastObject;
+- (NSUInteger)count;
+@end
+@interface NSMutableDictionary : NSObject
+- (void)setObject:(id)o forKey:(id)k;
+- (void)removeObjectForKey:(id)k;
+- (NSUInteger)count;
+@end
+@interface NSNotificationCenter : NSObject
++ (id)defaultCenter;
+- (id)addObserverForName:(id)name object:(id)obj queue:(id)q usingBlock:(void (^)(id))blk;
+@end
+@interface KVOCObs : NSObject
+@end
+@implementation KVOCObs
+- (void)observeValueForKeyPath:(id)kp ofObject:(id)o change:(id)ch context:(void *)c {
+}
+@end
+int use_kvocoll(NSMutableArray *a, NSMutableDictionary *d, KVOCObs *o) {
+    id kp = @"count";
+    [a addObserver:o forKeyPath:kp options:1 context:(void *)0x1];
+    [a addObject:o];
+    [a removeLastObject];
+    [d addObserver:o forKeyPath:kp options:7 context:(void *)0x2];
+    [d setObject:o forKey:kp];
+    [d removeObjectForKey:kp];
+    NSNotificationCenter *c = [NSNotificationCenter defaultCenter];
+    id tok = [c addObserverForName:@"notif" object:0 queue:0 usingBlock:^(id n) { (void)n; }];
+    return (int)[a count] + (int)[d count] + (tok != 0);
+}
+EOF
+
+cat > "$TMP/invfp.m" <<'EOF'
+typedef double CGFloat;
+typedef struct CGPoint { CGFloat x; CGFloat y; } CGPoint;
+__attribute__((objc_root_class))
+@interface NSObject { Class isa; }
++ (id)alloc;
++ (id)instanceMethodSignatureForSelector:(void *)sel;
+- (id)init;
+- (id)invocationWithMethodSignature:(id)sig;
+- (void)setTarget:(id)t;
+- (void)setSelector:(void *)sel;
+- (void)setArgument:(void *)arg atIndex:(long)idx;
+- (void)getArgument:(void *)arg atIndex:(long)idx;
+- (void)setReturnValue:(void *)ret;
+- (void)getReturnValue:(void *)ret;
+- (void)invoke;
+- (void)invokeWithTarget:(id)t;
+@end
+@interface FPAdder : NSObject
+- (double)addD:(double)a to:(double)b;
+- (CGPoint)shift:(CGPoint)p by:(double)d;
+- (double)scale;
+@end
+@implementation FPAdder
+- (double)addD:(double)a to:(double)b { return a + b; }
+- (CGPoint)shift:(CGPoint)p by:(double)d { p.x = p.x + d; return p; }
+- (double)scale { return 2.5; }
+@end
+int use_invfp(FPAdder *a) {
+    void *sel = (void *)"addD:to:";
+    id sig = [FPAdder instanceMethodSignatureForSelector:sel];
+    id inv = [FPAdder invocationWithMethodSignature:sig];
+    double x = 1.5, y = 2.5, r = 0.0;
+    [inv setTarget:a];
+    [inv setSelector:sel];
+    [inv setArgument:&x atIndex:2];
+    [inv setArgument:&y atIndex:3];
+    [inv invoke];
+    [inv getReturnValue:&r];
+    CGPoint p = [a shift:(CGPoint){1.0, 2.0} by:3.0];
+    return (int)(p.x + r + [a addD:x to:y] + [a scale]);
+}
+EOF
+
+cat > "$TMP/invstruct.m" <<'EOF'
+typedef unsigned long NSUInteger;
+typedef struct _NSRange { unsigned long location; unsigned long length; } NSRange;
+__attribute__((objc_root_class))
+@interface NSObject { Class isa; }
++ (id)alloc;
++ (id)instanceMethodSignatureForSelector:(void *)sel;
+- (id)init;
+- (id)invocationWithMethodSignature:(id)sig;
+- (void)setTarget:(id)t;
+- (void)setSelector:(void *)sel;
+- (void)setArgument:(void *)arg atIndex:(long)idx;
+- (void)getArgument:(void *)arg atIndex:(long)idx;
+- (void)setReturnValue:(void *)ret;
+- (void)getReturnValue:(void *)ret;
+- (void)invoke;
+- (void)invokeWithTarget:(id)t;
+@end
+@interface RangeKeeper : NSObject
+- (NSRange)rangeByShifting:(NSRange)r;
+- (void)setRange:(NSRange)r;
+- (NSRange)range;
+@end
+@implementation RangeKeeper
+- (NSRange)rangeByShifting:(NSRange)r { r.location = r.location + 1; return r; }
+- (void)setRange:(NSRange)r { (void)r; }
+- (NSRange)range { NSRange r = {1, 2}; return r; }
+@end
+int use_invstruct(RangeKeeper *k) {
+    void *sel = (void *)"rangeByShifting:";
+    id sig = [RangeKeeper instanceMethodSignatureForSelector:sel];
+    id inv = [RangeKeeper invocationWithMethodSignature:sig];
+    NSRange in = {4, 5}, out = {0, 0};
+    [inv setTarget:k];
+    [inv setSelector:sel];
+    [inv setArgument:&in atIndex:2];
+    [inv invoke];
+    [inv getReturnValue:&out];
+    NSRange r = [k rangeByShifting:in];
+    [k setRange:r];
+    return (int)(out.location + r.length + [k range].location);
+}
+EOF
+
+cat > "$TMP/coll.m" <<'EOF'
+typedef unsigned long NSUInteger;
+typedef signed char BOOL;
+__attribute__((objc_root_class))
+@interface NSObject { Class isa; }
++ (id)alloc;
+- (id)init;
+- (NSUInteger)count;
+@end
+@interface NSData : NSObject
+- (const void *)bytes;
+- (NSUInteger)length;
+@end
+@interface NSMutableData : NSData
++ (id)dataWithCapacity:(NSUInteger)c;
++ (id)dataWithLength:(NSUInteger)n;
+- (void *)mutableBytes;
+- (void)appendBytes:(const void *)b length:(NSUInteger)n;
+- (void)appendData:(NSData *)d;
+- (void)setLength:(NSUInteger)n;
+@end
+@interface NSSet : NSObject
++ (id)set;
++ (id)setWithObject:(id)o;
++ (id)setWithObjects:(id)first, ...;
+- (NSUInteger)count;
+- (id)anyObject;
+- (id)allObjects;
+- (BOOL)containsObject:(id)o;
+@end
+@interface NSMutableSet : NSSet
+- (void)addObject:(id)o;
+- (void)removeObject:(id)o;
+@end
+@interface NSOrderedSet : NSObject
++ (id)orderedSetWithObjects:(id)first, ...;
+- (NSUInteger)count;
+- (id)objectAtIndex:(NSUInteger)i;
+- (NSUInteger)indexOfObject:(id)o;
+- (id)firstObject;
+- (id)lastObject;
+- (id)array;
+@end
+@interface NSIndexPath : NSObject
++ (id)indexPathWithIndex:(NSUInteger)i;
++ (id)indexPathWithIndexes:(const NSUInteger *)ix length:(NSUInteger)n;
+- (id)indexPathByAddingIndex:(NSUInteger)i;
+- (id)indexPathByRemovingLastIndex;
+- (NSUInteger)indexAtPosition:(NSUInteger)i;
+- (NSUInteger)length;
+@end
+@interface NSNumber : NSObject
++ (id)numberWithUnsignedLongLong:(unsigned long long)v;
+- (unsigned long long)unsignedLongLongValue;
+@end
+int use_coll(NSSet *s, NSOrderedSet *os, NSIndexPath *ip, NSMutableData *md) {
+    NSMutableSet *ms = [NSMutableSet setWithObject:s];
+    [ms addObject:os];
+    [ms removeObject:s];
+    id arr = [os array];
+    id ip2 = [ip indexPathByAddingIndex:4];
+    NSMutableData *d = [NSMutableData dataWithLength:8];
+    [d appendBytes:(const void *)"ab" length:2];
+    [d setLength:4];
+    NSNumber *n = [NSNumber numberWithUnsignedLongLong:9ULL];
+    return (int)[ms count] + (int)[os indexOfObject:s] + (int)[ip length] +
+           (int)[ip2 indexAtPosition:0] + (int)[d length] +
+           (int)[n unsignedLongLongValue] + (arr != 0) + (md != 0) +
+           (int)[os objectAtIndex:0] + (int)[[ms allObjects] count];
+}
+EOF
+
+cat > "$TMP/bridging2.m" <<'EOF'
+typedef unsigned long CFTypeID;
+typedef const void *CFTypeRef;
+typedef const void *CFStringRef;
+typedef const void *CFArrayRef;
+typedef const void *CFDictionaryRef;
+typedef const void *CFDataRef;
+typedef const void *CFNumberRef;
+typedef const void *CFBooleanRef;
+typedef const void *CFURLRef;
+typedef const void *CFDateRef;
+typedef double CFAbsoluteTime;
+typedef unsigned char Boolean;
+typedef signed char BOOL;
+typedef long CFIndex;
+extern CFTypeID CFGetTypeID(CFTypeRef cf);
+extern CFTypeID CFStringGetTypeID(void);
+extern CFTypeID CFBooleanGetTypeID(void);
+extern CFTypeID CFURLGetTypeID(void);
+extern CFTypeID CFDateGetTypeID(void);
+extern CFTypeID CFNumberGetTypeID(void);
+extern CFTypeID CFDataGetTypeID(void);
+extern CFTypeID CFDictionaryGetTypeID(void);
+extern Boolean CFBooleanGetValue(CFBooleanRef b);
+extern CFBooleanRef kCFBooleanTrue;
+extern CFBooleanRef kCFBooleanFalse;
+extern CFURLRef CFURLCreateWithFileSystemPath(CFTypeRef alloc, CFStringRef path, long style, Boolean isDir);
+extern CFURLRef CFURLCreateFromFileSystemRepresentation(CFTypeRef alloc, const unsigned char *buf, CFIndex len, Boolean isDir);
+extern Boolean CFURLGetFileSystemRepresentation(CFURLRef url, Boolean resolve, unsigned char *buf, CFIndex len);
+extern CFStringRef CFURLCopyPath(CFURLRef url);
+extern CFDateRef CFDateCreate(CFTypeRef alloc, CFAbsoluteTime at);
+extern CFAbsoluteTime CFDateGetAbsoluteTime(CFDateRef d);
+extern CFNumberRef CFNumberCreate(CFTypeRef alloc, CFIndex type, const void *value);
+extern CFIndex CFNumberGetType(CFNumberRef n);
+extern Boolean CFNumberGetValue(CFNumberRef n, CFIndex type, void *value);
+extern CFDictionaryRef CFDictionaryCreate(CFTypeRef alloc, const void **keys, const void **vals, CFIndex n, const void *kcb, const void *vcb);
+extern CFIndex CFDictionaryGetCount(CFDictionaryRef d);
+extern const void *CFDictionaryGetValue(CFDictionaryRef d, const void *key);
+extern Boolean CFDictionaryGetValueIfPresent(CFDictionaryRef d, const void *key, const void **val);
+extern CFStringRef CFStringCreateWithCString(CFTypeRef alloc, const char *s, unsigned long enc);
+extern CFTypeRef CFRetain(CFTypeRef cf);
+extern void CFRelease(CFTypeRef cf);
+__attribute__((objc_root_class))
+@interface NSObject { Class isa; }
++ (id)alloc;
+- (id)init;
+@end
+@interface NSString : NSObject
+@end
+@interface NSConstantString : NSString
+@end
+@interface NSURL : NSObject
+- (id)initWithString:(id)s;
+- (id)path;
+@end
+@interface NSDate : NSObject
++ (id)dateWithTimeIntervalSinceReferenceDate:(double)t;
+- (double)timeIntervalSinceReferenceDate;
+@end
+@interface NSNumber : NSObject
++ (id)numberWithBool:(BOOL)b;
++ (id)numberWithLongLong:(long long)v;
+- (BOOL)boolValue;
+- (long long)longLongValue;
+@end
+@interface NSMutableDictionary : NSObject
+- (void)setObject:(id)o forKey:(id)k;
+@end
+@interface NSDictionary : NSObject
+- (unsigned long)count;
+@end
+int use_bridging2(NSURL *url, NSDate *date, NSNumber *num, NSDictionary *dict) {
+    Boolean b = CFBooleanGetValue(kCFBooleanTrue);
+    CFBooleanRef bf = kCFBooleanFalse;
+    CFAbsoluteTime at = CFDateGetAbsoluteTime(CFDateCreate(0, 1.0));
+    CFNumberRef cf = CFNumberCreate(0, 13, &at);
+    CFNumberType t = CFNumberGetType(cf);
+    CFURLRef u = CFURLCreateWithFileSystemPath(0, (CFStringRef)(__bridge void *)@"a", 0, 0);
+    unsigned char buf[16];
+    CFURLGetFileSystemRepresentation(u, 0, buf, 16);
+    CFTypeID ids = CFGetTypeID(u);
+    CFIndex n = CFDictionaryGetCount((CFDictionaryRef)(__bridge void *)dict);
+    const void *v = CFDictionaryGetValue((CFDictionaryRef)(__bridge void *)dict, (const void *)"k");
+    const void *v2 = 0;
+    CFDictionaryGetValueIfPresent((CFDictionaryRef)(__bridge void *)dict, (const void *)"k", &v2);
+    return (int)b + (int)(bf != 0) + (int)t + (int)ids + (int)n + (v != 0) +
+           (int)[url path] + (at != 0) + (int)[date timeIntervalSinceReferenceDate] +
+           (int)[num longLongValue] + (int)CFDateGetTypeID() +
+           (int)CFBooleanGetTypeID() + (int)CFURLGetTypeID();
+}
+EOF
+
+cat > "$TMP/notifq.m" <<'EOF'
+typedef unsigned long NSUInteger;
+__attribute__((objc_root_class))
+@interface NSObject { Class isa; }
++ (id)alloc;
+- (id)init;
+@end
+@interface NSNotification : NSObject
+@end
+@interface NSNotificationQueue : NSObject
++ (id)defaultQueue;
+- (void)enqueueNotification:(NSNotification *)n postingStyle:(unsigned long)s coalesceMask:(unsigned long)m forModes:(id)modes;
+- (void)enqueueNotification:(NSNotification *)n;
+- (void)dequeueNotificationsMatching:(NSNotification *)n coalesceMask:(unsigned long)m;
+@end
+@interface NSNotificationCenter : NSObject
++ (id)defaultCenter;
+- (void)addObserver:(id)o selector:(void *)sel name:(id)n object:(id)obj;
+- (void)postNotificationName:(id)n object:(id)o;
+- (void)postNotificationName:(id)n object:(id)o userInfo:(id)u;
+- (id)addObserverForName:(id)n object:(id)o queue:(id)q usingBlock:(void (^)(id))blk;
+@end
+extern unsigned long mb_dispatch_main_queue_pump(void);
+int use_notifq(NSNotification *n) {
+    NSNotificationQueue *q = [NSNotificationQueue defaultQueue];
+    [q enqueueNotification:n postingStyle:2 coalesceMask:1 forModes:0];
+    [q enqueueNotification:n];
+    [q dequeueNotificationsMatching:n coalesceMask:2];
+    NSNotificationCenter *c = [NSNotificationCenter defaultCenter];
+    [c postNotificationName:(id)@"a" object:0];
+    [c postNotificationName:(id)@"a" object:0 userInfo:0];
+    id t = [c addObserverForName:(id)@"a" object:0 queue:(id)@"q" usingBlock:^(id x) { (void)x; }];
+    return (int)mb_dispatch_main_queue_pump() + (t != 0);
+}
+EOF
+
+for name in props blocks protocol assoc varargs kvc kvo sync fastenum swizzle bridging invocation proxy hfa kvocoll invfp invstruct coll bridging2 notifq; do
   echo
   if ! "$CLANG" "${TARGET[@]}" "${CFLAGS[@]}" -c "$TMP/$name.m" -o "$TMP/$name.o" 2>"$TMP/$name.log"; then
     echo "== $name: COMPILE FAILED =="
@@ -569,6 +947,44 @@ done
 section "bridging: undefined CF symbols"
 have llvm-nm && [ -f "$TMP/bridging.o" ] &&
   llvm-nm -u "$TMP/bridging.o" 2>/dev/null | grep -E 'CF|_OBJC' | head -20
+
+section "wave 4 probes: undefined symbols (llvm-nm -u)"
+for name in hfa kvocoll invfp invstruct coll bridging2 notifq; do
+  if [ -f "$TMP/$name.o" ]; then
+    echo "-- $name --"
+    have llvm-nm && llvm-nm -u "$TMP/$name.o" 2>/dev/null | head -40
+  fi
+done
+
+section "wave 4: HFA property attributes and getter/setter metadata"
+if have llvm-objdump && [ -f "$TMP/hfa.o" ]; then
+  llvm-objdump --macho --objc-meta-data "$TMP/hfa.o" 2>/dev/null |
+    grep -E 'PROP_NAME_ATTR|Name' | head -40
+fi
+
+section "wave 4: use_hfa disassembly (HFA argument/return registers)"
+if have llvm-objdump && [ -f "$TMP/hfa.o" ]; then
+  llvm-objdump -d --no-show-raw-insn "$TMP/hfa.o" 2>/dev/null |
+    awk '/use_hfa>:/{p=1} p{print} p&&/^$/{exit}' | head -70
+fi
+
+section "wave 4: use_invfp / use_invstruct disassembly (FP/struct args)"
+for name in invfp invstruct; do
+  if have llvm-objdump && [ -f "$TMP/$name.o" ]; then
+    echo "-- $name --"
+    llvm-objdump -d --no-show-raw-insn "$TMP/$name.o" 2>/dev/null |
+      awk '/use_inv/{p=1} p{print} p&&/^$/{exit}' | head -60
+  fi
+done
+
+section "wave 4: kvocoll / coll / bridging2 / notifq metadata class names"
+for name in kvocoll coll bridging2 notifq; do
+  if have llvm-objdump && [ -f "$TMP/$name.o" ]; then
+    echo "-- $name --"
+    llvm-objdump --macho --objc-meta-data "$TMP/$name.o" 2>/dev/null |
+      grep -E 'Name|name' | head -20
+  fi
+done
 
 echo
 echo "inventory: done"

@@ -1,0 +1,150 @@
+name: Agent C — Wave 4 ObjC breadth round 2 (branch)
+
+# Branch-only validation for feat/agent-c-objc-breadth-wave4.  It must be
+# removed before the pull request is opened (no branch workflow in the PR).
+
+on:
+  push:
+    branches: [feat/agent-c-objc-breadth-wave4]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wave4:
+    name: Wave 4 ObjC breadth round 2 (gcc host, clang ARM64 guests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y make python3 gcc clang lld llvm libc6-dev libx11-dev xvfb x11-utils >/dev/null
+      - name: Build AppKit TestApp.app bundle and start Xvfb
+        run: |
+          bash tests/programs/agent-d/build-test-app.sh
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >xvfb.log 2>&1 &
+          echo $! > xvfb.pid
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          echo "MB_APPKIT_TESTS=1" >> "$GITHUB_ENV"
+          for i in $(seq 1 50); do
+            xdpyinfo -display :99 >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          xdpyinfo -display :99 >/dev/null || { echo "error: Xvfb :99 unavailable"; cat xvfb.log; exit 1; }
+      - name: T1 Wave 4 inventory
+        shell: bash
+        run: |
+          set -o pipefail
+          INVENTORY_FULL=1 bash tests/programs/agent-c/inventory.sh > inventory.log 2>&1 || true
+      - name: Apply agent C registration (idempotent, verifies anchors)
+        run: |
+          set -euo pipefail
+          python3 tests/programs/agent-c/apply_registration.py --check | tee reg-c-check.log
+          python3 tests/programs/agent-c/apply_registration.py | tee reg-c-apply.log
+          python3 tests/programs/agent-c/apply_registration.py --check > reg-c-recheck.log
+          cat reg-c-recheck.log
+          if grep -q 'would patch' reg-c-recheck.log; then
+            echo "agent C registration is not idempotent after apply"
+            exit 1
+          fi
+          python3 tests/programs/agent-c/apply_registration.py > reg-c-apply2.log
+          cat reg-c-apply2.log
+          if grep -q '^patched ' reg-c-apply2.log; then
+            echo "second agent C registration apply changed files"
+            exit 1
+          fi
+      - name: Build loader (-Werror)
+        run: |
+          make clean >/dev/null 2>&1 || true
+          make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"
+      - name: Run ObjC/Foundation suite
+        shell: bash
+        run: |
+          set -o pipefail
+          bash tests/programs/agent-c/run-agent-c.sh 2>&1 | tee objc-tests.log
+      - name: Run full loader suite
+        shell: bash
+        run: |
+          set -o pipefail
+          bash tests/run.sh 2>&1 | tee loader-tests.log
+      - name: Re-validate agent C registration on main (4bae21b) worktree
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          {
+            echo "main re-validation: origin/main worktree + branch owned files"
+            git fetch --depth=100 origin main >/dev/null 2>&1
+            rm -rf ../main-check
+            git worktree add --detach ../main-check origin/main >/dev/null 2>&1 || {
+              echo "worktree add failed"; exit 0; }
+            echo "main head: $(git -C ../main-check rev-parse --short HEAD)"
+            cp src/*.c src/*.h ../main-check/src/ 2>/dev/null
+            cp src/foundation/*.c src/foundation/*.h ../main-check/src/foundation/ 2>/dev/null
+            mkdir -p ../main-check/tests/programs/agent-c
+            cp tests/programs/agent-c/* ../main-check/tests/programs/agent-c/ 2>/dev/null
+            cd ../main-check
+            echo "-- check on main --"
+            python3 tests/programs/agent-c/apply_registration.py --check . 2>&1 | tail -6
+            echo "-- apply on main --"
+            python3 tests/programs/agent-c/apply_registration.py . 2>&1 | tail -6
+            echo "-- recheck on main --"
+            python3 tests/programs/agent-c/apply_registration.py --check . 2>&1 | tail -6
+            echo "-- apply2 on main --"
+            python3 tests/programs/agent-c/apply_registration.py . 2>&1 | tail -6
+            echo "-- status on main --"
+            git status --short | head -20
+          } > main-reval.log 2>&1
+          exit 0
+      - name: T1 clang emission inventory
+        if: always()
+        shell: bash
+        run: |
+          set -o pipefail
+          bash tests/programs/agent-c/inventory.sh > inventory-brief.log 2>&1 || true
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: failure-agent-c-wave4
+          path: |
+            inventory.log
+            objc-tests.log
+            loader-tests.log
+            reg-*.log
+            main-reval.log
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: ObjC suite diagnostics and summaries
+        if: always()
+        shell: bash
+        run: |
+          echo "===== build errors ====="
+          grep -n -E "error:|FAIL: build|fatal error" objc-tests.log 2>/dev/null | head -40 || true
+          echo "===== registration check output ====="
+          cat reg-c-check.log 2>/dev/null || true
+          echo "===== registration recheck output ====="
+          cat reg-c-recheck.log 2>/dev/null || true
+          echo "===== registration apply2 output ====="
+          cat reg-c-apply2.log 2>/dev/null || true
+          echo "===== inventory compile failures ====="
+          grep -A6 'COMPILE FAILED' inventory.log 2>/dev/null | head -40 || true
+          echo "===== wave 4 probe symbols ====="
+          sed -n '/== wave 4 probes: undefined symbols/,/== wave 4: HFA property/p' inventory.log 2>/dev/null | head -n 120 || true
+          echo "===== main re-validation ====="
+          cat main-reval.log 2>/dev/null | head -n 40 || true
+          echo "===== compile errors ====="
+          grep -a -n -B1 -A4 "error:" objc-tests.log 2>/dev/null | head -n 60 || true
+          echo "===== fail codes and engine errors ====="
+          grep -a -n -E "^(FAIL |FAIL:|mb-loader:|mb-objc:|branch to unmapped|load at 0x|store at 0x|pc 0x.* is not|unknown instruction|guest call)" objc-tests.log 2>/dev/null | tail -n 60 || true
+          echo "===== failure details ====="
+          sed -n '/^===== agent-c failure summary =====$/,/^===== end summary =====$/p' objc-tests.log 2>/dev/null | head -n 200 || true
+          echo "===== debug: objcdbg lines ====="
+          grep -a '^objcdbg' objc-tests.log 2>/dev/null | head -n 40 || true
+          echo "===== key summaries ====="
+          grep -a -E "agent-c: Passed|RESULT digest" objc-tests.log 2>/dev/null | tail -4 || true
+          grep -a -E "Passed: [0-9]+|JIT differential" loader-tests.log 2>/dev/null | tail -6 || true
+          exit 0
