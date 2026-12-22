@@ -354,7 +354,8 @@ static void shim_arc4random_buf(void *buf, size_t n) {
 
 static void shim_stack_chk_fail(void) {
     static const char msg[] = "mb-loader: guest stack smashing detected\n";
-    (void)write(STDERR_FILENO, msg, sizeof(msg) - 1);
+    ssize_t written = write(STDERR_FILENO, msg, sizeof(msg) - 1);
+    (void)written;
     abort();
 }
 
