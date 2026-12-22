@@ -1611,13 +1611,10 @@ static void enc_cleanup_failed(enc_state_t *s) {
         mb_h_io_bplist_tree_free(s->ctx[i].dict);
         s->ctx[i].dict = NULL;
     }
-    if (s->objects) {
-        for (size_t k = 0; k < s->objects->count; k++)
-            mb_h_io_bplist_tree_free(s->objects->items[k]);
-    }
+    s->nctx = 0;
+    /* tree_free on the $objects array also frees every item. */
     mb_h_io_bplist_tree_free(s->objects);
     s->objects = NULL;
-    s->nctx = 0;
     enc_cleanup_tables(s);
 }
 

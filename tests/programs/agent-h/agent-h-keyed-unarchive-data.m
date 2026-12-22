@@ -50,12 +50,17 @@ int main(void) {
         NSData *larch = [NSKeyedArchiver archivedDataWithRootObject:list];
         id lback = [NSKeyedUnarchiver unarchiveObjectWithData:larch];
         int link_ok = 0;
+        int link_arr = 0, link_cnt = 0, link_same = 0, link_str = 0;
         if (lback != nil && [lback isKindOfClass:[NSArray class]]) {
+            link_arr = 1;
             NSArray *la = (NSArray *)lback;
-            link_ok = ([la count] == 2 && [la objectAtIndex:0] != nil &&
-                       [la objectAtIndex:0] == [la objectAtIndex:1] &&
-                       [(NSString *)[la objectAtIndex:0]
-                           isEqualToString:@"shared"]);
+            link_cnt = ([la count] == 2);
+            id e0 = [la objectAtIndex:0];
+            id e1 = [la count] == 2 ? [la objectAtIndex:1] : nil;
+            link_same = (e0 != nil && e0 == e1);
+            link_str = (e0 != nil && [(NSString *)e0
+                isEqualToString:@"shared"]);
+            link_ok = (link_cnt && e0 != nil && link_same && link_str);
         }
 
         NSKeyedArchiver *aw = [[NSKeyedArchiver alloc] init];
@@ -94,6 +99,14 @@ int main(void) {
             mb_puts((char[]){ '0' + (int)(top_ok != 0), 0 });
             mb_puts(" link=");
             mb_puts((char[]){ '0' + (int)(link_ok != 0), 0 });
+            mb_puts(" linkarr=");
+            mb_puts((char[]){ '0' + (int)(link_arr != 0), 0 });
+            mb_puts(" linkcnt=");
+            mb_puts((char[]){ '0' + (int)(link_cnt != 0), 0 });
+            mb_puts(" linksame=");
+            mb_puts((char[]){ '0' + (int)(link_same != 0), 0 });
+            mb_puts(" linkstr=");
+            mb_puts((char[]){ '0' + (int)(link_str != 0), 0 });
             mb_puts(" multi=");
             mb_puts((char[]){ '0' + (int)(multi_ok != 0), 0 });
             mb_puts(" bad=");

@@ -67,11 +67,13 @@ int mb_fio_keyed_archive_available(void);
 /* --------------------------------------------------- D nib-loader helpers */
 
 /* Decode every $top entry of a bplist00 keyed archive.
- * On success returns 1 and fills out_keys (malloc'd array of +1 NSString
- * keys), out_objects (malloc'd array of +1 decoded objects) and
- * out_count; count may be 0 with NULL arrays for an empty $top.
- * On failure returns 0 and, when errp is non-NULL, stores an NSError *
- * in *errp.  Free with mb_fio_keyed_free_top(). */
+ * On success returns 1 and fills out_keys (guest-arena array of +1
+ * NSString keys), out_objects (guest-arena array of +1 decoded
+ * objects) and out_count; count may be 0 with NULL arrays for an empty
+ * $top.  The arrays live in the guest arena so guest code can read
+ * them under the interpreter's address checks.  On failure returns 0
+ * and, when errp is non-NULL, stores an NSError * in *errp.  Free
+ * with mb_fio_keyed_free_top(). */
 int mb_fio_keyed_unarchive_top(const uint8_t *bytes, size_t len,
                                void ***out_keys, void ***out_objects,
                                size_t *out_count, void **errp);

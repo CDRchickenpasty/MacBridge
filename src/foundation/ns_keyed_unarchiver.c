@@ -979,6 +979,11 @@ void *mb_h_io_keyed_unarchive_root(const uint8_t *bytes, size_t len,
     return root;
 }
 
+static void dec_free_top_arrays(void **keys, void **objects) {
+    if (keys && !mb_objc_guest_ptr(keys)) free(keys);
+    if (objects && !mb_objc_guest_ptr(objects)) free(objects);
+}
+
 int mb_fio_keyed_unarchive_top(const uint8_t *bytes, size_t len,
                                void ***out_keys, void ***out_objects,
                                size_t *out_count, void **errp) {
@@ -1000,10 +1005,12 @@ int mb_fio_keyed_unarchive_top(const uint8_t *bytes, size_t len,
     size_t n = s->top->nkeys;
     void **keys = NULL, **objs = NULL;
     if (n) {
-        keys = (void **)calloc(n, sizeof(void *));
-        objs = (void **)calloc(n, sizeof(void *));
+        /* Guest-visible arrays so test/guest callers can read them under
+         * the interpreter's address checks. */
+        keys = (void **)mb_objc_guest_alloc(n * sizeof(void *));
+        objs = (void **)mb_objc_guest_alloc(n * sizeof(void *));
         if (!keys || !objs) {
-            free(keys); free(objs);
+            dec_free_top_arrays(keys, objs);
             dec_close(s);
             mb_h_io_set_error((void *)errp, 3840, "out of memory");
             return 0;
@@ -1028,7 +1035,7 @@ int mb_fio_keyed_unarchive_top(const uint8_t *bytes, size_t len,
             if (keys[i]) objc_release(keys[i]);
             if (objs[i]) objc_release(objs[i]);
         }
-        free(keys); free(objs);
+        dec_free_top_arrays(keys, objs);
         dec_close(s);
         mb_h_io_set_error((void *)errp, 3840, "keyed archive decode failed");
         return 0;
@@ -1045,6 +1052,5 @@ void mb_fio_keyed_free_top(void **keys, void **objects, size_t count) {
         if (keys && keys[i]) objc_release(keys[i]);
         if (objects && objects[i]) objc_release(objects[i]);
     }
-    free(keys);
-    free(objects);
+    dec_free_top_arrays(keys, objects);
 }
