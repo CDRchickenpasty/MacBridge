@@ -27,7 +27,7 @@ static void set_window_recursive(struct mb_nsview *v, struct mb_nswindow *w) {
 struct mb_nsview *mb_appkit_view_create(const NSRect *frame, int is_textfield) {
     struct mb_nsview *v;
     if (is_textfield)
-        v = (struct mb_nsview *)calloc(1, sizeof(struct mb_nstextfield));
+        v = (struct mb_nsview *)calloc(1, sizeof(struct mb_nsview));
     else
         v = (struct mb_nsview *)calloc(1, sizeof(struct mb_nsview));
     if (!v) { mb_cf_set_error("out of memory"); return NULL; }

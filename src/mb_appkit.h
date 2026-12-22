@@ -371,7 +371,8 @@ void *NSTextField_initWithFrame(void *field, void *rect);
  * NSString/id/objects are void *, BOOL is int, SEL is an opaque void *, and
  * NSInteger is long.  Scalar double values use the host C double argument
  * (the ObjC adapters read the existing d0-d7 FP snapshot).  New ObjC classes
- * are in src/objc_headers/*.h and are registered by T4 after signoff. */
+ * are in the src/objc_headers directory and are registered by T4 after
+ * signoff. */
 #define MB_APPKIT_WAVE3_ABI 1U
 #define MB_APPKIT_NIB_ABI 1U
 
