@@ -88,11 +88,12 @@ jobs:
         run: |
           set -o pipefail
           make CC=gcc
-          bash tests/run.sh 2>&1 | tee suite-gcc.log
+          bash tests/run.sh 2>&1 | tee suite-gcc.log || true
           tail -n 6 suite-gcc.log
-          awk '/^Passed:/ { ok = ($4 == 0 && $6 == 0) && ($2 >= 320); seen = 1 } END { exit !(seen && ok) }' suite-gcc.log
-          comps=$(grep -c 'PASS.*JIT differential' suite-gcc.log)
+          grep -n '^FAIL' suite-gcc.log || true
+          comps=$(grep -c 'PASS.*JIT differential' suite-gcc.log || true)
           echo "comparison PASS lines: $comps"
+          awk '/^Passed:/ { ok = ($4 == 0 && $6 == 0) && ($2 >= 326); seen = 1 } END { exit !(seen && ok) }' suite-gcc.log
           test "$comps" -ge 113
       - name: os_log stderr, MB_OSLOG=0 and platform probe checks
         run: |
@@ -166,10 +167,11 @@ jobs:
           make CC=gcc
           bash tests/run.sh > /tmp/base-suite.log 2>&1 || true
           tail -n 6 /tmp/base-suite.log
+          grep -n '^FAIL' /tmp/base-suite.log || true
           cp /tmp/base-suite.log "$GITHUB_WORKSPACE/base-suite.log"
-          awk '/^Passed:/ { ok = ($4 == 0 && $6 == 0) && ($2 >= 320); seen = 1 } END { exit !(seen && ok) }' /tmp/base-suite.log
-          comps=$(grep -c 'PASS.*JIT differential' /tmp/base-suite.log)
+          comps=$(grep -c 'PASS.*JIT differential' /tmp/base-suite.log || true)
           echo "base comparison PASS lines: $comps"
+          awk '/^Passed:/ { ok = ($4 == 0 && $6 == 0) && ($2 >= 326); seen = 1 } END { exit !(seen && ok) }' /tmp/base-suite.log
           test "$comps" -ge 113
       - name: Upload logs
         if: always()
