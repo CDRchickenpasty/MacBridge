@@ -118,7 +118,7 @@ static void *req_make(mb_class_t *cls, void *url) {
     return objc_autorelease(obj);
 }
 
-static void *req_make_default(void *self, void *url) {
+static void *req_make_default(u64 self, void *url) {
     mb_class_t *cls = (mb_class_t *)P(self);
     if (!cls) cls = g_req_cls;
     return req_make(cls, url);
