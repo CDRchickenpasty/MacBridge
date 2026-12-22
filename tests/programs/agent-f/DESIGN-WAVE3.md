@@ -427,7 +427,7 @@ https://github.com/CDRchickenpasty/MacBridge/actions/runs/50949200815:
   `--check` after apply reported only `(already applied)`, and the second
   apply printed only `ok ... (already applied)` / `registration applied
   successfully`.  Registration audit on base
-  `054dec2ee6c3481bc109e106cdce5344dc77d64`/`054dec2ee6c3481bc109e106cdce5344dc77dcd4`:
+  `054dec2ee6c3481bc109e106cdce5344dc77dcd4`:
   - manifest entries: all ten `agent-f-*` names count 1;
   - Makefile: each of the five new source files count 1;
   - tests/run.sh: each of the five new source files count 3 (build
@@ -470,9 +470,25 @@ https://github.com/CDRchickenpasty/MacBridge/actions/runs/50949200815:
   were idempotent, no duplicate entries were found, and `tests/run.sh`
   reported **Passed: 322  Failed: 0  Skipped: 0**, **fresh comparisons:
   117**.
-- **Shared CI on PR head**: pending; recorded below after the PR is
-  opened (branch-only workflow removed, so the PR diff has no workflow
-  file).
+- **PR #28 opened** (`feat/agent-f-wave3-cg-ct` -> `main`, head `0d5ef16`,
+  run https://github.com/CDRchickenpasty/MacBridge/actions/runs/50950413908):
+  26 files changed, `+7009/-356`, branch-only workflow absent.  **Shared
+  CI on the unregistered PR head: 1 passed, 14 failed, 0 skipped**
+  (`ShellCheck + Python syntax` passed; every build/test job failed with
+  exit code 2).  The failure is the coordinator-owned shared registration
+  not yet applied to the branch tree: the base Makefile lists only the
+  Wave 2 seven CG/CT sources, so `make` fails at `Makefile:28`
+  (`build/mb-loader`) with undefined references to
+  `mb_ct_ttf_retain/release/lookup_glyph/glyph_outline/...`,
+  `mb_ct_attributed_*`, `CTFramesetter*`/`CTFrame*`,
+  `mb_cg_*`/`CGPath*`/`CGGradient*`; `make: *** [Makefile:28:
+  build/mb-loader] Error 1`.  The Clang+ARM64 job never reached
+  `tests/run.sh`, so the stale current-branch gate
+  `.github/workflows/ci.yml:126-127` (`$2 >= 302`, `-eq 107`) was not
+  reached either; the coordinator owns registration and
+  `ci.yml` gate rewrites (expected folded 322/117 after
+  `apply_registration.py`).  With registration applied, the branch/fresh
+  validation runs above are 322/0/0 and 117 comparisons.
 
 
 ---
