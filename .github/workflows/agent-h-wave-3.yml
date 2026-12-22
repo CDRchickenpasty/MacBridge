@@ -76,7 +76,8 @@ jobs:
           echo "== agent-h results =="
           grep '^RESULT ' build/agent-h.log || true
           echo "== agent-h failures =="
-          grep -E '^(FAIL|dbg|agent-h:)' build/agent-h.log || true
+          grep -n -E 'FAIL|dbg|interp tail|jit tail|mb-loader|fault|error' \
+            build/agent-h.log | head -120 || true
           echo "== end agent-h =="
       - name: Registration idempotency on plain main 054dec2
         run: |

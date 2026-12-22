@@ -1,6 +1,10 @@
 #import "foundation_io_test.h"
 #include "../arm64_test.h"
 
+#ifndef NULL
+#define NULL ((void *)0)
+#endif
+
 extern int mb_fio_keyed_archive_available(void);
 extern int mb_fio_keyed_unarchive_top(const unsigned char *bytes,
                                        unsigned long len,
