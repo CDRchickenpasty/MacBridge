@@ -1,5 +1,7 @@
 /*
- * cg_image.c — RGBA8888 CGImage objects and nearest-neighbor drawing (agent F).
+ * cg_image.c — RGBA8888 CGImage objects, nearest-neighbor drawing (with
+ * CTM inversion), blend/clip-aware compositing, snapshots of offscreen
+ * contexts and the DF3.2 PNG-deferred entry point (agent F).
  */
 #define MB_CG_IMPL 1
 #include "../mb_cg.h"
@@ -29,6 +31,19 @@ CGImageRef CGImageCreateWithRGBA(size_t width, size_t height,
     img->height = height;
     img->bytes_per_row = tight;
     return img;
+}
+
+CGImageRef CGImageCreateWithPNGData(const uint8_t *data, size_t length) {
+    (void)data;
+    (void)length;
+    mb_cg_set_error("PNG decoding is deferred (DF3.2 option c)");
+    return NULL;
+}
+
+CGImageRef CGBitmapContextCreateImage(CGContextRef ctx) {
+    if (!ctx || !ctx->pixels) return NULL;
+    return CGImageCreateWithRGBA(ctx->width, ctx->height, ctx->bytes_per_row,
+                                 ctx->pixels);
 }
 
 void CGImageRelease(CGImageRef image) {
@@ -64,8 +79,29 @@ static int image_pixel_range(CGContextRef ctx, double x0, double y0,
     return 1;
 }
 
+static int standardize_rect(const CGRect *rect, double *x0, double *y0,
+                            double *w, double *h) {
+    if (!rect) return 0;
+    double ox = rect->origin.x;
+    double oy = rect->origin.y;
+    double rw = rect->size.width;
+    double rh = rect->size.height;
+    if (isnan(rw) || isnan(rh) || isnan(ox) || isnan(oy)) return 0;
+    if (rw < 0.0) { ox += rw; rw = -rw; }
+    if (rh < 0.0) { oy += rh; rh = -rh; }
+    if (!(rw > 0.0) || !(rh > 0.0)) return 0;
+    if (!isfinite(ox) || !isfinite(oy) || !isfinite(ox + rw) ||
+        !isfinite(oy + rh))
+        return 0;
+    *x0 = ox;
+    *y0 = oy;
+    *w = rw;
+    *h = rh;
+    return 1;
+}
+
 void CGContextDrawImage(CGContextRef ctx, const CGRect *rect,
-                         CGImageRef image) {
+                        CGImageRef image) {
     if (!ctx || !ctx->pixels || !image || image->width == 0 ||
         image->height == 0)
         return;
@@ -74,43 +110,99 @@ void CGContextDrawImage(CGContextRef ctx, const CGRect *rect,
     double w = (double)image->width;
     double h = (double)image->height;
     if (rect) {
-        x0 = rect->origin.x;
-        y0 = rect->origin.y;
-        w = rect->size.width;
-        h = rect->size.height;
-        if (isnan(w) || isnan(h)) return;
-        if (w < 0.0) { x0 += w; w = -w; }
-        if (h < 0.0) { y0 += h; h = -h; }
+        if (!standardize_rect(rect, &x0, &y0, &w, &h)) return;
     }
-    if (!(w > 0.0) || !(h > 0.0)) return;
     double global = ctx->global_alpha;
     if (!(global > 0.0)) return;
     if (global > 1.0) global = 1.0;
-    int ix0, ix1, iy0, iy1;
-    if (!image_pixel_range(ctx, x0, y0, x0 + w, y0 + h,
-                           &ix0, &ix1, &iy0, &iy1)) return;
+    double x1 = x0 + w;
     double y1 = y0 + h;
-    for (int y = iy0; y <= iy1; y++) {
-        double yc = (double)ctx->height - (double)y - 0.5;
-        double t = (y1 - yc) / h;
-        if (t < 0.0) t = 0.0;
-        if (t > 1.0) t = 1.0;
-        size_t sy = (size_t)(t * (double)image->height);
-        if (sy >= image->height) sy = image->height - 1;
-        const uint8_t *srow = image->pixels + sy * image->bytes_per_row;
-        for (int x = ix0; x < ix1; x++) {
+
+    if (mb_cg_ctm_is_identity(&ctx->ctm)) {
+        int ix0, ix1, iy0, iy1;
+        if (!image_pixel_range(ctx, x0, y0, x1, y1,
+                               &ix0, &ix1, &iy0, &iy1)) return;
+        for (int y = iy0; y <= iy1; y++) {
+            double yc = (double)ctx->height - (double)y - 0.5;
+            double t = (y1 - yc) / h;
+            if (t < 0.0) t = 0.0;
+            if (t > 1.0) t = 1.0;
+            size_t sy = (size_t)(t * (double)image->height);
+            if (sy >= image->height) sy = image->height - 1;
+            const uint8_t *srow = image->pixels + sy * image->bytes_per_row;
+            for (int x = ix0; x < ix1; x++) {
+                double xc = (double)x + 0.5;
+                double u = (xc - x0) / w;
+                if (u < 0.0) u = 0.0;
+                if (u > 1.0) u = 1.0;
+                size_t sx = (size_t)(u * (double)image->width);
+                if (sx >= image->width) sx = image->width - 1;
+                const uint8_t *sp = srow + sx * 4;
+                double sr = (sp[0] / 255.0) * global;
+                double sg = (sp[1] / 255.0) * global;
+                double sb = (sp[2] / 255.0) * global;
+                double sa = (sp[3] / 255.0) * global;
+                mb_cg_blend_premult(ctx, x, y, sr, sg, sb, sa);
+            }
+        }
+        return;
+    }
+
+    /* General affine CTM: inverse-map each destination pixel center to
+     * user space, test the standardized rect, and sample nearest. */
+    CGAffineTransform inv;
+    if (!mb_cg_affine_invert(&ctx->ctm, &inv)) return;
+    const double cx[4] = { x0, x1, x1, x0 };
+    const double cy[4] = { y0, y0, y1, y1 };
+    double bx0 = 0.0, bx1 = 0.0, by0 = 0.0, by1 = 0.0;
+    for (int i = 0; i < 4; i++) {
+        double dx;
+        double dy;
+        mb_cg_transform_point(&ctx->ctm, cx[i], cy[i], &dx, &dy);
+        if (!isfinite(dx) || !isfinite(dy)) return;
+        if (i == 0) {
+            bx0 = bx1 = dx;
+            by0 = by1 = dy;
+        } else {
+            if (dx < bx0) bx0 = dx;
+            if (dx > bx1) bx1 = dx;
+            if (dy < by0) by0 = dy;
+            if (dy > by1) by1 = dy;
+        }
+    }
+    if (!(bx1 > bx0) || !(by1 > by0)) return;
+    double height = (double)ctx->height;
+    long ix0 = (long)floor(bx0 - 0.5);
+    long ix1 = (long)ceil(bx1 - 0.5);
+    if (ix0 < 0) ix0 = 0;
+    if (ix1 > (long)ctx->width) ix1 = (long)ctx->width;
+    for (long y = 0; y < (long)ctx->height; y++) {
+        double yc = height - (double)y - 0.5;
+        if (yc < by0 || yc > by1) continue;
+        for (long x = ix0; x < ix1; x++) {
             double xc = (double)x + 0.5;
-            double u = (xc - x0) / w;
+            if (xc < bx0 || xc > bx1) continue;
+            double ux;
+            double uy;
+            mb_cg_transform_point(&inv, xc, yc, &ux, &uy);
+            if (!(ux >= x0 && ux < x1 && uy >= y0 && uy < y1)) continue;
+            double u = (ux - x0) / w;
+            double t = (y1 - uy) / h;
             if (u < 0.0) u = 0.0;
             if (u > 1.0) u = 1.0;
+            if (t < 0.0) t = 0.0;
+            if (t > 1.0) t = 1.0;
             size_t sx = (size_t)(u * (double)image->width);
+            size_t sy = (size_t)(t * (double)image->height);
             if (sx >= image->width) sx = image->width - 1;
-            const uint8_t *sp = srow + sx * 4;
+            if (sy >= image->height) sy = image->height - 1;
+            const uint8_t *sp = image->pixels + sy * image->bytes_per_row +
+                                sx * 4;
             double sr = (sp[0] / 255.0) * global;
             double sg = (sp[1] / 255.0) * global;
             double sb = (sp[2] / 255.0) * global;
             double sa = (sp[3] / 255.0) * global;
-            mb_cg_blend_premult(ctx, x, y, sr, sg, sb, sa);
+            mb_cg_blend_premult(ctx, (int)x, (int)y, sr, sg, sb, sa);
         }
     }
 }
