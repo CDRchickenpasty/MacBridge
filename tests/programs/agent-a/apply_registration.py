@@ -71,6 +71,37 @@ def replace_after_step(path, old, new, label):
     )
 
 
+def ensure_loop_final(path, old_states, final, label):
+    """Bring the agent A test-loop list to `final`.  A list in `final`
+    counts as applied; otherwise the first unique earlier state in
+    `old_states` is replaced.  In --check mode an earlier pending edit
+    on the same file is accepted (the loop block is inserted by step 2
+    before this step runs on a pre-wave-2 tree)."""
+    with open(path, "r", encoding="utf-8") as f:
+        text = f.read()
+    if final in text:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    for old in old_states:
+        if text.count(old) != 1:
+            continue
+        if not CHECK:
+            text = text.replace(old, final, 1)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+        else:
+            PENDING.add(os.path.abspath(path))
+        print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+        return
+    if CHECK and os.path.abspath(path) in PENDING:
+        print(f"would patch {path}: {label} (after earlier step)")
+        return
+    raise SystemExit(
+        f"{path}: anchor for {label} found 0 times "
+        "(neither old nor new state matches)"
+    )
+
+
 def ensure_once(path, present, old, new, label):
     """Idempotent edit for lines that later integrations may have extended
     (the Makefile source lists, the tests/run.sh build line): if every
@@ -195,16 +226,30 @@ def main():
         + "  # ---- syscall translation: hello writes 14 bytes; check exact stdout only\n",
         "tests/run.sh agent A block",
     )
-    # 2b. Extend the agent A loop with the rights and worker-JIT tests
-    #     (anchored separately so a tree that already has the block is
-    #     updated in place instead of duplicating it).
-    replace_after_step(
-        p("tests", "run.sh"),
+    # 2b. Extend the agent A loop with the rights, worker-JIT and Wave 3
+    #     tests.  A pre-wave-2 list (as inserted by step 2 above) and the
+    #     wave-2 list on main 054dec2 both transition to the Wave 3 list;
+    #     the Wave 3 list counts as already applied.
+    loop_old = (
         "  for t in agent-a-pthread-basic agent-a-tls agent-a-mach-port \\\n"
-        "           agent-a-mach-errors; do\n",
+        "           agent-a-mach-errors; do\n"
+    )
+    loop_wave2 = (
         "  for t in agent-a-pthread-basic agent-a-tls agent-a-mach-port \\\n"
         "           agent-a-mach-errors agent-a-mach-rights \\\n"
-        "           agent-a-jit-threads; do\n",
+        "           agent-a-jit-threads; do\n"
+    )
+    loop_wave3 = (
+        "  for t in agent-a-pthread-basic agent-a-tls agent-a-mach-port \\\n"
+        "           agent-a-mach-errors agent-a-mach-rights \\\n"
+        "           agent-a-jit-threads agent-a-shim-fp \\\n"
+        "           agent-a-cg-byvalue agent-a-ct-byvalue agent-a-oslog \\\n"
+        "           agent-a-platform agent-a-libsystem-audit; do\n"
+    )
+    ensure_loop_final(
+        p("tests", "run.sh"),
+        [loop_old, loop_wave2],
+        loop_wave3,
         "tests/run.sh agent A loop new tests",
     )
 
@@ -221,6 +266,12 @@ def main():
         "agent-a-mach-errors   O2",
         "agent-a-mach-rights   O2",
         "agent-a-jit-threads   O2",
+        "agent-a-shim-fp        O2",
+        "agent-a-cg-byvalue     O2",
+        "agent-a-ct-byvalue     O2",
+        "agent-a-oslog          O2",
+        "agent-a-platform       O2",
+        "agent-a-libsystem-audit O2",
     ]
     present_names = set()
     for line in manifest_lines:
@@ -492,6 +543,105 @@ and the locked local port table (`src/mach_ipc.c`), not globally.
         "## Threading, TLS and local Mach IPC (agent A)",
         compat_section,
         "COMPATIBILITY.md agent A section",
+    )
+
+    # 10. Wave 3 docs: full-register shim ABI, by-value CG/CT adapters,
+    #     os_log, platform probes, libm and the libSystem additions.
+    #     Appended (marker-checked) so every Wave 1/2 anchor stays intact.
+    arch_wave3_section = """## Full-register shim ABI, by-value CG/CT and os_log (agent A Wave 3)
+
+`src/mb_shim_abi.h` publishes the full-register shim ABI (DA3.1 option a):
+`mb_shim_abi_kind_t { MB_SHIM_ABI_INT, MB_SHIM_ABI_FP }` and
+`mb_shim_abi_v_t { x[8], d[8], v[4][2] }` (x0..x7 and d0..d7 in; x0/x1 and
+v0..v3 out).  `mb_shim_call()` keeps its x0..x5/RAX signature; the ARM64
+engine publishes the argument registers with `mb_shim_abi_prepare()`
+before the unchanged `mb_shim_call()` call inside the agent G unwind
+window and merges x1/v0..v3 with `mb_shim_abi_finish()` after x0 is
+stored (only for MB_SHIM_ABI_FP results; INT shims keep the legacy
+path).  `mb_shim_call_fp()` dispatches one register file,
+`mb_shim_lookup_by_abi()`/`mb_shim_abi_for_fn()` report the convention.
+`mb_shim_abi_guest_readable()` exposes the current thread's readable
+guest memory (image segments, worker synthetic segments, guest stack).
+
+By-value CoreGraphics/CoreText symbols (Apple names) are FP adapters that
+translate a CGRect/CGPoint/CGColorComponents/CGFloat/CFString call into
+agent F's pointer-form core (`_CGContextFillRect`, `_CGContextStrokeRect`,
+`_CGContextClearRect`, `_CGContextDrawImage`, `_CGContextSetRGB*Color`,
+`_CGContextSetAlpha`, `_CGContextSetLineWidth`, `_CGContextMoveToPoint`,
+`_CGContextAddLineToPoint`, `_CGContextAddCurveToPoint`,
+`_CTFontCreateWithName`, `_CTLineDraw`, `_CTLineGetTypographicBounds`).
+The same Apple names still accept F's legacy pointer-form register shape
+(readable guest struct pointer in x1/x2 and the live CGContext registry
+for `_CTLineDraw`), so F's existing guest tests pass unchanged (DA3.2
+option a).  `_os_log`/`_os_log_with_type` format Apple variadic stack
+slots at the caller SP (minimal `%d %u %x %s %p %f %@`/`%{public}@`
+formatter) and write `mb-oslog: subsystem: category: type: message` to
+stderr; `MB_OSLOG=0` silences and `_os_log_impl`/`_os_log_error_impl`
+print the format only (DA3.3 option a).  `___isPlatformVersionAtLeast`
+and `___isOSVersionAtLeast` compare against 14.0.0 (or
+`MB_MACOS_VERSION`/`MB_PLATFORM_VERSION`), and `clock_gettime_nsec_np`,
+`getpagesize`, `uname`, `strlcpy/strlcat/strnlen/strspn/strcspn/strpbrk/
+memmem/bcmp`, `dlopen/dlsym/dlclose` plus 31 libm double functions are
+added (DA3.4 option a).  Known gaps: the pointer-form probe can misread
+an Apple by-value call whose unspecified x1/x2 points at a plausible
+guest struct; `_CTFontCreateWithName` ignores the transform matrix;
+`_CTLineDraw` uses origin (0,0); `_os_log_impl` does not decode the
+binary argument buffer; `_getpagesize` is the host page size; `sysctl`,
+`fcntl`, signals, `posix_spawn`, `_os_unfair_lock_*` and float libm stay
+unshimmed.  See `tests/programs/agent-a/SHIM_ABI_DESIGN.md`.
+"""
+    compat_wave3_section = """## Full-register shim ABI and libSystem additions (agent A Wave 3)
+
+| Feature | Status | Notes |
+|---|---|---|
+| `mb_shim_abi_v_t` full-register ABI (x0..x7 + d0..d7 in; x0/x1 + v0..v3 out) | CI-tested | `src/mb_shim_abi.h`; `mb_shim_call()` keeps its x0..x5 signature for legacy callers; `mb_shim_call_fp()`/`mb_shim_lookup_by_abi()` expose the convention |
+| By-value CG/CT symbols (Apple names) | CI-tested (guest) | adapters translate CGRect/CGPoint/CGColorComponents/CGFloat/CFString into agent F's pointer-form core; the legacy pointer-form register shape is still accepted for F's tests (heuristic probe, documented) |
+| libm double functions (31: sin/cos/tan/asin/acos/atan/atan2/sinh/cosh/tanh/sqrt/pow/exp/exp2/expm1/log/log2/log10/log1p/cbrt/hypot/fabs/floor/ceil/round/fmod/fmin/fmax/copysign/ldexp/modf) | CI-tested (guest) | `MB_SHIM_ABI_FP` (d0/d0-d1 in, v0 out); `modf` writes its integer out pointer through x0 |
+| os_log family (`_os_log`, `_os_log_create`, `_os_log_with_type`, `_os_log_impl`, `_os_log_error_impl`, `_os_log_default`) | CI-tested (guest + stderr assertion) | `mb-oslog: subsystem: category: type: message` on stderr; stack-slot varargs at the caller SP; `%@`/`%{public}@` as a C string; `_os_log_impl` prints the format only; `MB_OSLOG=0` silences; no syslog |
+| Platform version probes (`___isPlatformVersionAtLeast`, `___isOSVersionAtLeast`) | CI-tested (guest) | default current version 14.0.0; `MB_MACOS_VERSION`/`MB_PLATFORM_VERSION` override (untested) |
+| `clock_gettime_nsec_np`, `getpagesize`, `uname`, `dlopen`/`dlsym`/`dlclose` | CI-tested (guest) | `clock_gettime_nsec_np` maps the Darwin clock ids; `uname` fills the Darwin 5x256 `utsname`; `dlopen`/`dlsym`/`dlclose` wrap agent B's `mb_dyld_*`; `getpagesize` returns the host page size (4 KiB, not Apple's 16 KiB) |
+| `strlcpy`, `strlcat`, `strnlen`, `strspn`, `strcspn`, `strpbrk`, `memmem`, `bcmp` | CI-tested (guest) | BSD/glibc-missing string helpers as INT shims |
+| `sysctl`/`sysctlbyname`, `fcntl`/`ioctl`/`poll`, signals, `posix_spawn`, `_os_unfair_lock_*`, float libm, `dlerror` | missing | explicit gaps (`SHIM_GAP_AUDIT.md`) |
+| By-value probe limitation | limited | an Apple by-value caller whose unspecified x1/x2 happens to be a readable guest pointer to a plausible struct is treated as the pointer form; the `_CTLineDraw` context registry is deterministic |
+
+`src/shims.c` stays the source of truth for guest bind resolution:
+agent B's replacement libSystem dylib re-exports the same shim names and
+does not define duplicate symbols; XPC symbols remain agent I's and
+libdispatch symbols agent E's.
+"""
+    changelog_wave3 = """- full-register shim ABI (agent A Wave 3): `src/mb_shim_abi.h`
+  publishes `mb_shim_abi_v_t`/`mb_shim_abi_kind_t` (x0..x7 and d0..d7 in;
+  x0/x1 and v0..v3 out); `mb_shim_call()` keeps its x0..x5 signature and
+  routes through `mb_shim_call_fp()` inside the agent G unwind window,
+  with `mb_shim_abi_prepare()`/`mb_shim_abi_finish()` in `src/arm64.c`.
+  Apple by-value CG/CT symbols translate into agent F's pointer-form
+  core (dual-form probe keeps F's tests passing).  Added os_log family
+  (`mb-oslog: ...` on stderr, stack-slot formatter, `MB_OSLOG=0`
+  silences), `___isPlatformVersionAtLeast`/`___isOSVersionAtLeast`
+  (14.0.0 default), `clock_gettime_nsec_np`, `getpagesize`, `uname`,
+  `strlcpy/strlcat/strnlen/strspn/strcspn/strpbrk/memmem/bcmp`,
+  `dlopen/dlsym/dlclose` and 31 libm double functions.  Guest tests:
+  `agent-a-shim-fp`, `agent-a-cg-byvalue`, `agent-a-ct-byvalue`,
+  `agent-a-oslog`, `agent-a-platform`, `agent-a-libsystem-audit`.
+"""
+    add_doc_section(
+        p("ARCHITECTURE.md"),
+        "## Full-register shim ABI, by-value CG/CT and os_log (agent A Wave 3)",
+        arch_wave3_section,
+        "ARCHITECTURE.md agent A Wave 3 section",
+    )
+    add_doc_section(
+        p("COMPATIBILITY.md"),
+        "## Full-register shim ABI and libSystem additions (agent A Wave 3)",
+        compat_wave3_section,
+        "COMPATIBILITY.md agent A Wave 3 section",
+    )
+    add_doc_section(
+        p("CHANGELOG.md"),
+        "- full-register shim ABI (agent A Wave 3)",
+        changelog_wave3,
+        "CHANGELOG.md agent A Wave 3 entry",
+        before="## 0.3.5 (in development)\n",
     )
 
     print("registration check passed (dry run)" if CHECK

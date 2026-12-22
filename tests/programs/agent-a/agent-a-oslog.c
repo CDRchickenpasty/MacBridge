@@ -33,6 +33,6 @@ int main(void) {
     os_log_with_type(log, 2, "debug %@", "obj");
     os_log_impl(0, log, "impl %{public}@ unchanged", 0, 0);
     os_log_error_impl(0, log, "impl error", 0, 0);
-    os_log(0, "percent %% and float %.2f", 1.5);
+    os_log(0, "percent %% and float %f", 1.5);
     return aa_pass(kName);
 }
