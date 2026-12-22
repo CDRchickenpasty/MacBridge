@@ -104,14 +104,26 @@ jobs:
             | tee stack-chk-nm.log
           grep -q '___stack_chk_guard' stack-chk-nm.log
           grep -q '___stack_chk_fail' stack-chk-nm.log
+          set +e
           ./build/mb-loader tests/fixtures/clang/agent-a-stack-chk-O2 \
             > stack-chk-interp.log 2>&1
-          grep -qx 'OK agent-a-stack-chk' stack-chk-interp.log
+          interp_rc=$?
           env -u MB_NO_JIT MB_JIT=1 ./build/mb-loader \
             tests/fixtures/clang/agent-a-stack-chk-O2 \
             > stack-chk-jit.log 2>&1
+          jit_rc=$?
+          set -e
+          echo "interpreter rc=$interp_rc"
+          cat stack-chk-interp.log
+          echo "JIT rc=$jit_rc"
+          cat stack-chk-jit.log
+          OD="$(command -v llvm-objdump || ls /usr/bin/llvm-objdump-* | head -1)"
+          "$OD" --macho --disassemble tests/fixtures/clang/agent-a-stack-chk-O2 \
+            | sed -n '1,160p' | tee stack-chk-disasm.log
+          test "$interp_rc" -eq 0
+          grep -qx 'OK agent-a-stack-chk' stack-chk-interp.log
+          test "$jit_rc" -eq 0
           grep -qx 'OK agent-a-stack-chk' stack-chk-jit.log
-          cat stack-chk-interp.log stack-chk-jit.log
 
       - name: Build ObjC bundles and start Xvfb for the full suite
         run: |
