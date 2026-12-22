@@ -40,16 +40,76 @@ jobs:
           bash tests/programs/agent-d/build-objc-tests.sh > /tmp/raw-ot.log 2>&1
           bash tests/run.sh > /tmp/raw-run.log 2>&1; rr=$?
           kill $X98 2>/dev/null || true
+          raw_sum=$(grep '^Passed:' /tmp/raw-run.log | tail -1)
+          raw_jit=$(grep -c '^PASS: JIT differential' /tmp/raw-run.log)
+          raw_nib_out=$(timeout 5 env MB_JIT=0 /tmp/raw/build/mb-loader \
+                          /tmp/raw/tests/fixtures/agent-d/objc/agent-d-nib 2>&1); raw_nib_rc=$?
+          raw_appnib_out=$(timeout 5 env -u MB_NO_JIT MB_JIT=1 \
+                          /tmp/raw/build/mb-loader \
+                          /tmp/raw/tests/fixtures/agent-d/objc/agent-d-app-with-nib 2>&1); raw_appnib_rc=$?
           {
             echo "RAW gccW=$r1 clangW=$r2 RUN=$rr"
-            echo "--- raw make clang tail ---"; tail -15 /tmp/rm2.log
-            echo "--- raw make gcc tail ---"; tail -8 /tmp/rm1.log
-            echo "--- raw run tail ---"; tail -25 /tmp/raw-run.log
+            echo "RAW summary: $raw_sum PASS_JIT=$raw_jit"
+            echo "RAW nib rc=$raw_nib_rc: $raw_nib_out"
+            echo "RAW appnib rc=$raw_appnib_rc: $raw_appnib_out"
+            echo "--- raw make clang tail ---"; tail -10 /tmp/rm2.log
             echo "--- raw FAIL lines ---"; grep -n "^FAIL:" /tmp/raw-run.log | tail -15
-            echo "--- raw JIT differential count ---"; grep -c "JIT differential" /tmp/raw-run.log
-            echo "--- raw nib lines ---"; grep -n "agent-d-nib" /tmp/raw-run.log | tail -8
           } > /tmp/raw-report.txt
           cat /tmp/raw-report.txt
+          [[ $r1 == 0 && $r2 == 0 && $rr == 0 ]] || exit 1
+          [[ "$raw_sum" == *"Passed: 302  Failed: 0  Skipped: 0"* ]] || exit 1
+          [[ $raw_jit == 107 ]] || exit 1
+          [[ $raw_nib_rc == 0 && "$raw_nib_out" == *"OK agent-d-nib (H attributed: NSKeyedUnarchiver absent)"* ]] || exit 1
+          [[ $raw_appnib_rc == 0 && "$raw_appnib_out" == *"OK agent-d-app-with-nib (H attributed: NSKeyedUnarchiver absent)"* ]] || exit 1
+      - name: D registered tree build and tests (no H Wave 3 files)
+        run: |
+          set -uo pipefail
+          set +e
+          rm -rf /tmp/donly && mkdir -p /tmp/donly
+          git archive HEAD | tar -x -C /tmp/donly
+          cd /tmp/donly
+          python3 tests/programs/agent-d/apply_registration.py --check . > /tmp/donly-check.log 2>&1; dc=$?
+          python3 tests/programs/agent-d/apply_registration.py . > /tmp/donly-apply.log 2>&1; da=$?
+          python3 tests/programs/agent-d/apply_registration.py --check . > /tmp/donly-check2.log 2>&1; dc2=$?
+          python3 tests/programs/agent-d/apply_registration.py . > /tmp/donly-apply2.log 2>&1; da2=$?
+          make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter" > /tmp/donly-make.log 2>&1; dm=$?
+          bash tests/programs/agent-d/build-test-app.sh > /tmp/donly-ta.log 2>&1
+          bash tests/programs/agent-d/build-objc-app.sh > /tmp/donly-oa.log 2>&1
+          bash tests/programs/agent-d/build-objc-tests.sh > /tmp/donly-ot.log 2>&1; dot=$?
+          Xvfb :96 -screen 0 1024x768x24 -nolisten tcp > /tmp/xvfb96.log 2>&1 &
+          X96=$!
+          export DISPLAY=:96
+          export MB_APPKIT_TESTS=1
+          for i in $(seq 1 50); do
+            xdpyinfo -display :96 >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          bash tests/run.sh > /tmp/donly-run.log 2>&1; dr=$?
+          kill $X96 2>/dev/null || true
+          d_sum=$(grep '^Passed:' /tmp/donly-run.log | tail -1)
+          d_jit=$(grep -c '^PASS: JIT differential' /tmp/donly-run.log)
+          d_nib_out=$(timeout 5 env MB_JIT=0 /tmp/donly/build/mb-loader \
+                          /tmp/donly/tests/fixtures/agent-d/objc/agent-d-nib 2>&1); d_nib_rc=$?
+          d_appnib_out=$(timeout 5 env -u MB_NO_JIT MB_JIT=1 \
+                          /tmp/donly/build/mb-loader \
+                          /tmp/donly/tests/fixtures/agent-d/objc/agent-d-app-with-nib 2>&1); d_appnib_rc=$?
+          {
+            echo "DONLY check=$dc apply=$da check2=$dc2 apply2=$da2 make=$dm objctests=$dot RUN=$dr"
+            echo "DONLY summary: $d_sum PASS_JIT=$d_jit"
+            echo "DONLY nib rc=$d_nib_rc: $d_nib_out"
+            echo "DONLY appnib rc=$d_appnib_rc: $d_appnib_out"
+            echo "--- donly apply2 tail ---"; tail -4 /tmp/donly-apply2.log
+            echo "--- donly check2 already-applied count ---"; grep -c 'already applied' /tmp/donly-check2.log
+            echo "--- donly FAIL lines ---"; grep -n "^FAIL:" /tmp/donly-run.log | tail -15
+          } > /tmp/donly-report.txt
+          cat /tmp/donly-report.txt
+          [[ $dc == 0 && $da == 0 && $dc2 == 0 && $da2 == 0 && $dm == 0 && $dot == 0 && $dr == 0 ]] || exit 1
+          if grep -q '^patched ' /tmp/donly-apply2.log; then exit 1; fi
+          if grep -q 'would patch' /tmp/donly-check2.log; then exit 1; fi
+          [[ "$d_sum" == *"Passed: 319  Failed: 0  Skipped: 0"* ]] || exit 1
+          [[ $d_jit == 115 ]] || exit 1
+          [[ $d_nib_rc == 0 && "$d_nib_out" == *"OK agent-d-nib (H attributed: NSKeyedUnarchiver absent)"* ]] || exit 1
+          [[ $d_appnib_rc == 0 && "$d_appnib_out" == *"OK agent-d-app-with-nib (H attributed: NSKeyedUnarchiver absent)"* ]] || exit 1
       - name: H PR 32 + D scratch tree build and tests
         run: |
           set -uo pipefail
@@ -105,6 +165,11 @@ jobs:
                       MB_D_NIB_FIXTURE="$NIBDIR/DNibFixture.nib" \
                       MB_BUNDLE_PATH="$NIBB" "$BIN" \
                       /tmp/tree/tests/fixtures/agent-d/objc/agent-d-app-with-nib 2>&1); rc_appnib=$?
+          hd_sum=$(grep '^Passed:' /tmp/run.log | tail -1)
+          hd_jit=$(grep -c '^PASS: JIT differential' /tmp/run.log)
+          hd_nib=$(grep -c '^PASS: agent-d-nib interpreter\|^PASS: agent-d-app-with-nib interpreter' /tmp/run.log)
+          h_sum=$(grep '^agent-h:' /tmp/tree/build/agent-h.log 2>/dev/null | tail -1)
+          h_res=$(grep -c '^RESULT .* PASS' /tmp/tree/build/agent-h.log 2>/dev/null)
           kill $XPID 2>/dev/null || true
           {
             echo "FETCH=$r_fetch H_FILES_PATCHED=$(echo "$PATHS" | wc -l)"
@@ -112,22 +177,68 @@ jobs:
             echo "HAPPLY check1=$rc_hc0 apply=$rc_ha check2=$rc_hc1 apply2=$rc_ha2"
             echo "DAPPLY check1=$rc_dc0 apply=$rc_da check2=$rc_dc1 apply2=$rc_da2"
             echo "BUILD gcc=$rc_mg clang=$rc_mc TestApp=$rc_ta ObjCApp=$rc_oa ObjCTests=$rc_ot RUN=$rc_run"
-            echo "--- h apply2 tail ---"; tail -8 /tmp/h-apply2.log
-            echo "--- h check2 ---"; cat /tmp/h-check2.log
-            echo "--- d apply ---"; cat /tmp/d-apply.log
-            echo "--- d apply2 tail ---"; tail -8 /tmp/d-apply2.log
-            echo "--- d check2 ---"; cat /tmp/d-check2.log
-            echo "--- gcc make tail ---"; tail -25 /tmp/mg.log
-            echo "--- clang make tail ---"; tail -25 /tmp/mc.log
-            echo "--- objc tests tail ---"; tail -8 /tmp/ot.log
+            echo "HD summary: $hd_sum PASS_JIT=$hd_jit nib_pass=$hd_nib"
+            echo "HD agent H: $h_sum RESULT_PASS=$h_res"
+            echo "--- h apply2 tail ---"; tail -4 /tmp/h-apply2.log
+            echo "--- h check2 would-patch count ---"; grep -c 'would patch' /tmp/h-check2.log
+            echo "--- d apply ---"; tail -12 /tmp/d-apply.log
+            echo "--- d apply2 tail ---"; tail -4 /tmp/d-apply2.log
+            echo "--- gcc make tail ---"; tail -6 /tmp/mg.log
+            echo "--- clang make tail ---"; tail -6 /tmp/mc.log
             echo "--- run FAIL lines ---"; grep -n "^FAIL:" /tmp/run.log | tail -30
-            echo "--- run summary ---"; grep -n "^Passed:" /tmp/run.log | tail -5
-            echo "--- JIT differential count ---"; grep -c "JIT differential" /tmp/run.log
-            echo "--- agent H results ---"; grep '^RESULT ' /tmp/agent-h.log 2>/dev/null || true
-            echo "--- agent H summary ---"; grep '^agent-h:' /tmp/agent-h.log 2>/dev/null || true
+            echo "--- agent H results ---"; grep '^RESULT ' /tmp/tree/build/agent-h.log 2>/dev/null || true
             echo "--- nib lines ---"; grep -n "agent-d-nib\|agent-d-app-with-nib\|generate agent-d nib fixture" /tmp/run.log | tail -20
             echo "--- direct agent-d-nib rc=$rc_nib ---"; echo "$out_nib"
             echo "--- direct agent-d-app-with-nib rc=$rc_appnib ---"; echo "$out_appnib"
-            echo "--- run tail ---"; tail -15 /tmp/run.log
           } > /tmp/hd-report.txt 2>&1
           cat /tmp/hd-report.txt
+          [[ $r_fetch == 0 && $rc_pyc == 0 ]] || exit 1
+          [[ $rc_ha == 0 && $rc_ha2 == 0 && $rc_hc1 == 0 ]] || exit 1
+          [[ $rc_da == 0 && $rc_da2 == 0 && $rc_dc1 == 0 ]] || exit 1
+          if grep -q '^patched ' /tmp/h-apply2.log /tmp/d-apply2.log; then exit 1; fi
+          if grep -q 'would patch' /tmp/h-check2.log /tmp/d-check2.log; then exit 1; fi
+          [[ $rc_mg == 0 && $rc_mc == 0 && $rc_ta == 0 && $rc_oa == 0 && $rc_ot == 0 && $rc_run == 0 ]] || exit 1
+          [[ "$hd_sum" == *"Passed: 344  Failed: 0  Skipped: 0"* ]] || exit 1
+          [[ $hd_jit == 127 && $hd_nib -ge 2 && $h_res == 20 ]] || exit 1
+          [[ "$h_sum" == *"Failed: 0"* ]] || exit 1
+          [[ $rc_nib == 0 && "$out_nib" == *"OK agent-d-nib"* ]] || exit 1
+          [[ $rc_appnib == 0 && "$out_appnib" == *"OK agent-d-app-with-nib"* ]] || exit 1
+      - name: Sanitize nib loader on H+D tree
+        run: |
+          set -uo pipefail
+          set +e
+          rm -rf /tmp/san && cp -r /tmp/tree /tmp/san
+          cd /tmp/san
+          make clean >/dev/null 2>&1
+          make CFLAGS="-std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefined -fno-omit-frame-pointer" \
+               LDFLAGS="-fsanitize=address,undefined" > /tmp/san-make.log 2>&1; rc_sm=$?
+          Xvfb :97 -screen 0 1024x768x24 -nolisten tcp > /tmp/xvfb97.log 2>&1 &
+          X97=$!
+          export DISPLAY=:97
+          for i in $(seq 1 50); do
+            xdpyinfo -display :97 >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          BIN=/tmp/san/build/mb-loader
+          NIBDIR=/tmp/san/build/agent-d/NibFixture.bundle/Contents/Resources
+          NIBB=/tmp/san/build/agent-d/NibFixture.bundle
+          out_nib=$(timeout 10 env ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 \
+                      UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 MB_JIT=0 \
+                      MB_D_NIB_FIXTURE="$NIBDIR/DNibFixture.nib" \
+                      MB_BUNDLE_PATH="$NIBB" "$BIN" \
+                      /tmp/san/tests/fixtures/agent-d/objc/agent-d-nib 2>&1); rc_nib=$?
+          out_app=$(timeout 10 env ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 \
+                      UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 MB_JIT=0 \
+                      MB_D_NIB_FIXTURE="$NIBDIR/DNibFixture.nib" \
+                      MB_BUNDLE_PATH="$NIBB" "$BIN" \
+                      /tmp/san/tests/fixtures/agent-d/objc/agent-d-app-with-nib 2>&1); rc_app=$?
+          kill $X97 2>/dev/null || true
+          {
+            echo "SAN make=$rc_sm nib=$rc_nib appnib=$rc_app"
+            echo "--- san make tail ---"; tail -8 /tmp/san-make.log
+            echo "--- san agent-d-nib ---"; echo "$out_nib"
+            echo "--- san agent-d-app-with-nib ---"; echo "$out_app"
+          } > /tmp/san-report.txt 2>&1
+          cat /tmp/san-report.txt
+          [[ $rc_sm == 0 && $rc_nib == 0 && $rc_app == 0 ]] || exit 1
+          [[ "$out_nib" == *"OK agent-d-nib"* && "$out_app" == *"OK agent-d-app-with-nib"* ]] || exit 1

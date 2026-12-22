@@ -20,8 +20,7 @@ int main(void) {
             mb_puts("OK agent-d-nib (H attributed: NSKeyedUnarchiver absent)\n");
         } else {
             const char *path = getenv("MB_D_NIB_FIXTURE");
-            NSArray *result = (path && path[0])
-                ? mb_nib_load_path(path, nil) : nil;
+            NSArray *result = mb_nib_load_path(path, nil);
             if (result && nib_expect_graph(result, "agent-d-nib")) {
                 mb_puts("OK agent-d-nib\n");
             } else {
