@@ -186,6 +186,20 @@ else
   APPLE_GUEST=1
 fi
 
+# Wave 4: synthetic guest fixture linked against the CoreServices shell.
+compile_obj apple-shells.c "$OUT/apple-shells.o" || exit 1
+if link_exe "$OUT/apple-shells" 0x100000000 "$OUT/apple-shells.o" \
+     -L "$OUT" -L "$OUT/replacements" -lCoreServices; then
+  ok "build agent-b-apple-shells (synthetic ld64.lld fixture)"
+  APPLE_SHELLS=1
+else
+  echo "note: ld64.lld could not link against the CoreServices shell re-export; trying dynamic_lookup"
+  link_exe "$OUT/apple-shells" 0x100000000 "$OUT/apple-shells.o" \
+    -undefined dynamic_lookup -L "$OUT" -L "$OUT/replacements" -lCoreServices || exit 1
+  ok "build agent-b-apple-shells (synthetic ld64.lld dynamic_lookup fixture)"
+  APPLE_SHELLS=1
+fi
+
 # ---- host unit test (dlopen/dlsym/dlclose + ObjC section readout)
 gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -I "$ROOT/src" \
     -o "$OUT/host-test" "$HERE/host-test.c" "$ROOT/src/macho.c" \
@@ -235,6 +249,52 @@ if [[ ${APPLE_GUEST:-0} == 1 ]]; then
     "OK agent-b-apple-objc" "$OUT/apple-objc"
 fi
 
+if [[ ${APPLE_SHELLS:-0} == 1 ]]; then
+  out0=$(env -u MB_JIT -u MB_NO_JIT "$BIN" "$OUT/apple-shells" 2>&1); rc0=$?
+  out1=$(env -u MB_NO_JIT MB_JIT=1 "$BIN" "$OUT/apple-shells" 2>&1); rc1=$?
+  COMPARISONS=$((COMPARISONS+1))
+  if [[ $rc0 == 127 && $rc1 == 127 && "$out0" == "$out1" &&
+        $out0 == *"MacBridge: framework shell CoreServices: _UTTypeCreatePreferredIdentifierForTag not implemented"* ]]; then
+    ok "JIT differential agent-b-apple-shells call-time not-implemented == interpreter (rc=127, CoreServices symbol)"
+  else
+    bad "agent-b-apple-shells: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
+  fi
+fi
+
+# ---- Wave 4 DB4.2 A: owner-provided real Apple fixture(s).
+# MB_APPLE_FIXTURE overrides; otherwise search the documented fixture paths.
+real_fixtures=()
+if [[ -n ${MB_APPLE_FIXTURE:-} ]]; then
+  real_fixtures+=("$MB_APPLE_FIXTURE")
+else
+  [[ -e "$ROOT/tests/fixtures/apple/hello-apple" ]] && \
+    real_fixtures+=("$ROOT/tests/fixtures/apple/hello-apple")
+  [[ -e "$ROOT/tests/fixtures/apple/SampleAppleApp.app" ]] && \
+    real_fixtures+=("$ROOT/tests/fixtures/apple/SampleAppleApp.app")
+fi
+if (( ${#real_fixtures[@]} == 0 )); then
+  echo "SKIP: real Apple fixture (MB_APPLE_FIXTURE unset and tests/fixtures/apple not present; synthetic clang/ld64.lld + hand-crafted fixtures only)"
+else
+  for rf in "${real_fixtures[@]}"; do
+    if bash "$HERE/run-apple-fixture.sh" "$rf" >"$OUT/apple-fixture.log" 2>&1; then
+      grep -E '^(info|PASS):' "$OUT/apple-fixture.log" || true
+      COMPARISONS=$((COMPARISONS+1))
+      ok "JIT differential real Apple fixture $(basename "$rf") == interpreter (rc=0, provenance checked)"
+    else
+      cat "$OUT/apple-fixture.log"
+      bad "real Apple fixture failed: $(basename "$rf")"
+    fi
+  done
+fi
+
+# MB_APPLE_DYLIB_FIXTURE provenance is checked here; host-test loads it.
+if [[ -n ${MB_APPLE_DYLIB_FIXTURE:-} ]]; then
+  if ! bash "$HERE/check-apple-fixture.sh" "$MB_APPLE_DYLIB_FIXTURE" dylib; then
+    export MB_APPLE_DYLIB_FIXTURE=""
+    bad "real Apple dylib fixture provenance"
+  fi
+fi
+
 # ---- synthetic missing Apple framework: explicit quoted not-provided error
 out0=$(env -u MB_JIT -u MB_NO_JIT "$BIN" "$OUT/apple-missing-main" 2>&1); rc0=$?
 out1=$(env -u MB_NO_JIT MB_JIT=1 "$BIN" "$OUT/apple-missing-main" 2>&1); rc1=$?
@@ -269,6 +329,7 @@ host_out=$("$OUT/host-test" "${host_args[@]}" 2>&1); host_rc=$?
 if [[ $host_rc == 0 && $host_out == *"0 failed"* && $host_out != *"FAIL:"* ]]; then
   ok "host-test: dlopen/dlsym/dlclose + ObjC sections"
   echo "$host_out" | tail -n 1
+  echo "$host_out" | grep '^SKIP: ' || true
   if [[ -f "$HERE/gen-chained-fixtures.py" ]]; then
     echo "$host_out" | grep '^PASS: ' || true
   fi

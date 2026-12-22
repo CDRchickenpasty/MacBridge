@@ -127,6 +127,43 @@ static void *dyld_node_base(mb_dyld_node_t *node) {
     return (void *)(uintptr_t)node->base;
 }
 
+/* Wave 4 framework shell lookup: a shell dylib exports its whitelist through
+ * the usual libSystem.B re-export trie, and carries a __TEXT,__mb_shell table
+ * mapping each symbol name to a guest not-implemented stub offset. Called
+ * only when lookup_shim found nothing, so no A shim table entry is shadowed.
+ * Table: 16-byte header {"MBS1", version=1, count, names_off}; then count
+ * 8-byte {name_off, stub_off} entries (offsets relative to the section). */
+static void *dyld_shell_stub_lookup(mb_dyld_node_t *node, const char *name) {
+    if (!node || !node->img || !name || !name[0]) return NULL;
+    mb_dyld_section_t *sec = dyld_lc_find_section_any(&node->lc, "__mb_shell");
+    if (!sec || sec->size < 16) return NULL;
+    const mb_image_t *img = node->img;
+    if ((uint64_t)img->slice_off + sec->offset > img->size ||
+        sec->size > img->size - ((uint64_t)img->slice_off + sec->offset))
+        return NULL;
+    const uint8_t *tab = img->buf + img->slice_off + sec->offset;
+    if (memcmp(tab, "MBS1", 4) != 0) return NULL;
+    uint32_t version = rd32(tab + 4);
+    uint32_t count = rd32(tab + 8);
+    uint32_t names_off = rd32(tab + 12);
+    if (version != 1 || names_off > sec->size) return NULL;
+    if (count > (sec->size - 16) / 8) return NULL;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint8_t *e = tab + 16 + (size_t)i * 8;
+        uint32_t name_off = rd32(e);
+        uint32_t stub_off = rd32(e + 4);
+        if (name_off >= sec->size || names_off + name_off >= sec->size)
+            return NULL;
+        const char *cand = (const char *)(tab + names_off + name_off);
+        size_t left = sec->size - (names_off + name_off);
+        size_t n = strnlen(cand, left);
+        if (n == left) return NULL;
+        if (strcmp(cand, name) == 0)
+            return (void *)((uintptr_t)node->base + stub_off);
+    }
+    return NULL;
+}
+
 static int dyld_node_lookup_export(dyld_env_t *env, mb_dyld_node_t *node,
                                    const char *name, int depth,
                                    void **addr_inout, int *weak_def_out);
@@ -173,6 +210,15 @@ static int dyld_reexport_lookup(dyld_env_t *env, mb_dyld_node_t *node,
         if (env && env->ctx && env->ctx->lookup_shim) {
             void *p = env->ctx->lookup_shim(name);
             if (p) { *addr_inout = p; if (weak_def_out) *weak_def_out = 0; return 1; }
+        }
+        /* Wave 4: framework shell whitelist symbols re-export to libSystem.B
+         * as before; when the host shim table has no implementation, resolve
+         * to the shell's guest not-implemented stub. */
+        void *shell = dyld_shell_stub_lookup(node, name);
+        if (shell) {
+            if (addr_inout) *addr_inout = shell;
+            if (weak_def_out) *weak_def_out = 0;
+            return 1;
         }
         return 0;
     }

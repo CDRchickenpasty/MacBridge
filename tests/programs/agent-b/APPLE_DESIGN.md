@@ -134,3 +134,77 @@ implementations, and a flat lookup checks shims before images.
 - C Wave 3's new class_addMethod/swizzle/sync/KVO/KVC symbols are included
   automatically only if they are present in C's `S(...)` lookup table on the
   merged base; this branch is off `054dec2` and does not edit C's files.
+
+## Wave 4 — real Apple fixture contract and framework shells (DB4.1–DB4.4 A)
+
+Owner signoff: DB4.1 A (framework shells load; call-time explicit
+not-implemented diagnostic + exit 127), DB4.2 A (real fixture env contract),
+DB4.3 A (structured explicit error for arm64e chained formats 7/9/12),
+DB4.4 A (all eight framework shells).
+
+### Framework shells
+
+`src/replacements/gen_replacements.py` emits thin ARM64 MH_DYLIB shells for
+CoreServices, IOKit, QuartzCore, Metal, CoreAnimation, AVFoundation, CoreData
+and WebKit. Install names: `/System/Library/Frameworks/<F>.framework/Versions/
+{A,C}/<F>` and `/System/Library/Frameworks/<F>.framework/<F>` map to the
+replacement file. Each shell has:
+
+- the Apple install name (`LC_ID_DYLIB`) and a libSystem.B re-export trie as
+  before (so no duplicate host shim definitions are shadowed);
+- a curated common-entry whitelist (functions and ObjC class symbols) written
+  to `build/replacements/shells.txt`; every whitelisted symbol re-exports to
+  libSystem.B and, when `lookup_shim` has no host implementation, resolves
+  through the shell's `__TEXT,__mb_shell` table to a guest ARM64 stub;
+- a stub that writes `MacBridge: framework shell <Framework>: <symbol> not
+  implemented` to stderr and exits 127 (DB4.1 A). Whitelisted ObjC class
+  symbols resolve to the same stub address; calling them as C functions gives
+  the diagnostic, while using the value as a real class object is a known gap;
+- `Security` stays the Wave 3 empty replacement (no Security API claimed).
+
+Whitelists cover common entries only. Symbols not listed remain unresolved
+(link/load error), not silent; no CoreServices/IOKit/QuartzCore/Metal/
+CoreAnimation/AVFoundation/CoreData/WebKit API is claimed implemented.
+`MB_DYLD_MAP` overrides remain documented via the install-name table.
+
+### Chained fixups formats 7/9/12 (DB4.3 A)
+
+`dyld_apply_chained_fixups` checks `starts_in_segment` size/page bounds
+before reporting unsupported formats, then emits a structured quoted error:
+`"<path>": LC_DYLD_CHAINED_FIXUPS pointer format 9
+(DYLD_CHAINED_PTR_ARM64E_USERLAND) is arm64e and not supported (arm64e
+execution is out of scope)`. Truncated headers/starts payloads produce
+structured errors and do not crash.
+
+### Real Apple fixture contract (DB4.2 A)
+
+- Place owner-built fixtures under `tests/fixtures/apple/` (committed by the
+  fixtures-only PR; do not edit the binaries):
+  `hello-apple` (CLI, links Foundation/CoreFoundation/libobjc.A/libSystem.B)
+  and `SampleAppleApp.app` (bundle, adds AppKit, binary Info.plist).
+- Default discovery in `tests/programs/agent-b/run-agent-b.sh`: when
+  `MB_APPLE_FIXTURE` is unset it runs any present
+  `tests/fixtures/apple/hello-apple` and `SampleAppleApp.app`. Set
+  `MB_APPLE_FIXTURE=<path>` to run one explicit executable or `.app`.
+  `MB_APPLE_FIXTURE_EXPECT=<substring>` is optional. `.app` runs under
+  Xvfb with `MB_APPKIT_AUTOTERMINATE_MS` (default 2000) and a 20 s timeout.
+- Success: interpreter rc 0 and JIT rc 0, identical combined stdout/stderr,
+  and the optional expected substring present. Any failure records rc and
+  output; never claim success without running the real fixture.
+- When no real fixture is present, the suite prints
+  `SKIP: real Apple fixture (MB_APPLE_FIXTURE unset ...)`; synthetic
+  clang/ld64.lld and hand-crafted fixtures remain the default.
+- `MB_APPLE_DYLIB_FIXTURE=<path>` (plus optional
+  `MB_APPLE_DYLIB_SYMBOL=<mangled symbol>`) loads a real Apple-built dylib
+  through the dyld graph and checks `mb_dyld_lookup`/`mb_dyld_dlsym` on the
+  real export trie/re-export; unset prints a SKIP with attribution.
+- Provenance helper `tests/programs/agent-b/check-apple-fixture.sh` runs
+  `file`, `lipo -archs` and `otool -L` when available (rejects fat/wrong-arch,
+  Swift, `@rpath`/`@loader_path`/`@executable_path`, third-party paths;
+  warns when a tool is missing) and parses the Mach-O header directly for
+  thin ARM64. Structural/tool checks are best effort and do not prove Apple
+  compiler identity.
+- Runner helper: `tests/programs/agent-b/run-apple-fixture.sh <path>`.
+  Manual dispatch: `MB_APPLE_FIXTURE=tests/fixtures/apple/hello-apple bash
+  tests/programs/agent-b/run-agent-b.sh` from the repo root; CI uses the
+  existing `workflow_dispatch` trigger and default discovery.

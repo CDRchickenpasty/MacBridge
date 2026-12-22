@@ -19,7 +19,12 @@ Whitelists are generated from the owning agents' public sources/tables:
   CoreText        src/ct/ct_font.c g_ct_shims CT_F entries
   Dispatch        src/libdispatch/dispatch.c g_dq_syms DF entries,
                   src/foundation/ns_operation_queue.c NSOperation classes
-  Security        no Security symbols implemented in this wave (empty trie)
+      Security        no Security symbols implemented in this wave (empty trie)
+  Wave 4 shells   CoreServices, IOKit, QuartzCore, Metal, CoreAnimation,
+                  AVFoundation, CoreData, WebKit: common-entry whitelists with
+                  a guest call-time not-implemented stub (prints framework +
+                  symbol, exits 127); re-export trie stays on libSystem.B and
+                  a __TEXT,__mb_shell table maps names to stub offsets.
 
 Usage: python3 src/replacements/gen_replacements.py [--root REPO] <outdir>
 """
@@ -134,6 +139,295 @@ def build_export_trie(names):
 
 def align(x, a):
     return (x + a - 1) & ~(a - 1)
+
+
+# ---------------------------------------------------------------- Wave 4 shells
+
+# DB4.1 A / DB4.4 A: curated common-entry symbols per framework shell. These
+# are not implementation claims: every whitelisted symbol resolves to a guest
+# stub that prints "framework shell <Framework>: <symbol> not implemented" and
+# exits 127. Symbols not listed remain unresolved at load/link time.
+SHELL_FRAMEWORKS = [
+    ("CoreServices", [
+        "_UTTypeCreatePreferredIdentifierForTag",
+        "_UTTypeCopyPreferredTagWithClass",
+        "_UTTypeConformsTo",
+        "_UTTypeCreateAllIdentifiersForTag",
+        "_UTTypeCopyDescription",
+        "_UTTypeCopyDeclaration",
+        "_LSCopyApplicationURLsForURL",
+        "_LSGetApplicationForURL",
+        "_LSCopyDefaultApplicationURLForURL",
+        "_LSRegisterURL",
+        "_MDItemCreate",
+        "_MDItemCreateWithURL",
+        "_MDItemCopyAttribute",
+        "_MDItemCopyAttributes",
+        "_FSEventStreamCreate",
+        "_FSEventStreamStart",
+        "_FSEventStreamStop",
+        "_FSEventStreamInvalidate",
+        "_FSEventStreamRelease",
+        "_FSEventStreamFlushSync",
+        "_FSEventStreamSetDispatchQueue",
+        "_FSEventStreamGetLatestEventId",
+    ]),
+    ("IOKit", [
+        "_IOServiceMatching",
+        "_IOServiceGetMatchingServices",
+        "_IOServiceGetMatchingService",
+        "_IOServiceAddMatchingNotification",
+        "_IOServiceAddInterestNotification",
+        "_IOServiceOpen",
+        "_IOServiceClose",
+        "_IOServiceRequestProbe",
+        "_IOIteratorNext",
+        "_IOIteratorReset",
+        "_IOObjectRelease",
+        "_IOObjectRetain",
+        "_IOObjectGetClass",
+        "_IOObjectCopyClass",
+        "_IOObjectGetRetainCount",
+        "_IORegistryEntryCreateCFProperty",
+        "_IORegistryEntryCreateCFProperties",
+        "_IORegistryEntrySetCFProperty",
+        "_IORegistryEntryGetProperty",
+        "_IORegistryEntryGetChildIterator",
+        "_IORegistryEntryGetParentEntry",
+        "_IORegistryEntryFromPath",
+        "_IORegistryEntryGetPath",
+        "_IOConnectCallMethod",
+        "_IOConnectCallStructMethod",
+        "_IOConnectCallScalarMethod",
+        "_IOConnectCallAsyncMethod",
+        "_IOMainPort",
+        "_IOMasterPort",
+        "_IOKitWaitQuiet",
+    ]),
+    ("QuartzCore", [
+        "_CATransactionBegin", "_CATransactionCommit", "_CATransactionFlush",
+        "_CATransactionLock", "_CATransactionUnlock",
+        "_CATransactionSetDisableActions",
+        "_CATransactionSetAnimationDuration",
+        "_CATransactionSetAnimationTimingFunction",
+        "_CATransactionSetCompletionBlock",
+        "_CATransactionSetValue", "_CATransactionValue",
+        "_CALayerGetTypeID", "_CAAnimationGetTypeID",
+        "_CAKeyframeAnimationGetTypeID", "_CAShapeLayerGetTypeID",
+        "_CAGradientLayerGetTypeID",
+        "_CATransform3DMakeAffineTransform", "_CATransform3DIsIdentity",
+        "_CATransform3DEqualToTransform", "_CATransform3DMakeTranslation",
+        "_CATransform3DMakeScale", "_CATransform3DMakeRotation",
+        "_CAFrameRateRangeMake", "_CAFrameRateRangeIsEqualToRange",
+        "_OBJC_CLASS_$_CALayer", "_OBJC_CLASS_$_CATransaction",
+        "_OBJC_CLASS_$_CAAnimation",
+    ]),
+    ("Metal", [
+        "_MTLCreateSystemDefaultDevice", "_MTLCopyAllDevices",
+        "_MTLCopyAllDevicesWithObserver", "_MTLRemoveDeviceObserver",
+        "_OBJC_CLASS_$_MTLTextureDescriptor",
+        "_OBJC_CLASS_$_MTLRenderPipelineDescriptor",
+        "_OBJC_CLASS_$_MTLCommandQueue",
+        "_OBJC_CLASS_$_MTLCompileOptions",
+        "_OBJC_CLASS_$_MTLDepthStencilDescriptor",
+        "_OBJC_CLASS_$_MTLVertexDescriptor",
+        "_OBJC_CLASS_$_MTLRenderPassDescriptor",
+        "_OBJC_CLASS_$_MTLCommandBuffer",
+        "_OBJC_CLASS_$_MTLBuffer",
+        "_OBJC_CLASS_$_MTLSamplerDescriptor",
+    ]),
+    ("CoreAnimation", [
+        "_CAAnimationGetTypeID", "_CAAnimationGroupGetTypeID",
+        "_CABasicAnimationGetTypeID", "_CAKeyframeAnimationGetTypeID",
+        "_CATransitionGetTypeID", "_CALayerGetTypeID",
+        "_CATransactionBegin", "_CATransactionCommit", "_CATransactionFlush",
+        "_CATransactionSetDisableActions",
+        "_CATransform3DMakeRotation", "_CATransform3DMakeScale",
+        "_CATransform3DMakeTranslation", "_CATransform3DIsIdentity",
+        "_OBJC_CLASS_$_CALayer", "_OBJC_CLASS_$_CAAnimation",
+        "_OBJC_CLASS_$_CATransaction",
+    ]),
+    ("AVFoundation", [
+        "_AVCaptureDeviceRequestAccessForMediaType",
+        "_AVCaptureDeviceAuthorizationStatusForMediaType",
+        "_OBJC_CLASS_$_AVPlayer", "_OBJC_CLASS_$_AVPlayerItem",
+        "_OBJC_CLASS_$_AVAsset", "_OBJC_CLASS_$_AVURLAsset",
+        "_OBJC_CLASS_$_AVAssetExportSession",
+        "_OBJC_CLASS_$_AVCaptureSession", "_OBJC_CLASS_$_AVCaptureDevice",
+        "_OBJC_CLASS_$_AVCaptureDeviceInput",
+        "_OBJC_CLASS_$_AVCaptureVideoPreviewLayer",
+        "_OBJC_CLASS_$_AVAudioSession", "_OBJC_CLASS_$_AVAudioPlayer",
+        "_OBJC_CLASS_$_AVAudioRecorder", "_OBJC_CLASS_$_AVSpeechSynthesizer",
+        "_OBJC_CLASS_$_AVComposition",
+        "_OBJC_CLASS_$_AVMutableComposition",
+    ]),
+    ("CoreData", [
+        "_OBJC_CLASS_$_NSManagedObject",
+        "_OBJC_CLASS_$_NSManagedObjectContext",
+        "_OBJC_CLASS_$_NSManagedObjectModel",
+        "_OBJC_CLASS_$_NSPersistentStoreCoordinator",
+        "_OBJC_CLASS_$_NSEntityDescription",
+        "_OBJC_CLASS_$_NSFetchRequest",
+        "_OBJC_CLASS_$_NSFetchRequestResult",
+        "_OBJC_CLASS_$_NSPersistentContainer",
+        "_OBJC_CLASS_$_NSAttributeDescription",
+        "_OBJC_CLASS_$_NSRelationshipDescription",
+        "_OBJC_CLASS_$_NSExpressionDescription",
+        "_OBJC_CLASS_$_NSBatchInsertRequest",
+        "_OBJC_CLASS_$_NSBatchDeleteRequest",
+        "_OBJC_CLASS_$_NSMigrationManager",
+        "_OBJC_CLASS_$_NSMappingModel",
+    ]),
+    ("WebKit", [
+        "_OBJC_CLASS_$_WKWebView",
+        "_OBJC_CLASS_$_WKWebViewConfiguration",
+        "_OBJC_CLASS_$_WKNavigation",
+        "_OBJC_CLASS_$_WKNavigationAction",
+        "_OBJC_CLASS_$_WKNavigationResponse",
+        "_OBJC_CLASS_$_WKProcessPool",
+        "_OBJC_CLASS_$_WKUserContentController",
+        "_OBJC_CLASS_$_WKUserScript",
+        "_OBJC_CLASS_$_WKWebsiteDataStore",
+        "_OBJC_CLASS_$_WKPreferences",
+        "_OBJC_CLASS_$_WKBackForwardList",
+        "_OBJC_CLASS_$_WKSnapshotConfiguration",
+        "_OBJC_CLASS_$_WKScriptMessage",
+        "_OBJC_CLASS_$_WKFrameInfo",
+        "_OBJC_CLASS_$_WKOpenPanelParameters",
+    ]),
+]
+
+
+def shell_framework_install_name(name):
+    return ("/System/Library/Frameworks/%s.framework/Versions/A/%s"
+            % (name, name))
+
+
+def arm64_movz_x(rd, imm):
+    return 0xD2800000 | ((imm & 0xFFFF) << 5) | (rd & 31)
+
+
+def arm64_movk_x(rd, imm, shift16):
+    return 0xF2800000 | ((shift16 & 3) << 21) | ((imm & 0xFFFF) << 5) | \
+        (rd & 31)
+
+
+def arm64_add_x_imm(rd, rn, imm12):
+    return 0x91000000 | ((imm12 & 0xFFF) << 10) | ((rn & 31) << 5) | (rd & 31)
+
+
+def arm64_adrp(rd, page_delta):
+    imm = page_delta & ((1 << 21) - 1)
+    return 0x90000000 | ((imm & 3) << 29) | (((imm >> 2) & 0x7FFFF) << 5) | \
+        (rd & 31)
+
+
+def shell_stub_code(stub_off, msg_off, msg_len):
+    """Guest ARM64 code: write(message, fd 2), then exit(127)."""
+    delta_pages = (msg_off >> 12) - (stub_off >> 12)
+    insns = [
+        arm64_movz_x(0, 2),                    # x0 = fd 2
+        arm64_adrp(1, delta_pages),            # x1 = &message
+        arm64_add_x_imm(1, 1, msg_off & 0xFFF),
+        arm64_movz_x(2, msg_len),              # x2 = message length
+        arm64_movz_x(16, 4),                   # SYS_write
+        arm64_movk_x(16, 0x200, 1),
+        0xD4001001,                            # svc #0x80
+        arm64_movz_x(0, 127),                  # exit code 127
+        arm64_movz_x(16, 1),                    # SYS_exit
+        arm64_movk_x(16, 0x200, 1),
+        0xD4001001,                            # svc #0x80
+        0x14000000,                            # b . (normally unreachable)
+    ]
+    return b"".join(struct.pack("<I", i) for i in insns)
+
+
+SHELL_STUB_SIZE = 48  # 12 instructions
+
+
+def lo_seg_cmd(name, vmaddr, vmsize, fileoff, filesize, initprot, sections=()):
+    out = bytearray(struct.pack("<II16sQQQQIIII", LC_SEGMENT_64,
+                                72 + len(sections) * 80,
+                                name.encode().ljust(16, b"\0"), vmaddr,
+                                vmsize, fileoff, filesize, 7, initprot,
+                                len(sections), 0))
+    for (sectname, segname, addr, size, offset, alignv, flags, res1, res2,
+         res3) in sections:
+        out += struct.pack("<16s16sQQIIIIIIII",
+                           sectname.encode().ljust(16, b"\0"),
+                           segname.encode().ljust(16, b"\0"), addr, size,
+                           offset, alignv, 0, 0, flags, res1, res2, res3)
+    return bytes(out)
+
+
+def emit_shell_dylib(path, install_name, framework, symbols):
+    """Thin MH_DYLIB shell: re-export trie to libSystem.B + guest stubs."""
+    symbols = normalize(symbols)
+    syms = sorted(symbols)
+    strings = bytearray()
+    msg_offsets = []
+    for sym in syms:
+        msg = ("MacBridge: framework shell %s: %s not implemented\n"
+               % (framework, sym)).encode("utf-8")
+        msg_offsets.append(len(strings))
+        strings += msg
+    code_off = PAGE
+    msg_base = align(code_off + len(syms) * SHELL_STUB_SIZE, 16)
+    code = bytearray()
+    entries = []
+    for i, sym in enumerate(syms):
+        stub_off = code_off + i * SHELL_STUB_SIZE
+        msg_off = msg_base + msg_offsets[i]
+        msg_len = len(("MacBridge: framework shell %s: %s not implemented\n"
+                       % (framework, sym)).encode("utf-8"))
+        code += shell_stub_code(stub_off, msg_off, msg_len)
+        entries.append((sym, stub_off))
+    assert len(code) == len(syms) * SHELL_STUB_SIZE
+    table_off = align(msg_base + len(strings), 8)
+    names = bytearray()
+    name_offsets = {}
+    for sym in syms:
+        name_offsets[sym] = len(names)
+        names += sym.encode("utf-8") + b"\0"
+    names_off = 16 + len(syms) * 8
+    table = bytearray(struct.pack("<4sIII", b"MBS1", 1, len(syms), names_off))
+    for sym, stub_off in entries:
+        table += struct.pack("<II", name_offsets[sym], stub_off)
+    table += names
+    assert len(table) == names_off + len(names)
+    text_end = align(table_off + len(table), PAGE)
+    trie = build_export_trie(syms)
+    # __TEXT section addresses are file offsets because __TEXT vmaddr is 0.
+    text_sections = [
+        ("__text", "__TEXT", code_off, len(code), code_off, 2, 0x80000400,
+         0, 0, 0),
+        ("__mb_shell", "__TEXT", table_off, len(table), table_off, 3, 0, 0, 0,
+         0),
+    ]
+    lcs = [
+        lo_seg_cmd("__TEXT", 0, text_end, 0, text_end, 5, text_sections),
+        lo_seg_cmd("__LINKEDIT", text_end, align(max(len(trie), 1), PAGE),
+                   text_end, len(trie), 1, ()),
+        dylib_cmd(LC_ID_DYLIB, install_name),
+        dylib_cmd(LC_LOAD_DYLIB, "/usr/lib/libSystem.B.dylib"),
+        struct.pack("<IIII", LC_DYLD_EXPORTS_TRIE, 16, text_end, len(trie)),
+        build_version(),
+    ]
+    hdr = struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 6, len(lcs),
+                      sum(len(x) for x in lcs), 0, 0)
+    buf = bytearray(hdr + b"".join(lcs))
+    assert len(buf) <= PAGE, len(buf)
+    buf.extend(b"\0" * (PAGE - len(buf)))
+    text = bytearray(text_end - PAGE)
+    text[code_off - PAGE:code_off - PAGE + len(code)] = code
+    text[msg_base - PAGE:msg_base - PAGE + len(strings)] = strings
+    text[table_off - PAGE:table_off - PAGE + len(table)] = table
+    buf.extend(text)
+    buf.extend(trie)
+    buf.extend(b"\0" * (align(max(len(trie), 1), PAGE) - len(trie)))
+    with open(path, "wb") as f:
+        f.write(buf)
+    return len(trie), len(entries), table_off, text_end
 
 
 def seg_cmd(name, vmaddr, vmsize, fileoff, filesize, initprot):
@@ -292,6 +586,19 @@ def extract(root):
     return libs
 
 
+def extract_shells(root):
+    """Return (filename, install_name, framework, symbols) for DB4 shells."""
+    # Do not shadow a symbol that A's libSystem shim table already owns.
+    shim_names = set(re.findall(
+        r'\bF\("([^"]+)"', read_text(root, "src/shims.c")))
+    out = []
+    for name, syms in SHELL_FRAMEWORKS:
+        selected = set(s for s in syms if s not in shim_names)
+        out.append((name, shell_framework_install_name(name), name,
+                    normalize(selected)))
+    return out
+
+
 def main():
     root = None
     outdir = None
@@ -326,11 +633,33 @@ def main():
             lp = os.path.join(outdir, linkname)
             if not os.path.lexists(lp):
                 os.symlink(filename, lp)
+
+    # Wave 4 framework shells.
+    shell_lines = []
+    for filename, install_name, framework, syms in extract_shells(root):
+        path = os.path.join(outdir, filename)
+        trie_len, count, table_off, text_end = emit_shell_dylib(
+            path, install_name, framework, syms)
+        shell_lines.append((filename, framework, sorted(syms)))
+        manifest.append((filename, install_name, count, trie_len))
+        linkname = "lib" + filename + ".dylib"
+        lp = os.path.join(outdir, linkname)
+        if not os.path.lexists(lp):
+            os.symlink(filename, lp)
+        # shell diagnostics are recorded in shells.txt below
+        del table_off, text_end
+
     with open(os.path.join(outdir, "exports.txt"), "w",
               encoding="utf-8") as f:
         for filename, install_name, nsyms, ntrie in manifest:
             f.write("%s  %s  symbols=%d trie_bytes=%d\n" %
                     (filename, install_name, nsyms, ntrie))
+    with open(os.path.join(outdir, "shells.txt"), "w",
+              encoding="utf-8") as f:
+        f.write("# framework shell common-entry whitelist (DB4.1 A)\n")
+        for filename, framework, syms in shell_lines:
+            for sym in syms:
+                f.write("%s %s %s\n" % (filename, framework, sym))
     for filename, install_name, nsyms, ntrie in manifest:
         print("replacement %-20s %4d symbols %6d-byte trie  install_name=%s" %
               (filename, nsyms, ntrie, install_name))

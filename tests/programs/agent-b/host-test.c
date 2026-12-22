@@ -360,7 +360,17 @@ static void run_chained_and_order_tests(const char *dir) {
     check_chained_error(dir, "chain-zlib-bad",
                         "LC_DYLD_CHAINED_FIXUPS compressed symbol pool zlib inflate failed");
     check_chained_error(dir, "chain-bad-format",
-                        "LC_DYLD_CHAINED_FIXUPS pointer format 9 not supported");
+                        "LC_DYLD_CHAINED_FIXUPS pointer format 8 (DYLD_CHAINED_PTR_64_KERNEL_CACHE) not supported");
+    check_chained_error(dir, "chain-arm64e-7",
+                        "LC_DYLD_CHAINED_FIXUPS pointer format 7 (DYLD_CHAINED_PTR_ARM64E_KERNEL) is arm64e and not supported");
+    check_chained_error(dir, "chain-arm64e-9",
+                        "LC_DYLD_CHAINED_FIXUPS pointer format 9 (DYLD_CHAINED_PTR_ARM64E_USERLAND) is arm64e and not supported");
+    check_chained_error(dir, "chain-arm64e-12",
+                        "LC_DYLD_CHAINED_FIXUPS pointer format 12 (DYLD_CHAINED_PTR_ARM64E_USERLAND24) is arm64e and not supported");
+    check_chained_error(dir, "chain-truncated-head",
+                        "LC_DYLD_CHAINED_FIXUPS header too small");
+    check_chained_error(dir, "chain-truncated-starts",
+                        "LC_DYLD_CHAINED_FIXUPS offsets outside header");
     check_chained_error(dir, "chain-multi-bad",
                         "LC_DYLD_CHAINED_FIXUPS multi-start index 1 out of bounds");
     check_objc_registration_tests(dir);
@@ -630,6 +640,146 @@ static void check_wave3_objc_sections(const char *dir) {
     reset_objc_regs();
 }
 
+/* Wave 4: framework shell load/lookup checks and optional real dylib. */
+static void check_framework_shell_tests(const char *repl_dir) {
+    static const struct {
+        const char *name;
+        const char *apple;
+        const char *symbol;
+    } shells[] = {
+        { "CoreServices",
+          "/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices",
+          "_UTTypeCreatePreferredIdentifierForTag" },
+        { "IOKit",
+          "/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit",
+          "_IOServiceMatching" },
+        { "QuartzCore",
+          "/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore",
+          "_CATransactionBegin" },
+        { "Metal",
+          "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+          "_MTLCreateSystemDefaultDevice" },
+        { "CoreAnimation",
+          "/System/Library/Frameworks/CoreAnimation.framework/Versions/A/CoreAnimation",
+          "_CAAnimationGetTypeID" },
+        { "AVFoundation",
+          "/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation",
+          "_AVCaptureDeviceRequestAccessForMediaType" },
+        { "CoreData",
+          "/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData",
+          "_OBJC_CLASS_$_NSManagedObject" },
+        { "WebKit",
+          "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit",
+          "_OBJC_CLASS_$_WKWebView" },
+    };
+    for (size_t i = 0; i < sizeof(shells) / sizeof(shells[0]); i++) {
+        char what[512], path[4096], lasterr[512] = {0};
+        mb_dyld_install_name_map_t m =
+            mb_dyld_install_name_map(shells[i].apple);
+        snprintf(path, sizeof(path), "%s/%s", repl_dir, shells[i].name);
+        snprintf(what, sizeof(what), "framework shell %s: install-name map",
+                 shells[i].name);
+        check(m.kind == MB_DYLD_MAP_REPLACEMENT && m.name &&
+              strcmp(m.name, path) == 0 && access(path, R_OK) == 0,
+              what);
+        void *h = mb_dyld_dlopen(m.name ? m.name : path);
+        mb_dyld_last_error(lasterr, sizeof(lasterr));
+        snprintf(what, sizeof(what), "framework shell %s: dlopen", shells[i].name);
+        check(h != NULL, what);
+        if (!h) fprintf(stderr, "framework shell %s: %s\n", shells[i].name,
+                        lasterr);
+        if (h) {
+            void *sym = mb_dyld_lookup(h, shells[i].symbol);
+            snprintf(what, sizeof(what),
+                     "framework shell %s: whitelist lookup %s", shells[i].name,
+                     shells[i].symbol);
+            check(sym != NULL, what);
+            snprintf(what, sizeof(what),
+                     "framework shell %s: dlsym whitelist", shells[i].name);
+            check(mb_dyld_dlsym(h, shells[i].symbol) != NULL, what);
+            snprintf(what, sizeof(what),
+                     "framework shell %s: non-whitelist symbol unresolved",
+                     shells[i].name);
+            check(mb_dyld_lookup(h, "_MB_not_in_shell_whitelist") == NULL, what);
+            void *tab = NULL;
+            size_t tabsize = 0;
+            snprintf(what, sizeof(what),
+                     "framework shell %s: __TEXT,__mb_shell table", shells[i].name);
+            check(mb_dyld_get_section(h, "__TEXT", "__mb_shell", &tab,
+                                       &tabsize) == 1 &&
+                  tab != NULL && tabsize >= 16 &&
+                  memcmp(tab, "MBS1", 4) == 0, what);
+        }
+        mb_dyld_reset();
+        reset_objc_regs();
+    }
+    /* Also load one shell through its Apple install name. */
+    void *h = mb_dyld_dlopen(
+        "/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices");
+    check(h != NULL && mb_dyld_lookup(h, "_UTTypeCreatePreferredIdentifierForTag") != NULL,
+          "framework shell CoreServices: dlopen by Apple install name");
+    mb_dyld_reset();
+    reset_objc_regs();
+}
+
+static void *real_dylib_shim(const char *name) {
+    if (!name) return NULL;
+    return (void *)(uintptr_t)0x99990000ULL;
+}
+
+static void check_real_apple_dylib_fixture(const char *fixture_dir) {
+    const char *dylib = getenv("MB_APPLE_DYLIB_FIXTURE");
+    if (!dylib || !dylib[0]) {
+        printf("SKIP: real Apple dylib fixture (MB_APPLE_DYLIB_FIXTURE unset; "
+               "synthetic fixtures only)\n");
+        return;
+    }
+    char path[4096], err[1024] = {0};
+    mb_image_t img;
+    mb_link_ctx_t ctx;
+    memset(&img, 0, sizeof(img));
+    memset(&ctx, 0, sizeof(ctx));
+    snprintf(path, sizeof(path), "%s/apple-objc-main", fixture_dir);
+    reset_objc_regs();
+    int rc = mb_macho_open(path, &img, err, sizeof(err));
+    check(rc == MB_OK, "real Apple dylib fixture: synthetic main open");
+    if (rc == MB_OK) {
+        rc = mb_macho_map(&img, err, sizeof(err));
+        check(rc == MB_OK, "real Apple dylib fixture: synthetic main map");
+        if (rc == MB_OK) {
+            ctx.img = &img;
+            ctx.lookup_shim = real_dylib_shim;
+            rc = mb_link_image(&ctx, err, sizeof(err));
+            check(rc == MB_OK, "real Apple dylib fixture: synthetic main link");
+            if (rc == MB_OK) {
+                void *h = mb_dyld_dlopen(dylib);
+                char lasterr[512] = {0};
+                mb_dyld_last_error(lasterr, sizeof(lasterr));
+                check(h != NULL, "real Apple dylib fixture: dlopen");
+                if (!h) fprintf(stderr, "real Apple dylib fixture: %s\n",
+                                lasterr);
+                if (h) {
+                    const char *sym = getenv("MB_APPLE_DYLIB_SYMBOL");
+                    if (sym && sym[0]) {
+                        char what[512];
+                        snprintf(what, sizeof(what),
+                                 "real Apple dylib fixture: export trie symbol %s",
+                                 sym);
+                        check(mb_dyld_lookup(h, sym) != NULL &&
+                              mb_dyld_dlsym(h, sym) != NULL, what);
+                    } else {
+                        printf("SKIP: real Apple dylib symbol check "
+                               "(MB_APPLE_DYLIB_SYMBOL unset)\n");
+                    }
+                }
+            }
+            mb_macho_close(&img);
+        }
+    }
+    mb_link_ctx_free(&ctx);
+    reset_objc_regs();
+}
+
 int main(int argc, char **argv) {
     if (argc < 4) {
         fprintf(stderr, "usage: host-test <stub-objc.dylib> <stub-objc-main> <libsym.dylib> [fixture-dir] [replacements-dir]\n");
@@ -744,6 +894,8 @@ int main(int argc, char **argv) {
         check_install_name_map_tests(repl_dir);
         check_replacement_load_tests(fixture_dir, repl_dir);
         check_wave3_objc_sections(fixture_dir);
+        check_framework_shell_tests(repl_dir);
+        check_real_apple_dylib_fixture(fixture_dir);
     }
 
     printf("Host checks: %d passed, %d failed\n", g_checks - g_failures, g_failures);
