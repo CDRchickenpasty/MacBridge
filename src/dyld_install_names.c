@@ -11,7 +11,7 @@
 #define MB_DYLD_INSTALL_NAMES_C
 
 /* Only the unity include from dyld.c has the shared helpers/types above it.
- * Some test builders compile every src/*.c file as its own translation unit
+ * Some test builders compile every src C file as its own translation unit
  * (and exclude the other dyld_*.c fragments); keep this file empty there so
  * it neither depends on those helpers nor defines duplicate symbols. */
 #ifdef MB_DYLD_UNITY_BUILD
