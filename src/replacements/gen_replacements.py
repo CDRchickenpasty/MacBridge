@@ -112,12 +112,12 @@ def build_export_trie(names):
     def emit_node(node):
         p = payload(node)
         children = sorted(node["children"])
-        header = len(uleb(len(p))) + len(p) + 1
+        header = len(uleb(len(p))) + len(p) + 1 + len(children) * 7
         cur = len(out) + header
         offsets = []
         for ch in children:
             offsets.append(cur)
-            cur += 1 + 1 + 5 + subtree_size(node["children"][ch])
+            cur += subtree_size(node["children"][ch])
         out.extend(uleb(len(p)))
         out.extend(p)
         out.append(len(children))
