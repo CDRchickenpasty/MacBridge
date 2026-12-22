@@ -192,15 +192,123 @@ and D can compile against it.
 
 ## 4. Design summary
 
-(placeholder — filled after T4–T6 implementation)
+* **Engine bridge (`src/arm64.c`).**  `shim_prepare(c)` (called once just
+  before the unchanged agent G unwind window) records the thread's
+  `c->ctx` in `t_shim_ctx` and calls `mb_shim_abi_prepare(c->sp, c->x,
+  &c->v[0][0])`: `x[0..7]` = x0..x7, flat `v[2*i]` = low 64 bits of v_i
+  (d0..d7) and the caller SP for Apple variadic stack slots.
+  `mb_shim_abi_finish(c->x, &c->v[0][0])` after `c->x[0] =
+  mask_sf(ret, 1)` merges x1 and v0..v3 only when the called shim was
+  `MB_SHIM_ABI_FP`.  The arm64.c changes are additive: 1 include, 15
+  lines of bridge (`t_shim_ctx`, `mb_shim_abi_guest_readable`,
+  `shim_prepare`) and one line before/after the preserved C and G
+  `do_branch` text.  `g_jit_lock` is still released before `jfn(&c)`;
+  `do_branch` still takes no lock.  The FP dispatch runs inside
+  `set_current -> mb_shim_call -> take_redirect -> clear`.
+* **Dispatch (`src/shims.c`).**  `t_abi`/`t_abi_sp`/`t_abi_pending`/
+  `t_abi_last_fp` are `_Thread_local`.  `mb_shim_call()` keeps its
+  `(void *fn, const uint64_t args[6], uint64_t *ret)` signature: the
+  legacy xpc/cf/appkit/cg/ct checks stay first, then a pending-state
+  block builds an `mb_shim_abi_v_t` from `t_abi`, calls
+  `mb_shim_call_fp()`, records x1/v0..v3 in `t_abi` and sets `*ret`; INT
+  shims (including the new `g_shims` entries) run through the existing
+  legacy table when no state is pending (host tests,
+  `--wrap=mb_shim_call`).  `mb_shim_call_fp()` calls an FP adapter
+  directly, otherwise dispatches through `mb_shim_call()` with
+  `t_abi_pending` temporarily cleared.  `mb_shim_lookup()` checks the
+  `g_shims` table, then `shim_abi_lookup_fp()` (the FP/ABI table), then
+  the cf/appkit/cg/ct/dispatch/xpc/data/foundation_io lookups.
+  `mb_shim_lookup_by_abi()` reports the same address plus
+  MB_SHIM_ABI_FP/INT; `mb_shim_abi_for_fn()` classifies an address.
+* **By-value CG/CT adapters (`g_abi_fp_shims`).**  Apple names map to FP
+  adapters that call F's public `mb_cg.h`/`mb_ct.h` pointer-form
+  exports (unchanged symbols on main 054dec2): the 13 CG functions plus
+  `_CGContextCreateWithBitmap`/`_CGContextRelease` pass-through wrappers
+  (context registry for `_CTLineDraw`), and `_CTFontCreateWithName`,
+  `_CTLineDraw`, `_CTLineGetTypographicBounds`.  The adapters accept
+  both the Apple by-value shape and F's legacy pointer-form shape:
+  x1 (or x1..x3) is taken as a pointer form when it is readable guest
+  memory holding plausible doubles (`mb_shim_abi_guest_readable()` +
+  finite/ordinary magnitude); `_CTFontCreateWithName` additionally
+  requires a guest C string in x0 and resolves a non-C-string x0 through
+  `CFStringGetCStringPtr(kCFStringEncodingUTF8)`; `_CTLineDraw` checks
+  x0 against the live CGContext registry (F's (ctx, line, &origin) vs
+  Apple's (line, ctx)); `_CTLineGetTypographicBounds` writes ascent/
+  descent/leading through NULL-or-readable x1..x3 and treats x4 as the
+  pointer-form width out pointer only when it is a readable plausible
+  `CGFloat` (otherwise width is returned in v0).  F's pointer-form guest
+  tests therefore run unchanged against the same Apple symbol names.
+* **libm / os_log / platform / libSystem additions.**  31 libm double
+  functions are FP adapters (d0 or d0-d1 in, v0 out; `ldexp` reads the
+  int exponent from x0; `modf` writes its integer out pointer through
+  x0).  `_os_log`/`_os_log_with_type` read Apple's 8-byte variadic stack
+  slots at `t_abi_sp`, format them with a small bounded formatter
+  (`%% %d %i %u %x %X %o %c %s %p %f %g %e`, l/ll/z/t/j/h and
+  `%{public}@` etc. as a C string) and write
+  `mb-oslog: subsystem: category: type: message` to stderr (flushed);
+  `MB_OSLOG=0` silences; `_os_log_impl`/`_os_log_error_impl` print the
+  format string only; `_os_log_default` is a data symbol pointing at the
+  `com.apple.os_log`/`default` handle.  `___isPlatformVersionAtLeast`
+  (platform, major, minor, patch) and `___isOSVersionAtLeast` (major,
+  minor, patch) compare against 14.0.0 or `MB_MACOS_VERSION`/
+  `MB_PLATFORM_VERSION`.  INT shims add `clock_gettime_nsec_np`,
+  `getpagesize`, `uname` (Darwin 5x256), `strlcpy`, `strlcat`, `strnlen`,
+  `strspn`, `strcspn`, `strpbrk`, `memmem`, `bcmp` and the B-dyld
+  `dlopen`/`dlsym`/`dlclose` wrappers.  `_mb_shim_test_fp` and
+  `_mb_shim_test_x01` are MacBridge-private diagnostic probes.
 
 ## 5. Implementation files | lines
 
-(placeholder — filled after implementation)
+Line counts are measured on the pushed tree (`read_file` totals; they
+are not inferred).
+
+| File | Lines | Role |
+|---|---:|---|
+| `src/mb_shim_abi.h` | 119 | new ABI manifest (`mb_shim_abi_kind_t`, `mb_shim_abi_v_t`, bridge/lookup/dispatch declarations) |
+| `src/arm64.c` | 2664 (+19 vs 054dec2) | `mb_shim_abi.h` include, `t_shim_ctx`/`mb_shim_abi_guest_readable`, `shim_prepare`, one prepare line before G's unwind window and one finish line after the `c->x[0]` store |
+| `src/shims.c` | 1502 (+963 vs 054dec2) | ABI state/bridge, 52 FP adapters, CG/CT adapters + context registry, os_log formatter/family, platform probes, libm, INT libSystem shims, g_shims entries, lookup/call integration, `_os_log_default` data symbol |
+| `tests/programs/agent-a/agent-a-shim-fp.c` | 80 | guest test: full-register probe + x0/x1 struct + libm |
+| `tests/programs/agent-a/agent-a-cg-byvalue.c` | 199 | guest test: Apple by-value CG symbols against F's core |
+| `tests/programs/agent-a/agent-a-ct-byvalue.c` | 107 | guest test: Apple by-value CT symbols |
+| `tests/programs/agent-a/agent-a-oslog.c` | 39 | guest test: os_log family calls |
+| `tests/programs/agent-a/agent-a-platform.c` | 33 | guest test: version probes |
+| `tests/programs/agent-a/agent-a-libsystem-audit.c` | 114 | guest test: libSystem additions + weak imports |
+| `tests/programs/agent-a/build.sh` | 27 | adds the six new programs to the local fixture build |
+| `tests/programs/agent-a/apply_registration.py` | 658 | manifest/run.sh loop/docs requests (idempotent, 054dec2-aware) |
+| `tests/programs/agent-a/SHIM_ABI_DESIGN.md` | 333 | this report |
+| `tests/programs/agent-a/SHIM_GAP_AUDIT.md` | 137 | T1 gap audit |
+| `tests/programs/agent-a/KNOWN_GAPS.md` | 89 | Wave 3 explicit gaps |
+| `.github/workflows/agent-a-wave3.yml` | 206 | temporary branch-only validation workflow (removed before the PR is ready) |
 
 ## 6. Tests and diff results
 
-(placeholder — filled after the branch CI run)
+All guest tests are **synthetic ld64.lld/clang ARM64 Mach-O programs**
+(link flag `-undefined dynamic_lookup`), not Apple-built binaries; no
+Apple-built binary is executed in CI and the report does not claim one
+works.  Each new program is registered in `tests/programs.manifest` at
+`O2` and in the agent A loop, so the suite runs it through
+`scripts/build-clang-programs.sh` and `tests/run.sh` for interpreter and
+JIT: 4 PASS checks and 1 comparison per program (manifest
+`run_output` PASS, manifest `run_diff` JIT differential PASS, agent A
+loop interpreter exit 0, agent A loop JIT-alone `OK <name>`).
+
+| Test | What it asserts | F/other dependency |
+|---|---|---|
+| `agent-a-shim-fp` | `_mb_shim_test_fp(1..8, 0.5..7.5)` → v0..v3 = 12.0/15.0/7.5/9.5 and a second mixed input set; `_mb_shim_test_x01` x0/x1 swap; libm `sin/cos/sqrt/pow/fabs/floor/ceil/fmod/hypot/atan2/ldexp/modf` exact/tolerance results (single FP compare per `if`) | none beyond the A shims |
+| `agent-a-cg-byvalue` | Apple by-value `CGContextSetRGBFillColor/StrokeColor`, `SetAlpha`, `SetLineWidth`, `FillRect`, `ClearRect`, `StrokeRect`, `MoveToPoint`, `AddLineToPoint`, `AddCurveToPoint`, `DrawImage` (image in x1) translated into F's pointer-form core; pixel expectations mirrored from `agent-f-cg-rect`/`-line`/`-bezier` (fill 20 px, clear 256 px, blue 4 px, alpha (0,0,128,128), image 4 px, 9-px stroke, bezier probes, stroke-rect non-empty + interior clear).  x1 is zeroed before the FP by-value calls so the legacy pointer-form probe is deterministic | agent F `mb_cg.h` core as on main 054dec2 (Wave-3-only APIs not used) |
+| `agent-a-ct-byvalue` | `CFStringCreateWithCString` + by-value `CTFontCreateWithName(CFString, 7.0, NULL)`; by-value `CTLineGetTypographicBounds(line, &asc, &desc, &lead)` → width 6.0, 7/1/2 and width-only call 6.0 (x4 zeroed); by-value `CTLineDraw(line, ctx)` draws the 5x7 'H' at (0,0): 5 painted pixels, 4 clear probes, blue count 17 (mirrors `agent-f-ct-text` shifted by (-2,-2)); no chained double compares (FCCMP is not implemented in the engine) | agent F `mb_ct.h` core as on main 054dec2; D's CFString shim |
+| `agent-a-oslog` | `os_log_create`, `os_log`, `os_log_with_type` (default/debug/error), `os_log_impl`, `os_log_error_impl`, `%%`/`%f`/`%{public}s`/`%@` formatting, `_os_log_default` GOT reference; runner asserts 6 exact `mb-oslog: ...` stderr lines, `MB_OSLOG=0` silence and `OK agent-a-oslog` | none |
+| `agent-a-platform` | `___isPlatformVersionAtLeast(1, 11.0.0/14.0.0/14.0.1/15.0.0/99.0.0)` and `___isOSVersionAtLeast(11/14/14.1/99)` against the 14.0.0 default | none |
+| `agent-a-libsystem-audit` | weak imports resolve non-zero (`sin`, `os_log_create`, `strlcpy`, `clock_gettime_nsec_np`, `___isPlatformVersionAtLeast`); `strlcpy`/`strlcat` truncation/return values, `strnlen`, `strspn`, `strcspn`, `strpbrk`, `memmem`, `bcmp`, `clock_gettime_nsec_np` (monotonic/realtime > 0), `getpagesize` (power of two >= 4096), `uname` (Darwin/23.0.0/arm64 fields), `dlopen` missing path NULL, `dlsym` NULL lookup, `dlclose(0)` 0 | agent B dyld (`_dlopen` family) |
+
+Measured on the branch tree with registrations applied (gcc, Xvfb,
+`MB_APPKIT_TESTS=1`, clang/ld64.lld guest programs): **Passed: 326
+Failed: 0 Skipped: 0**, **113 comparison PASS lines** (`grep -c
+'PASS.*JIT differential'`), i.e. baseline 302/107 plus **N_A = +24
+checks** (6 programs × 4) and **M_A = +6 comparisons**.  Registration
+was applied first; `--check` before apply listed only the expected
+Wave 3 manifest/loop/docs patches, `--check` after apply printed no
+`would patch`, and a second apply printed no `patched` lines.
 
 ## 7. CI result
 
