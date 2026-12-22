@@ -75,6 +75,30 @@ static u64 pi_arguments(ARGS6) {
     return U(arr);
 }
 
+static size_t pi_str_block_len(size_t len) {
+    return (24 + len + 1 + 7) & ~(size_t)7;
+}
+
+/* Build an immortal NSString inside the guest-arena block (layout
+ * matches agent C's mb_string_t: isa, utf8, length).  Packing the
+ * environment strings into one block keeps the arena bump far below
+ * the live guest stack frames when the host environment is large. */
+static void *pi_pack_string(unsigned char *blk, size_t *used, size_t total,
+                            mb_class_t *cls, const char *s, size_t len) {
+    size_t need = pi_str_block_len(len);
+    if (!blk || !cls || *used + need > total) return NULL;
+    unsigned char *p = blk + *used;
+    char *u = (char *)(p + 24);
+    *(mb_class_t **)p = cls;
+    *(char **)(p + 8) = u;
+    if (len) memcpy(u, s, len);
+    u[len] = '\0';
+    *(uint32_t *)(p + 16) = (uint32_t)len;
+    *(uint32_t *)(p + 20) = 0;
+    *used += need;
+    return (void *)p;
+}
+
 static u64 pi_environment(ARGS6) {
     UNUSED6;
     if (object_getClass(P(self)) != (void *)pi_cls()) return 0;
@@ -88,10 +112,31 @@ static u64 pi_environment(ARGS6) {
     size_t cap = 0;
     while (env[cap] && cap < 4096) cap++;
     if (cap == 0) return U(mb_h_io_dictionary(NULL, NULL, 0));
+    size_t total = 0;
+    for (size_t i = 0; i < cap; i++) {
+        const char *s = env[i];
+        if (!s) continue;
+        const char *eq = strchr(s, '=');
+        if (!eq) continue;
+        total += pi_str_block_len((size_t)(eq - s));
+        total += pi_str_block_len(strlen(eq + 1));
+    }
     const void **keys = (const void **)calloc(cap, sizeof(*keys));
     const void **vals = (const void **)calloc(cap, sizeof(*vals));
-    if (!keys || !vals) { free((void *)keys); free((void *)vals); return 0; }
-    size_t n = 0;
+    if (!keys || !vals) {
+        free((void *)keys);
+        free((void *)vals);
+        return 0;
+    }
+    unsigned char *blk =
+        (unsigned char *)mb_objc_guest_alloc(total ? total : 1);
+    mb_class_t *strcls = mb_foundation_nsstring_class();
+    if (!blk || !strcls) {
+        free((void *)keys);
+        free((void *)vals);
+        return 0;
+    }
+    size_t used = 0, n = 0;
     for (size_t i = 0; i < cap; i++) {
         const char *s = env[i];
         if (!s) continue;
@@ -100,8 +145,8 @@ static u64 pi_environment(ARGS6) {
         size_t klen = (size_t)(eq - s);
         const char *v = eq + 1;
         size_t vlen = strlen(v);
-        void *k = mb_h_io_string_len(s, klen);
-        void *val = mb_h_io_string_len(v, vlen);
+        void *k = pi_pack_string(blk, &used, total, strcls, s, klen);
+        void *val = pi_pack_string(blk, &used, total, strcls, v, vlen);
         if (!k || !val) continue;
         keys[n] = k;
         vals[n] = val;
