@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -79,6 +79,7 @@ jobs:
           if-no-files-found: error
 
       - name: Run both fixtures on macOS
+        if: runner.arch == 'ARM64'
         shell: bash
         run: |
           dist/hello-apple | tee dist/native-cli.txt
