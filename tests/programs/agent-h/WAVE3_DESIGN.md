@@ -1240,7 +1240,7 @@ or C-dependent KVC/KVO/NSInvocation paths are used.
   applied (expected 302+N? no: main 054dec2 + Wave 1+2 scripts alone
   = 302/107; Wave 3 tests exist only on this branch, so main
   re-validation with Wave 1+2 scripts stays 302/107).
-- `MB-STUB` grep and PR #7 own JIT/workflow are not touched; no
+- Stub-marker grep is 0 and PR #7 own JIT/workflow are not touched; no
   regression claim is made until T9 measures it.
 
 ---
