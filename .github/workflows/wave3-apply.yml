@@ -1,0 +1,111 @@
+name: Wave 3 apply registration (temporary)
+
+on:
+  push:
+    branches: [integration/agent-wave-3]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y make python3 gcc clang lld llvm libx11-dev xvfb x11-utils >/dev/null
+      - name: Start Xvfb
+        run: |
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp > xvfb.log 2>&1 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          echo "MB_APPKIT_TESTS=1" >> "$GITHUB_ENV"
+          for i in $(seq 1 50); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 0.1; done
+          xdpyinfo -display :99 >/dev/null
+      - name: Apply Wave 3 registration A C B D F H
+        run: |
+          set -euo pipefail
+          : > wave3-registration.log
+          for a in a c b d f h; do
+            script="tests/programs/agent-$a/apply_registration.py"
+            echo "=== agent $a --check before ===" >> wave3-registration.log
+            python3 "$script" --check . >> wave3-registration.log
+            echo "=== agent $a apply ===" >> wave3-registration.log
+            python3 "$script" . >> wave3-registration.log
+            echo "=== agent $a --check after ===" >> wave3-registration.log
+            python3 "$script" --check . > /tmp/w3-check.log
+            cat /tmp/w3-check.log >> wave3-registration.log
+            if grep -q 'would patch' /tmp/w3-check.log; then
+              echo "registration agent $a is not idempotent after apply"
+              cat /tmp/w3-check.log
+              exit 1
+            fi
+            echo "=== agent $a apply twice ===" >> wave3-registration.log
+            python3 "$script" . > /tmp/w3-apply2.log
+            cat /tmp/w3-apply2.log >> wave3-registration.log
+            if grep -q '^patched ' /tmp/w3-apply2.log; then
+              echo "second registration apply for agent $a changed files"
+              cat /tmp/w3-apply2.log
+              exit 1
+            fi
+          done
+      - name: Build and run full test suite
+        run: |
+          set +e
+          bash tests/programs/agent-d/build-objc-app.sh > wave3-objc-build.log 2>&1
+          echo "objc_app_rc=$?"
+          bash tests/programs/agent-d/build-objc-tests.sh >> wave3-objc-build.log 2>&1
+          echo "objc_tests_rc=$?"
+          bash tests/programs/agent-d/build-test-app.sh >> wave3-objc-build.log 2>&1
+          echo "testapp_rc=$?"
+          make > wave3-make.log 2>&1
+          echo "make_rc=$?"
+          bash tests/run.sh > wave3-tests.log 2>&1
+          echo "tests_rc=$?"
+          echo "--- summary ---"
+          grep -E '^FAIL:|^Passed:' wave3-tests.log || true
+          echo "--- JIT differential count ---"
+          grep -c 'PASS.*JIT differential' wave3-tests.log || true
+          echo "--- agent B replacement lines ---"
+          grep -E 'replacement|install-name|not provided|apple-objc' wave3-tests.log | tail -80 || true
+          echo "--- agent D nib lines ---"
+          grep -E 'nib|drawrect|controls|menu|runloop|wm' wave3-tests.log | tail -80 || true
+          echo "--- registration log tail ---"
+          tail -60 wave3-registration.log
+      - name: Worker JIT and replacement diagnostics
+        if: always()
+        run: |
+          echo "=== install.sh replacement hook ==="
+          grep -n 'gen_replacements.py' install.sh || true
+          echo "=== generated replacements ==="
+          rm -rf /tmp/w3-repl
+          python3 src/replacements/gen_replacements.py --root "$PWD" /tmp/w3-repl 2>&1 || true
+          ls -1 /tmp/w3-repl 2>/dev/null | head -40 || true
+          if [ -x tests/fixtures/clang/agent-a-jit-threads-O2 ]; then
+            echo "=== worker JIT stats ==="
+            env -u MB_NO_JIT MB_JIT=1 MB_JIT_STATS=1 timeout 30 \
+              build/mb-loader tests/fixtures/clang/agent-a-jit-threads-O2 \
+              > /tmp/a-jit.out 2> /tmp/a-jit.err || true
+            cat /tmp/a-jit.out || true
+            grep 'mb-loader: jit stats:' /tmp/a-jit.err | tail -5 || true
+            echo "stats_lines=$(grep -c 'mb-loader: jit stats:' /tmp/a-jit.err || true)"
+          fi
+      - name: Save ci diff and commit registration
+        run: |
+          set -euo pipefail
+          git diff -- .github/workflows/ci.yml > wave3-ci.diff
+          echo "--- ci.yml diff ---"
+          cat wave3-ci.diff
+          git checkout -- .github/workflows/ci.yml
+          git status --short
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -m "Apply Wave 3 registrations A, C, B, D, F, H"
+            git push
+          fi

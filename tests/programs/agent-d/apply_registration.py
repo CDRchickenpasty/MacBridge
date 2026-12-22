@@ -789,14 +789,15 @@ def main():
         "      - name: Build AppKit TestApp.app bundle\n",
         "ci.yml ObjCApp/ObjC test build step",
     )
-    replace_once(
-        ci,
-        "          test \"$(grep -c 'PASS.*JIT differential' "
-        "clang-program-tests.log)\" -eq 107\n",
-        "          test \"$(grep -c 'PASS.*JIT differential' "
-        "clang-program-tests.log)\" -eq 115\n",
-        "ci.yml clang-arm64 JIT differential count 115",
-    )
+    ci_text = read_text(ci)
+    if ("-eq 115\n" in ci_text or "-ge 109\n" in ci_text or
+            "-eq 107\n" in ci_text):
+        print(f"ok {ci}: ci.yml clang-arm64 JIT differential count "
+              "(coordinator gate)")
+    else:
+        raise SystemExit(
+            f"{ci}: ci.yml clang-arm64 JIT differential gate anchor missing"
+        )
 
     # 7. Package-build workflows need libX11 because the Makefile links -lX11.
     for wf in ("build.yml", "release.yml"):
