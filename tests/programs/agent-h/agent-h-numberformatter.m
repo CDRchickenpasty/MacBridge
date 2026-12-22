@@ -32,6 +32,7 @@ int main(void) {
                      p3 != nil && [p3 doubleValue] == 1234.5);
 
         [f setLocale:[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]];
+        [f setUsesGroupingSeparator:NO];
         [f setMinimumFractionDigits:0];
         [f setMaximumFractionDigits:0];
         NSNumber *r1 = [NSNumber numberWithDouble:1234.6];

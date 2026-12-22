@@ -78,6 +78,18 @@ jobs:
           echo "== agent-h failures =="
           grep -n -E 'FAIL|dbg|interp tail|jit tail|mb-loader|fault|error' \
             build/agent-h.log | head -120 || true
+          echo "== processinfo trace =="
+          if [ -x tests/fixtures/agent-h/agent-h-processinfo ]; then
+            env -u MB_JIT MB_JIT=0 MB_OBJC_DEBUG=1 MB_AGENT_H_ENV=1 \
+              build/mb-loader tests/fixtures/agent-h/agent-h-processinfo \
+              2>&1 | tail -30 || true
+          fi
+          echo "== keyed-archive trace =="
+          if [ -x tests/fixtures/agent-h/agent-h-keyed-archive ]; then
+            env -u MB_JIT MB_JIT=0 MB_OBJC_DEBUG=1 \
+              build/mb-loader tests/fixtures/agent-h/agent-h-keyed-archive \
+              2>&1 | tail -20 || true
+          fi
           echo "== end agent-h =="
       - name: Registration idempotency on plain main 054dec2
         run: |
