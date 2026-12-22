@@ -275,7 +275,7 @@ are not inferred).
 | `tests/programs/agent-a/agent-a-libsystem-audit.c` | 114 | guest test: libSystem additions + weak imports |
 | `tests/programs/agent-a/build.sh` | 27 | adds the six new programs to the local fixture build |
 | `tests/programs/agent-a/apply_registration.py` | 658 | manifest/run.sh loop/docs requests (idempotent, 054dec2-aware) |
-| `tests/programs/agent-a/SHIM_ABI_DESIGN.md` | 455 | this report |
+| `tests/programs/agent-a/SHIM_ABI_DESIGN.md` | 462 | this report |
 | `tests/programs/agent-a/SHIM_GAP_AUDIT.md` | 137 | T1 gap audit |
 | `tests/programs/agent-a/KNOWN_GAPS.md` | 89 | Wave 3 explicit gaps |
 | `.github/workflows/agent-a-wave3.yml` | 206 | temporary branch-only validation workflow (removed before the PR is ready) |
@@ -421,19 +421,26 @@ the script, never on the branch):
 
 ## 10. Downstream readiness
 
-* **Agent B (install-name mapping, replacement libSystem dylib)**:
-  `src/shims.c` stays the source of truth for guest bind resolution
-  (`ctx.lookup_shim(name)` -> `mb_shim_lookup(name)`: `g_shims` then the
-  FP/ABI table, then CF/AppKit/CG/CT/dispatch/XPC/data/foundation_io).
-  A replacement `libSystem.B` dylib/install-name mapping should re-export
-  these same libSystem names to the same shim addresses rather than
-  define a second body: no symbol added by this wave is defined in a
-  replacement dylib (all 21 INT names, the os_log family and the 31 libm
-  names exist only in A's table), so there is no double definition and
-  no double-lookup ambiguity.  `_dlopen`/`_dlsym`/`_dlclose` wrap B's
-  `mb_dyld_dlopen`/`_dlsym`/`_dlclose` (no duplicate dyld symbols).
-  XPC names stay agent I's and libdispatch names agent E's; A added no
-  XPC or dispatch symbol.
+* **Agent B (install-name mapping, replacement libSystem/Apple
+  dylibs, PR #29 `feat/agent-b-wave3-apple`)**: `src/shims.c` stays the
+  source of truth for guest bind resolution.  B's install-name map sends
+  `/usr/lib/libSystem.B.dylib` directly to the libSystem shim table (no
+  file read), so every libSystem name added by this wave (the 21 INT
+  names, the os_log family, the 31 libm names) resolves straight through
+  `ctx.lookup_shim` -> `mb_shim_lookup` -> `g_shims`/FP table; none is
+  defined in a replacement dylib.  B's generated replacement dylibs
+  (CoreGraphics, CoreText, ...) carry only `EXPORT_SYMBOL_FLAGS_REEXPORT`
+  terminals to `libSystem.B` (no addresses/code), so a bound Apple
+  `_CGContextFillRect`/`_CTLineDraw` re-export reaches `lookup_shim`
+  first and gets A's by-value adapter, while F's pointer-form guest tests
+  bind the same names directly from the shim table.  No duplicate
+  definitions and no double-lookup ambiguity: the host shim table owns
+  every body, flat lookup checks shims before images, replacement dylibs
+  have no addresses to duplicate.  `_dlopen`/`_dlsym`/`_dlclose` wrap B's
+  `mb_dyld_dlopen`/`_dlsym`/`_dlclose` (B's `mb_dyld_dlopen` also
+  accepts libSystem/Apple install names through the map).  XPC names stay
+  agent I's and libdispatch names agent E's; A added no XPC or dispatch
+  symbol.
 * **Agent F (CG/CT)**: existing pointer-form guest tests keep their
   symbol names and pass through the dual-form adapters unchanged; no F
   file is edited.  The Apple by-value names now translate into F's core.
