@@ -349,13 +349,15 @@ def main():
 
     # PTR_32_CACHE (4): rebase-only, target is an offset from the image base
     # (the image acts as its own cache; no shared-cache parser this wave).
+    # Its next field is only 2 bits, so the second slot is 8 bytes later
+    # (next=2, 4-byte stride) rather than 16.
     base = 0x1030000
-    words32 = {0x10: cache_rebase32_word(0x2000, 4),
-               0x20: cache_rebase32_word(0x2010, 0)}
+    words32 = {0x10: cache_rebase32_word(0x2000, 2),
+               0x18: cache_rebase32_word(0x2010, 0)}
     make_chain_fixture(outdir, "chain-ptr32-cache", base, 4, [0x10], [],
                        {}, words32=words32)
     expect("chain-ptr32-cache", base + 0x2010, base + 0x2000, 4)
-    expect("chain-ptr32-cache", base + 0x2020, base + 0x2010, 4)
+    expect("chain-ptr32-cache", base + 0x2018, base + 0x2010, 4)
 
     # PTR_32_FIRMWARE (5): rebase-only, 26-bit absolute vmaddr target.
     base = 0x1040000
