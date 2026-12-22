@@ -1,13 +1,14 @@
 # Agent H — Wave 3: keyed archiving and Foundation breadth
 
-Date: 2026-12-20. Branch: `feat/agent-h-wave-3`, created off
-`main` **054dec2** (Wave 2 merged, H I/O suite in tree). Status of this
-report: **T1-T3 complete; T4-T8 not started**, blocked on owner signoff
-of DH3.1..DH3.7 (hard stop). No existing Foundation, CF, AppKit or
-runtime file is edited by this branch; the only T3 changes are two
-agent H headers (`src/mb_foundation_io.h` additions and the new
-`src/mb_keyed_archiver.h`) plus this document. Shared-file edits are
-delivered only by `tests/programs/agent-h/apply_registration.py` in T9.
+Date: 2026-12-20 (implementation/CI record updated 2026-12-21).
+Branch: `feat/agent-h-wave-3`, created off `main` **054dec2** (Wave 2
+merged, H I/O suite in tree).  Status of this report: **T1-T9
+complete** — owner signoff received for DH3.1..DH3.7; keyed archiving,
+Foundation breadth, tests, registration and CI re-validation are
+implemented and recorded below.  No A/B/C/D/E/F/G/I file is edited by
+this branch; the shared-file edits (`src/main.c` link-ctx hook and the
+documentation blocks) are delivered only by
+`tests/programs/agent-h/apply_registration.py`.
 
 Rule followed throughout: **new files only for other agents' trees**;
 no edit to `src/foundation/*` owned by agent C (except agent H's own
@@ -19,7 +20,7 @@ or `src/main.c` (shared) except through `apply_registration.py`.
 
 ---
 
-## 1. DH3.1..DH3.7 scope decisions (owner signoff requested)
+## 1. DH3.1..DH3.7 scope decisions (owner signoff received)
 
 ### DH3.1 — Serialization scope (recommendation: (b) Foundation types +
 custom NSCoding, plus the plist/JSON option work below)
@@ -1075,63 +1076,82 @@ pointer (NSRunLoop is the only C-owned class extended this way).
 
 ---
 
-## 5. Implementation files | lines (T3 published; T4-T8 pending)
+## 5. Implementation files | lines (T4-T8 implemented)
 
-T3 files (this branch, declarations only):
-- `src/mb_foundation_io.h` — Wave 3 additions (class accessors,
+Branch tree (all additions/edits are in agent H-owned files and the H
+registration script; no A/B/C/D/E/F/G/I file is edited):
+
+- `src/mb_foundation_io.h` — 452 lines: Wave 3 class accessors,
   constants, link-ctx helpers, register prototypes, extended URL
-  mirror, implementation declarations).
-- `src/mb_keyed_archiver.h` — new keyed archiver header (classes,
-  C helper API, D nib contract helpers, internal declarations).
-- `tests/programs/agent-h/WAVE3_DESIGN.md` — this document.
-
-Planned after signoff (not created yet; T4-T8/T9):
-- `src/foundation/ns_keyed_archiver.c` (~550): bplist00 reader/writer,
-  NSKeyedArchiver class, shared archive helpers, guest re-entry.
-- `src/foundation/ns_keyed_unarchiver.c` (~450): NSKeyedUnarchiver
-  class, class decode/instantiate/dictionary fallback, secure coding.
-- `src/foundation/ns_value.c` (~260): NSValue + ObjC type-size walker.
-- `src/foundation/ns_index_set.c` (~200): NSIndexSet.
-- `src/foundation/ns_locale.c` (~180): NSLocale + built-in table.
-- `src/foundation/ns_timezone.c` (~170): NSTimeZone fixed offsets.
-- `src/foundation/ns_calendar.c` (~330): NSCalendar + NSDateComponents
-  + civil-date math.
-- `src/foundation/ns_date_formatter.c` (~420): ICU-lite pattern engine
-  + NSDateFormatter.
-- `src/foundation/ns_number_formatter.c` (~300): NSNumberFormatter.
-- `src/foundation/ns_process_info.c` (~140): NSProcessInfo.
-- `src/foundation/ns_file_handle.c` (~180): NSFileHandle.
-- `src/foundation/ns_timer.c` (~220): NSTimer + CFRunLoop callout.
-- `src/foundation/ns_runloop_additions.c` (~40): NSRunLoop
+  mirror and internal helpers.
+- `src/mb_keyed_archiver.h` — 140 lines: new keyed archiver header
+  (classes, C helper API, D nib contract helpers, internal bnode
+  declarations).
+- `src/foundation/ns_keyed_archiver.c` — 1847 lines: bplist00 reader/
+  writer, NSKeyedArchiver class, shared archive helpers and guest
+  re-entry trampoline.
+- `src/foundation/ns_keyed_unarchiver.c` — 1057 lines: NSKeyedUnarchiver
+  class, native Foundation decode, custom `initWithCoder:` guest
+  callback, dictionary fallback and NSSecureCoding surface.
+- `src/foundation/ns_value.c` — 357 lines: NSValue + ObjC type-size
+  walker.
+- `src/foundation/ns_index_set.c` — 248 lines: NSIndexSet.
+- `src/foundation/ns_locale.c` — 224 lines: NSLocale + built-in table.
+- `src/foundation/ns_timezone.c` — 205 lines: NSTimeZone fixed offsets.
+- `src/foundation/ns_calendar.c` — 302 lines: NSCalendar +
+  NSDateComponents + civil-date math.
+- `src/foundation/ns_date_formatter.c` — 693 lines: ICU-lite pattern
+  engine + NSDateFormatter.
+- `src/foundation/ns_number_formatter.c` — 416 lines:
+  NSNumberFormatter.
+- `src/foundation/ns_process_info.c` — 213 lines: NSProcessInfo.
+- `src/foundation/ns_file_handle.c` — 243 lines: NSFileHandle.
+- `src/foundation/ns_timer.c` — 248 lines: NSTimer + CFRunLoop callout.
+- `src/foundation/ns_runloop_additions.c` — 46 lines: NSRunLoop
   `addTimer:forMode:`.
-- `src/foundation/ns_url_session.c` (~500): NSURLRequest/
+- `src/foundation/ns_url_session.c` — 1062 lines: NSURLRequest/
   NSMutableURLRequest/NSURLResponse/NSHTTPURLResponse/NSURLSession/
   NSURLSessionTask + host HTTP client.
-- `src/foundation/ns_url.c` (edit, ~+130): URLWithString:, components,
-  extended layout/instance size, existing file methods preserved.
-- `src/foundation/ns_bundle.c` (edit, ~+60): en.lproj pass +
-  pathForResource:ofType:inDirectory:.
-- `src/foundation/ns_plist.c` (edit, ~+120/-90): H bplist00 reader
-  (null/UID/sets), NSNull, options, remove MB_CF_IMPL access.
-- `src/foundation/ns_json.c` (edit, ~+80): reading/writing options.
-- `tests/programs/agent-h/foundation_io_test.h` (edit, ~+160): ObjC
-  declarations for the new classes/constants.
-- `tests/programs/agent-h/agent-h-*.m` (12 new files, ~100 each):
-  tests listed in section 6.
-- `tests/programs/agent-h/run-agent-h.sh` (edit): `check_test` lines
-  for 12 new tests, HTTP fixture server helper, bundle `en.lproj`
-  fixture, `MB_FOUNDATION_IO` link context requirement check.
-- `tests/programs/agent-h/apply_registration.py` (edit): main.c
-  link-ctx hook + Wave 3 docs blocks; T9.
-- `.github/workflows/agent-h-wave-3.yml` (branch-local, ~70; deleted
-  before merge): registration, make, TestApp/Xvfb, full tests/run.sh.
+- `src/foundation/ns_url.c` — 312 lines (Wave 2 file edited):
+  URLWithString:, components, extended layout/instance size, existing
+  file methods preserved.
+- `src/foundation/ns_bundle.c` — 281 lines (Wave 2 file edited):
+  en.lproj pass + pathForResource:ofType:inDirectory:.
+- `src/foundation/ns_plist.c` — 1857 lines (Wave 2 file edited): H
+  bplist00 reader path (null/UID/sets), NSNull, options; D's CF parse
+  kept as fallback (single MB_CF_IMPL access remains used).
+- `src/foundation/ns_json.c` — 992 lines (Wave 2 file edited):
+  reading/writing options.
+- `src/foundation/ns_file_manager.c` — 1114 lines (Wave 2 file edited):
+  Wave 3 registration/lookup tables and `mb_h_io_add_methods`.
+- `tests/programs/agent-h/foundation_io_test.h` — 422 lines (edited):
+  ObjC declarations for the new classes/constants.
+- `tests/programs/agent-h/agent-h-*.m` — 12 new tests, 1,229 lines
+  total: keyed-archive 182, keyed-unarchive-data 120, dateformatter
+  100, numberformatter 92, locale 81, timezone 62, calendar 93,
+  processinfo 45, filehandle 65, timer 103, urlsession-http 185,
+  bundle-lproj 101.
+- `tests/programs/agent-h/http_fixture.py` — 73 lines (new): loopback
+  HTTP fixture.
+- `tests/programs/agent-h/run-agent-h.sh` — 210 lines (edited):
+  `-fblocks`, Wave 3 gate, HTTP fixture start, bundle `en.lproj`
+  fixtures, 12 new `check_test` lines.
+- `tests/programs/agent-h/apply_registration.py` — 431 lines (edited):
+  `main.c` link-ctx hook + Wave 3 documentation blocks; composition-safe
+  and idempotent.
+- `tests/programs/agent-h/WAVE3_DESIGN.md` — this document (updated
+  with implementation and results).
+- `.github/workflows/agent-h-wave-3.yml` — branch-local workflow
+  (registration, gcc/clang `-Werror` compile, ObjCApp/TestApp/Xvfb, full
+  `tests/run.sh`, plain-main and base re-validation); deleted before
+  the PR head.
 
-No shared file is edited directly; T4-T8 code goes into new files
-except Wave 2 H-owned files (`ns_url.c`, `ns_bundle.c`, `ns_plist.c`,
-`ns_json.c`) and the H test header/runner.  Code is expected to
-compile clean under `-Wall -Wextra` (gcc and clang) and ASan+UBSan
-(no host malloc leaks: state lives in the guest arena; HTTP socket
-fd closed; timer invalidated; block not copied).
+The tree compiles clean under `-std=gnu11 -O2 -g -Wall -Wextra -Werror
+-Wno-unused-parameter` with both gcc and clang.  Guest tests run in
+interpreter and JIT modes with identical output; no host malloc leak is
+left by the new code (bnode trees and HTTP bodies are freed, state and
+guest-visible buffers live in the guest arena, the timer is invalidated,
+blocks are not copied).
 
 ---
 

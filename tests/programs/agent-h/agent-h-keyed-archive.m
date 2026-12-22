@@ -84,6 +84,9 @@ int main(void) {
             initForReadingWithData:arch];
         int count_ok = (u != nil && [u containsValueForKey:@"root"] == 1);
         id back = (u != nil) ? [u decodeObjectForKey:@"root"] : nil;
+        int v_str = 0, v_int = 0, v_neg = 0, v_flag = 0, v_dbl = 0;
+        int v_data = 0, v_null = 0, v_arr = 0, v_dict = 0, v_rect = 0;
+        int v_ix = 0, v_model = 0, v_link = 0;
         int values_ok = 0;
         if (back != nil && [back isKindOfClass:[NSDictionary class]]) {
             NSDictionary *rd = (NSDictionary *)back;
@@ -103,25 +106,29 @@ int main(void) {
             id s2 = [rd objectForKey:@"s2"];
             double rv2[4] = { 0, 0, 0, 0 };
             if (rval) [rval getValue:rv2];
-            values_ok = (str != nil && [str isEqualToString:@"MacBridge"] &&
-                         iv != nil && [iv longLongValue] == 42 &&
-                         nv != nil && [nv longLongValue] == -7 &&
-                         fv != nil && [fv boolValue] == 1 &&
-                         dv != nil && [dv doubleValue] == 2.5 &&
-                         bytes_eq(dat, "abc", 3) &&
-                         nul != nil && [nul isEqual:[NSNull null]] &&
-                         ra != nil && [ra count] == 3 &&
-                         nd != nil && [[(NSString *)[nd objectForKey:@"k"]
-                             description] isEqualToString:@"v"] &&
-                         rval != nil && rv2[0] == 1.0 && rv2[1] == 2.0 &&
-                         rv2[2] == 30.0 && rv2[3] == 40.0 &&
-                         rix != nil && [rix count] == 3 &&
-                         [rix containsIndex:2] == 1 &&
-                         [rix containsIndex:4] == 1 &&
-                         [rix containsIndex:5] == 0 &&
-                         m1 != nil && [m1 isKindOfClass:[HTKeyedModel class]] &&
-                         g_model_num == 77 && g_model_name_ok == 1 &&
-                         s1 != nil && s1 == s2);
+            v_str = (str != nil && [str isEqualToString:@"MacBridge"]);
+            v_int = (iv != nil && [iv longLongValue] == 42);
+            v_neg = (nv != nil && [nv longLongValue] == -7);
+            v_flag = (fv != nil && [fv boolValue] == 1);
+            v_dbl = (dv != nil && [dv doubleValue] == 2.5);
+            v_data = bytes_eq(dat, "abc", 3);
+            v_null = (nul != nil && [nul isEqual:[NSNull null]]);
+            v_arr = (ra != nil && [ra count] == 3);
+            v_dict = (nd != nil && [[(NSString *)[nd objectForKey:@"k"]
+                description] isEqualToString:@"v"]);
+            v_rect = (rval != nil && rv2[0] == 1.0 && rv2[1] == 2.0 &&
+                      rv2[2] == 30.0 && rv2[3] == 40.0);
+            v_ix = (rix != nil && [rix count] == 3 &&
+                    [rix containsIndex:2] == 1 &&
+                    [rix containsIndex:4] == 1 &&
+                    [rix containsIndex:5] == 0);
+            v_model = (m1 != nil &&
+                       [m1 isKindOfClass:[HTKeyedModel class]] &&
+                       g_model_num == 77 && g_model_name_ok == 1);
+            v_link = (s1 != nil && s1 == s2);
+            values_ok = (v_str && v_int && v_neg && v_flag && v_dbl &&
+                         v_data && v_null && v_arr && v_dict && v_rect &&
+                         v_ix && v_model && v_link);
         }
         if (u) [u finishDecoding];
 
@@ -165,6 +172,14 @@ int main(void) {
             mb_puts((char[]){ '0' + (int)(count_ok != 0), 0 });
             mb_puts(" values=");
             mb_puts((char[]){ '0' + (int)(values_ok != 0), 0 });
+            mb_puts(" vbits=");
+            mb_puts((char[]){ '0' + (v_str != 0), '0' + (v_int != 0),
+                              '0' + (v_neg != 0), '0' + (v_flag != 0),
+                              '0' + (v_dbl != 0), '0' + (v_data != 0),
+                              '0' + (v_null != 0), '0' + (v_arr != 0),
+                              '0' + (v_dict != 0), '0' + (v_rect != 0),
+                              '0' + (v_ix != 0), '0' + (v_model != 0),
+                              '0' + (v_link != 0), '\n', 0 });
             mb_puts(" mutable=");
             mb_puts((char[]){ '0' + (int)(mutable_ok != 0), 0 });
             mb_puts(" bad=");
