@@ -47,6 +47,16 @@ def replace_once(path, old, new, label):
     print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
 
 
+def ensure_block(path, marker, old, new, label):
+    """Insert a docs block once, even if later agents inserted text next to
+    the old anchor (the block is recognized by its own marker text)."""
+    text = read_text(path)
+    if marker in text:
+        print(f"ok {path}: {label} (already applied)")
+        return
+    replace_once(path, old, new, label)
+
+
 def ensure_manifest_comment(path, header):
     text = read_text(path)
     if header in text:
@@ -88,13 +98,18 @@ def main():
     print("ok tests/run.sh: foundation/*.c wildcard includes agent H")
 
     # 1. src/shims.c: include, init call and lookup hook.
-    replace_once(
-        p("src", "shims.c"),
-        '#include "shims.h"\n',
-        '#include "mb_foundation_io.h"\n'
-        '#include "shims.h"\n',
-        "shims.c include mb_foundation_io.h",
-    )
+    shims_path = p("src", "shims.c")
+    if '#include "mb_foundation_io.h"' in read_text(shims_path):
+        print(f"ok {shims_path}: shims.c include mb_foundation_io.h "
+              "(already applied)")
+    else:
+        replace_once(
+            shims_path,
+            '#include "shims.h"\n',
+            '#include "mb_foundation_io.h"\n'
+            '#include "shims.h"\n',
+            "shims.c include mb_foundation_io.h",
+        )
     replace_once(
         p("src", "shims.c"),
         "void mb_shims_init(void) {\n"
@@ -155,13 +170,18 @@ def main():
   fi
 
 """
-    replace_once(
-        p("tests", "run.sh"),
-        "  # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)\n",
-        agent_h_block
-        + "  # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)\n",
-        "tests/run.sh agent H suite hook",
-    )
+    runsh_path = p("tests", "run.sh")
+    if "agent H: Foundation I/O and serialization ObjC guest tests" in read_text(runsh_path):
+        print(f"ok {runsh_path}: tests/run.sh agent H suite hook "
+              "(already applied)")
+    else:
+        replace_once(
+            runsh_path,
+            "  # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)\n",
+            agent_h_block
+            + "  # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)\n",
+            "tests/run.sh agent H suite hook",
+        )
 
     # 3. tests/programs.manifest: agent H tests use the ObjC runner, so only
     #    a comment is added (no build-clang-programs.sh entry).
@@ -171,6 +191,43 @@ def main():
         "tests/programs/agent-h/run-agent-h.sh (not built by "
         "build-clang-programs.sh).",
     )
+
+    # 1b. Wave 3: src/main.c link-context hook for agent H guest re-entry
+    # (custom NSCoding callbacks, URLSession completion blocks and NSTimer
+    # guest targets).  Patched only when the Wave 3 H header is present, so
+    # the script stays safe on a fresh base tree without the new H files.
+    hdr_path = p("src", "mb_foundation_io.h")
+    hdr_has_hook = (os.path.exists(hdr_path) and
+                    "mb_foundation_io_set_link_ctx" in read_text(hdr_path))
+    if hdr_has_hook:
+        main_path = p("src", "main.c")
+        replace_once(
+            main_path,
+            '#include "mb_dispatch.h"\n#include "mb_objc.h"\n',
+            '#include "mb_dispatch.h"\n#include "mb_objc.h"\n'
+            '#include "mb_foundation_io.h"\n',
+            "main.c include mb_foundation_io.h",
+        )
+        replace_once(
+            main_path,
+            "    mb_appkit_set_link_ctx(&ctx);\n"
+            "    mb_dispatch_set_link_ctx(&ctx);\n",
+            "    mb_appkit_set_link_ctx(&ctx);\n"
+            "    mb_dispatch_set_link_ctx(&ctx);\n"
+            "    mb_foundation_io_set_link_ctx(&ctx);\n",
+            "main.c mb_foundation_io_set_link_ctx(&ctx)",
+        )
+        replace_once(
+            main_path,
+            "    mb_xpc_set_link_ctx(NULL);\n"
+            "    mb_appkit_set_link_ctx(NULL);\n",
+            "    mb_xpc_set_link_ctx(NULL);\n"
+            "    mb_appkit_set_link_ctx(NULL);\n"
+            "    mb_foundation_io_set_link_ctx(NULL);\n",
+            "main.c mb_foundation_io_set_link_ctx(NULL)",
+        )
+    else:
+        print("ok src/main.c: Wave 3 link ctx hook skipped (new H header absent)")
 
     # 4. Docs blocks.
     arch_block = """## Foundation I/O and serialization (agent H)
@@ -191,8 +248,9 @@ its DESIGN.md for the approved DH-E1..DH-E6 scope and known gaps.  No
 existing Foundation or CF file is edited.
 
 """
-    replace_once(
+    ensure_block(
         p("ARCHITECTURE.md"),
+        "## Foundation I/O and serialization (agent H)\n",
         "## Design rules\n",
         arch_block + "## Design rules\n",
         "ARCHITECTURE.md agent H section",
@@ -213,8 +271,9 @@ existing Foundation or CF file is edited.
 | JSON/plist options, streaming, ICU regex, nib loading, proxy/relative dates | missing | explicit errors or documented limits; not claimed |
 
 """
-    replace_once(
+    ensure_block(
         p("COMPATIBILITY.md"),
+        "## Foundation I/O and serialization (agent H)\n",
         "## AArch64 instruction engine (`src/arm64.c`)\n",
         compat_block + "## AArch64 instruction engine (`src/arm64.c`)\n",
         "COMPATIBILITY.md agent H table",
@@ -230,12 +289,113 @@ existing Foundation or CF file is edited.
   (`run-agent-h.sh`, idempotent `apply_registration.py`); validated
   branch-locally with `make` and `tests/run.sh`.
 """
-    replace_once(
+    ensure_block(
         p("CHANGELOG.md"),
+        "- foundation: agent H I/O and serialization breadth — NSFileManager\n",
         "## 0.3.6 (in development)\n\n",
         "## 0.3.6 (in development)\n\n" + changelog_block,
         "CHANGELOG.md agent H entry",
     )
+    wave3_arch_block = """## Keyed archiving and Foundation breadth (agent H, Wave 3)
+
+`src/mb_keyed_archiver.h` and `src/foundation/ns_keyed_archiver.c`,
+`ns_keyed_unarchiver.c`, `ns_value.c`, `ns_index_set.c`, `ns_locale.c`,
+`ns_timezone.c`, `ns_calendar.c`, `ns_date_formatter.c`,
+`ns_number_formatter.c`, `ns_process_info.c`, `ns_file_handle.c`,
+`ns_timer.c`, `ns_runloop_additions.c`, `ns_url_session.c` add
+NSKeyedArchiver/NSKeyedUnarchiver (bplist00 graph with an H-owned reader
+preserving UID and null, custom NSCoding via guest re-entry, dictionary
+fallback for nib class dicts), NSValue/NSIndexSet, ICU-lite formatters /
+locale / fixed-offset timezone / Gregorian calendar, NSProcessInfo from
+`_NXArgc`/`_NXArgv`/`_environ`, NSFileHandle, NSTimer on agent D's
+public CFRunLoopTimer APIs, the single NSRunLoop `addTimer:forMode:`
+addition, NSURL HTTP components and a synchronous plain-HTTP NSURLSession
+over host sockets, NSBundle `en.lproj`/`inDirectory:`, plist all
+types/options and JSON options.  Tests in `tests/programs/agent-h/` (12
+new tests plus a loopback HTTP fixture); `apply_registration.py` adds the
+main.c link-context hook; no existing Foundation, CF or AppKit file is
+edited.
+
+"""
+    ensure_block(
+        p("ARCHITECTURE.md"),
+        "## Keyed archiving and Foundation breadth (agent H, Wave 3)\n",
+        "## Foundation I/O and serialization (agent H)\n",
+        wave3_arch_block + "## Foundation I/O and serialization (agent H)\n",
+        "ARCHITECTURE.md agent H Wave 3 section",
+    )
+    wave3_compat_block = """## Keyed archiving and Foundation breadth (agent H, Wave 3)
+
+| Feature | Status | Notes |
+|---|---|---|
+| NSKeyedArchiver/NSKeyedUnarchiver | CI-tested | bplist00 graph; custom NSCoding via guest callbacks; NSValue/NSIndexSet; binary output only; dictionary fallback for AppKit class dicts (D nib contract) |
+| NSValue/NSIndexSet | CI-tested | scalar/pointer/struct NSValue; sorted non-overlapping index ranges |
+| NSDateFormatter/NSNumberFormatter | CI-tested | ICU-lite pattern subset; DecimalStyle/NoStyle; small built-in locale table (en_US/en_US_POSIX/en_GB/de_DE/fr_FR) |
+| NSLocale/NSTimeZone/NSCalendar/NSDateComponents | CI-tested | fixed-offset UTC/GMT names; Gregorian only; strict component validation |
+| NSProcessInfo | CI-tested | arguments/environment/processName/processIdentifier from loader _NXArgc/_NXArgv/_environ |
+| NSFileHandle | CI-tested | host fd read/write/seek/close; writing opens/truncates |
+| NSTimer + NSRunLoop addTimer:forMode: | CI-tested | D public CFRunLoopTimer host API; guest callback re-entry |
+| NSURL HTTP + NSURLSession/NSURLRequest/NSURLResponse/NSHTTPURLResponse | CI-tested | plain HTTP only; synchronous resume; no TLS/chunked/redirects/cookies/cache |
+| NSBundle en.lproj + inDirectory: | CI-tested | en.lproj development-region lookup only |
+| NSPropertyListSerialization all types/options; NSJSONSerialization options | CI-tested | binary null/UID via H bplist00 reader; XML has no null; mutable containers/leaves, pretty/sorted keys |
+| TLS/HTTPS, chunked HTTP, ICU regex, KVC/KVO, NSNotificationCenter, NSInvocation, nib loading, NSKeyedArchiver XML | missing | explicit errors or documented limits; nib loading is agent D's |
+
+"""
+    ensure_block(
+        p("COMPATIBILITY.md"),
+        "## Keyed archiving and Foundation breadth (agent H, Wave 3)\n",
+        "## Foundation I/O and serialization (agent H)\n",
+        wave3_compat_block + "## Foundation I/O and serialization (agent H)\n",
+        "COMPATIBILITY.md agent H Wave 3 table",
+    )
+    wave3_changelog = """- foundation: agent H Wave 3 keyed archiving and Foundation breadth —
+  NSKeyedArchiver/NSKeyedUnarchiver bplist00 graph (H-owned reader with
+  UID/null, custom NSCoding guest callbacks, dictionary fallback),
+  NSValue/NSIndexSet, ICU-lite date/number formatters with a small locale
+  table, fixed-offset NSTimeZone, Gregorian NSCalendar/NSDateComponents,
+  NSProcessInfo, NSFileHandle, NSTimer on CFRunLoopTimer and NSRunLoop
+  addTimer:forMode:, NSURL HTTP components and synchronous plain-HTTP
+  NSURLSession, NSBundle en.lproj/inDirectory:, plist all types/options
+  and JSON options; main.c link-context hook via apply_registration.py;
+  tests in `tests/programs/agent-h/` (12 new).
+"""
+    ensure_block(
+        p("CHANGELOG.md"),
+        "- foundation: agent H Wave 3 keyed archiving and Foundation breadth",
+        "- foundation: agent H I/O and serialization breadth — NSFileManager\n",
+        wave3_changelog
+        + "- foundation: agent H I/O and serialization breadth — NSFileManager\n",
+        "CHANGELOG.md agent H Wave 3 entry",
+    )
+    roadmap = read_text(p("ROADMAP.md"))
+    marker = "Foundation I/O + serialization (agent H"
+    wave3_marker = "Wave 3 keyed archiving + Foundation breadth (agent H"
+    if wave3_marker in roadmap:
+        print(f"ok {p('ROADMAP.md')}: ROADMAP.md Wave 3 note (already applied)")
+    else:
+        lines = roadmap.splitlines(keepends=True)
+        hits = [i for i, line in enumerate(lines)
+                if line.startswith("| 5 | Basic Objective-C Foundation app |")]
+        if len(hits) != 1:
+            raise SystemExit(
+                f"ROADMAP.md: milestone 5 row anchor found {len(hits)} times "
+                "(neither old nor new state matches)"
+            )
+        i = hits[0]
+        line = lines[i].rstrip("\n")
+        if not line.endswith(" |"):
+            raise SystemExit("ROADMAP.md: milestone 5 row has no trailing cell")
+        lines[i] = (
+            line[:-2]
+            + "; Wave 3 keyed archiving + Foundation breadth (agent H: "
+            "NSKeyedArchiver/NSKeyedUnarchiver, NSValue/NSIndexSet, "
+            "formatters/locale/timezone/calendar, NSProcessInfo/NSFileHandle/"
+            "NSTimer, NSURLSession HTTP, NSBundle en.lproj, plist/JSON "
+            "options; `tests/programs/agent-h/`) |\n"
+        )
+        write_text(p("ROADMAP.md"), "".join(lines))
+        print(f"{'would patch' if CHECK else 'patched'} "
+              f"{p('ROADMAP.md')}: ROADMAP.md Wave 3 note")
     roadmap = read_text(p("ROADMAP.md"))
     marker = "Foundation I/O + serialization (agent H"
     if marker in roadmap:
