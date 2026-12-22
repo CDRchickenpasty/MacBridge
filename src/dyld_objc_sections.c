@@ -116,4 +116,38 @@ static int dyld_objc_sections_common(dyld_env_t *env, mb_dyld_node_t *node,
     return dyld_fill_cstring_section(env, node, cstring_out, cstring_count);
 }
 
+static int dyld_objc_refs_common(dyld_env_t *env, mb_dyld_node_t *node,
+                                   void **classrefs_out,
+                                   size_t *classrefs_count,
+                                   void **superrefs_out,
+                                   size_t *superrefs_count) {
+    if (classrefs_out) *classrefs_out = NULL;
+    if (classrefs_count) *classrefs_count = 0;
+    if (superrefs_out) *superrefs_out = NULL;
+    if (superrefs_count) *superrefs_count = 0;
+    int rc = dyld_fill_pointer_section(env, node, "__objc_classrefs",
+                                         classrefs_out, classrefs_count);
+    if (rc != MB_OK) return rc;
+    return dyld_fill_pointer_section(env, node, "__objc_superrefs",
+                                       superrefs_out, superrefs_count);
+}
+
+/* clang 15+ emits 16-byte __objc_stubs entries that load the class pointer
+ * and tail-call objc_msgSend (DB3.4 A). The section is exposed as-is; the
+ * C runtime resolves the stub targets. Missing is not an error. */
+static int dyld_objc_stubs_common(dyld_env_t *env, mb_dyld_node_t *node,
+                                    void **data_out, size_t *size_out,
+                                    uint32_t *stub_size_out) {
+    if (data_out) *data_out = NULL;
+    if (size_out) *size_out = 0;
+    if (stub_size_out) *stub_size_out = 0;
+    mb_dyld_section_t *sec = dyld_lc_find_section_any(&node->lc,
+                                                      "__objc_stubs");
+    if (!sec || sec->size == 0) return MB_OK;
+    int rc = dyld_section_runtime(env, node, sec, data_out, size_out);
+    if (rc != MB_OK) return rc;
+    if (stub_size_out) *stub_size_out = sec->reserved2 ? sec->reserved2 : 16;
+    return MB_OK;
+}
+
 #endif /* MB_DYLD_OBJC_SECTIONS_C */

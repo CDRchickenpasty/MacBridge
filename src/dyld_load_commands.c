@@ -147,6 +147,9 @@ static int dyld_lc_add_section(mb_dyld_lc_t *lc, const uint8_t *s,
     sec->offset = rd32(s + 48);
     sec->align = rd32(s + 52);
     sec->flags = rd32(s + 64);
+    sec->reserved1 = rd32(s + 68);
+    sec->reserved2 = rd32(s + 72);
+    sec->reserved3 = rd32(s + 76);
     return MB_OK;
 }
 
@@ -215,17 +218,30 @@ static int dyld_parse_build_version(const mb_image_t *img, const uint8_t *cur,
             return MB_ERR_FORMAT;
         }
         uint32_t ntools = rd32(cur + 20);
-        if (24u + (uint64_t)ntools * 8u > cmdsize) {
+        if (24u + (uint64_t)ntools * 8u != cmdsize) {
             seterr(err, errlen,
                    "\"%s\": LC_BUILD_VERSION ntools %u does not fit cmdsize %u",
                    img->path, (unsigned)ntools, (unsigned)cmdsize);
             return MB_ERR_FORMAT;
         }
+        uint32_t platform = rd32(cur + 8);
+        if (platform == 0 || platform > 12) {
+            seterr(err, errlen,
+                   "\"%s\": LC_BUILD_VERSION platform %u unsupported",
+                   img->path, (unsigned)platform);
+            return MB_ERR_FORMAT;
+        }
         lc->has_build_version = 1;
-        lc->platform = rd32(cur + 8);
+        lc->platform = platform;
         lc->minos = rd32(cur + 12);
         lc->sdk = rd32(cur + 16);
         lc->ntools = ntools;
+        lc->ntools_stored = 0;
+        for (uint32_t i = 0; i < ntools && i < MB_DYLD_MAX_TOOLS; i++) {
+            lc->tool_ids[i] = rd32(cur + 24 + (size_t)i * 8);
+            lc->tool_versions[i] = rd32(cur + 28 + (size_t)i * 8);
+            lc->ntools_stored++;
+        }
         if (ntools) lc->has_version_min = 0;
         return MB_OK;
     }
