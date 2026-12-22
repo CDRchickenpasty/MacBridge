@@ -41,6 +41,9 @@ jobs:
           for i in $(seq 1 50); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 0.1; done
           make clean >/dev/null 2>&1 || true
           make CC=clang
+          bash tests/programs/agent-d/build-objc-app.sh
+          bash tests/programs/agent-d/build-objc-tests.sh
+          bash tests/programs/agent-d/build-test-app.sh
           bash tests/run.sh > /tmp/full.log 2>&1 || true
           echo "--- summary ---"; tail -4 /tmp/full.log
           echo "--- failures ---"; grep -n '^FAIL:' /tmp/full.log | head -20 || true
