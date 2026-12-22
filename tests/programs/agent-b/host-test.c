@@ -682,7 +682,7 @@ static void check_framework_shell_tests(const char *repl_dir) {
         check(m.kind == MB_DYLD_MAP_REPLACEMENT && m.name &&
               strcmp(m.name, path) == 0 && access(path, R_OK) == 0,
               what);
-        void *h = mb_dyld_dlopen(m.name ? m.name : path);
+        void *h = mb_dyld_dlopen(path);
         mb_dyld_last_error(lasterr, sizeof(lasterr));
         snprintf(what, sizeof(what), "framework shell %s: dlopen", shells[i].name);
         check(h != NULL, what);
