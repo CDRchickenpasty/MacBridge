@@ -389,11 +389,12 @@ shim table (not added to the public `mb_appkit.h` manifest).
   publishes the dirty NSRect in the guest FP snapshot (`d0..d3`) and calls
   the guest `-drawRect:` through `mb_appkit_bridge_send_result`;
   `mb_appkit_current_cg_context()` exposes F's pointer-form
-  `CGContextCreateWithBitmap` context.  After the CG blit, the existing
-  5x7 X11 renderer still draws text/control subviews (Wave 1/2
-  TestApp/ObjCApp rendering preserved).  The default NSView `-drawRect:`
-  is a no-op (no frame reset, no recursive redraw).  No by-value CG shims
-  are claimed.
+  `CGContextCreateWithBitmap` context.  F's `mb_cg_present(ctx)` then runs
+  the installed `mb_cg_present_hook_t`, whose callback blits the RGBA
+  buffer into the X11 window.  After that, the existing 5x7 X11 renderer
+  still draws text/control subviews (Wave 1/2 TestApp/ObjCApp rendering
+  preserved).  The default NSView `-drawRect:` is a no-op (no frame reset,
+  no recursive redraw).  No by-value CG shims are claimed.
 - **Controls/menus (T4/T5, DD3.2 b/DD3.3):** every listed selector is
   implemented in `src/appkit/ns_wave3_controls.c` and
   `src/appkit/ns_appkit_classes.c` (NSControl/NSButton, editable
@@ -452,9 +453,9 @@ D-owned implementation (Wave 3 T4–T10):
   method tables for all controls, menus, panels, tabs, scroll/progress,
   NSAlert/NSPanel/NSWindowController, plus superclass-aware
   `unwrap_view`/`unwrap_window`, double-bit returns and drawRect adapter.
-- `src/appkit/x11_backend.c` (843) — WM hints, Xkb/Apple keycode + Cmd-Q,
-  mouse drag, CG drawRect context/dirty-rect snapshot + white backdrop +
-  blit, + `mb_x11_test_*` host-side Xlib hooks for DD3.4 a.
+- `src/appkit/x11_backend.c` (862) — WM hints, Xkb/Apple keycode + Cmd-Q,
+  mouse drag, CG drawRect context/dirty-rect snapshot + white backdrop,
+  F present-hook blit, + `mb_x11_test_*` host-side Xlib hooks for DD3.4 a.
 - `src/appkit/ns_objc_bridge_returns.c` (242) — nested-reentry stack-bounds
   save/restore and full x0/x1/v0 capture.
 - `src/appkit/ns_object_stub.c` (314) — AppKit guest shim table entries

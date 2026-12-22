@@ -294,6 +294,20 @@ static void draw_view(struct mb_nsview *v, struct mb_nswindow *w, int win_h,
         draw_view(v->subviews[i], w, win_h, ax, ay);
 }
 
+static void blit_rgba(struct mb_nswindow *w, int width, int height);
+
+/* DD3.7 present hook: F's mb_cg_present(ctx) calls back into the AppKit
+ * backend to blit the RGBA8888 buffer into the window. */
+static void cg_present_window(void *user, CGContextRef ctx) {
+    struct mb_nswindow *w = (struct mb_nswindow *)user;
+    if (!w || !ctx || w->cg_width == 0 || w->cg_height == 0) return;
+    blit_rgba(w, (int)w->cg_width, (int)w->cg_height);
+}
+
+static const mb_cg_present_hook_t g_cg_present_hook = {
+    MB_CG_PRESENT_HOOK_ABI, 0, cg_present_window
+};
+
 static int guest_draw_rect(struct mb_nswindow *w, int width, int height) {
     if (!w || !w->content_view) return 0;
     const mb_appkit_objc_bridge_t *b = mb_appkit_get_objc_bridge();
@@ -325,13 +339,18 @@ static int guest_draw_rect(struct mb_nswindow *w, int width, int height) {
     CGContextRef ctx = CGContextCreateWithBitmap((size_t)width, (size_t)height,
                                                   stride, pixels);
     if (!ctx) return 0;
+    w->cg_context = (void *)ctx;
     mb_appkit_set_current_cg_context((void *)ctx);
+    mb_cg_set_present_hook(&g_cg_present_hook, w);
     mb_appkit_imp_result_t res;
     memset(&res, 0, sizeof(res));
     (void)mb_appkit_bridge_send_result(vw, "drawRect:", 0, 0,
                                        MB_APPKIT_RET_VOID, &res);
+    (void)mb_cg_present(ctx);
+    mb_cg_set_present_hook(NULL, NULL);
     mb_appkit_set_current_cg_context(NULL);
     CGContextRelease(ctx);
+    w->cg_context = NULL;
     return 1;
 }
 
@@ -377,10 +396,10 @@ void mb_x11_redraw_window(struct mb_nswindow *w) {
                    (unsigned)width, (unsigned)height);
     XSetForeground(g_dpy, g_gc, g_black);
     if (guest_draw_rect(w, width, height)) {
-        /* The guest drawRect produced F CG pixels over the white backdrop;
-         * blit them, then let the 5x7 X11 renderer draw text and control
-         * subviews on top (Wave 1/2 TestApp/ObjCApp rendering stays). */
-        blit_rgba(w, width, height);
+        /* The guest drawRect painted F CG pixels over the white backdrop;
+         * guest_draw_rect presented them through F's present hook.  The
+         * 5x7 X11 renderer then draws text/control subviews on top so
+         * Wave 1/2 TestApp/ObjCApp rendering stays. */
     }
     if (w->content_view)
         draw_view(w->content_view, w, height, 0.0, 0.0);
