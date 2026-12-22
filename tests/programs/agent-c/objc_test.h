@@ -495,6 +495,8 @@ extern void method_getReturnType(void *method, char *dst,
                                  unsigned long dst_len);
 extern void *object_setClass(id obj, Class cls);
 extern void *object_getClass(id obj);
+/* Runtime symbol lookup (constant-string isa symbol probes). */
+extern void *mb_objc_lookup_symbol(const char *name);
 extern int class_respondsToSelector(Class cls, SEL aSelector);
 extern int sel_isEqual(SEL a, SEL b);
 extern int strcmp(const char *a, const char *b);

@@ -134,6 +134,9 @@ jobs:
           grep -A6 'COMPILE FAILED' inventory.log 2>/dev/null | head -40 || true
           echo "===== wave 4 probe symbols ====="
           sed -n '/== wave 4 probes: undefined symbols/,/== wave 4: HFA property/p' inventory.log 2>/dev/null | head -n 120 || true
+          echo "===== cfsref probe ====="
+          sed -n '/== wave 4: Apple constant CF string probe/,/== /p' inventory.log 2>/dev/null | head -n 30 || true
+          sed -n '/== cfsref: COMPILE FAILED ==/,+12p' inventory.log 2>/dev/null | head -n 16 || true
           echo "===== main re-validation ====="
           cat main-reval.log 2>/dev/null | head -n 40 || true
           echo "===== compile errors ====="

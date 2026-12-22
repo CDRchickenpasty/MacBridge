@@ -199,6 +199,7 @@ static void *mb_lookup_core(const char *name) {
         S("__objc_empty_cache", g_objc_empty_cache),
         S("__objc_empty_vtable", &g_objc_empty_vtable),
         /* internal test probes */
+        S("_mb_objc_lookup_symbol", mb_objc_lookup_symbol),
         S("_mb_objc_live_object_count", mb_objc_live_object_count),
         S("_mb_objc_total_alloc_count", mb_objc_total_alloc_count),
         S("_mb_objc_total_free_count", mb_objc_total_free_count),
@@ -245,6 +246,18 @@ void *mb_objc_lookup_symbol(const char *name) {
         /* Reserved prefix: also try the plain protocol name as a symbol. */
         return mb_lookup_core(pn);
     }
+    /* Constant NSString literals: Apple clang's default
+     * -fconstant-cfstrings mode emits the literal's isa as the data symbol
+     * ___CFConstantStringClassReference (C name
+     * __CFConstantStringClassReference; the string object's isa slot is
+     * bound to the symbol's address).  Resolve it to the constant-string
+     * class object — the same value as _OBJC_CLASS_$_NSConstantString —
+     * so a bound literal's isa is the NSConstantString class object and
+     * objc_msgSend on the literal works.  The Mach-O spelling (three
+     * leading underscores) and the C spelling are both accepted. */
+    if (strcmp(name, "___CFConstantStringClassReference") == 0 ||
+        strcmp(name, "__CFConstantStringClassReference") == 0)
+        return mb_foundation_class_named("NSConstantString");
     /* Concrete block classes are data symbols whose value is the class
      * object pointer placed directly into the GOT slot. */
     if (strcmp(name, "__NSConcreteStackBlock") == 0 ||

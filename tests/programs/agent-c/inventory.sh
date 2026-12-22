@@ -550,6 +550,10 @@ __attribute__((objc_root_class))
 + (id)defaultCenter;
 - (id)addObserverForName:(id)name object:(id)obj queue:(id)q usingBlock:(void (^)(id))blk;
 @end
+@interface NSString : NSObject
+@end
+@interface NSConstantString : NSString
+@end
 @interface KVOCObs : NSObject
 @end
 @implementation KVOCObs
@@ -745,6 +749,7 @@ typedef double CFAbsoluteTime;
 typedef unsigned char Boolean;
 typedef signed char BOOL;
 typedef long CFIndex;
+typedef long CFNumberType;
 extern CFTypeID CFGetTypeID(CFTypeRef cf);
 extern CFTypeID CFStringGetTypeID(void);
 extern CFTypeID CFBooleanGetTypeID(void);
@@ -844,6 +849,10 @@ __attribute__((objc_root_class))
 - (void)postNotificationName:(id)n object:(id)o userInfo:(id)u;
 - (id)addObserverForName:(id)n object:(id)o queue:(id)q usingBlock:(void (^)(id))blk;
 @end
+@interface NSString : NSObject
+@end
+@interface NSConstantString : NSString
+@end
 extern unsigned long mb_dispatch_main_queue_pump(void);
 int use_notifq(NSNotification *n) {
     NSNotificationQueue *q = [NSNotificationQueue defaultQueue];
@@ -868,6 +877,33 @@ for name in props blocks protocol assoc varargs kvc kvo sync fastenum swizzle br
 done
 
 # ---------------------------------------------------------------- digest
+# Apple-default constant CF strings: clang emits an isa data reference to
+# ___CFConstantStringClassReference for @"..." literals (probe compiled
+# without -fno-constant-cfstrings, the only flag difference).
+CFSFLAGS=()
+for cf_f in "${CFLAGS[@]}"; do
+  if [ "$cf_f" != "-fno-constant-cfstrings" ]; then CFSFLAGS+=("$cf_f"); fi
+done
+cat > "$TMP/cfsref.m" <<'EOF'
+typedef unsigned long NSUInteger;
+__attribute__((objc_root_class))
+@interface NSObject { Class isa; }
+@end
+@interface NSString : NSObject
+- (NSUInteger)length;
+@end
+@interface NSConstantString : NSString
+@end
+int use_cfsref(void) {
+    NSString *s = @"hello";
+    return (int)[s length];
+}
+EOF
+if ! "$CLANG" "${TARGET[@]}" "${CFSFLAGS[@]}" -c "$TMP/cfsref.m" -o "$TMP/cfsref.o" 2>"$TMP/cfsref.log"; then
+  echo "== cfsref: COMPILE FAILED =="
+  sed -n '1,12p' "$TMP/cfsref.log"
+fi
+
 section "props: undefined symbols (llvm-nm -u props.o)"
 have llvm-nm && llvm-nm -u "$TMP/props.o" 2>/dev/null | head -30
 
@@ -959,7 +995,7 @@ done
 section "wave 4: HFA property attributes and getter/setter metadata"
 if have llvm-objdump && [ -f "$TMP/hfa.o" ]; then
   llvm-objdump --macho --objc-meta-data "$TMP/hfa.o" 2>/dev/null |
-    grep -E 'PROP_NAME_ATTR|Name' | head -40
+    grep -E 'PROP_NAME_ATTR|attributes' | head -40
 fi
 
 section "wave 4: use_hfa disassembly (HFA argument/return registers)"
@@ -985,6 +1021,17 @@ for name in kvocoll coll bridging2 notifq; do
       grep -E 'Name|name' | head -20
   fi
 done
+
+section "wave 4: Apple constant CF string probe (cfsref.o, -fconstant-cfstrings)"
+if [ -f "$TMP/cfsref.o" ]; then
+  have llvm-nm && llvm-nm -u "$TMP/cfsref.o" 2>/dev/null | head -12
+  if have llvm-objdump; then
+    llvm-objdump -s -j __DATA,__cfstring "$TMP/cfsref.o" 2>/dev/null | head -12
+    llvm-objdump --macho --reloc "$TMP/cfsref.o" 2>/dev/null | grep -i -E 'CFConstant|constant' | head -6
+  fi
+else
+  sed -n '1,12p' "$TMP/cfsref.log" 2>/dev/null
+fi
 
 echo
 echo "inventory: done"
