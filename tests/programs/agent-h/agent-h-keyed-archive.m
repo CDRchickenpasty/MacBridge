@@ -161,11 +161,14 @@ int main(void) {
         id plain = [[NSObject alloc] init];
         NSData *failarch = [NSKeyedArchiver archivedDataWithRootObject:plain];
         int fail_ok = (failarch == nil);
+        mb_puts("z1\n");
 
         if (magic_ok && count_ok && values_ok && mutable_ok && bad_ok &&
-            sec_ok && wrong_ok && fail_ok)
+            sec_ok && wrong_ok && fail_ok) {
+            mb_puts("z2\n");
             mb_pass("agent-h-keyed-archive");
-        else {
+        } else {
+            mb_puts("z3\n");
             mb_puts("dbg keyed-archive magic=");
             mb_puts((char[]){ '0' + (int)(magic_ok != 0), 0 });
             mb_puts(" count=");

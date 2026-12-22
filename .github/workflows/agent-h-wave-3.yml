@@ -110,7 +110,7 @@ jobs:
             env -u MB_NO_JIT MB_JIT=1 MB_OBJC_DEBUG=1 \
               build/mb-loader tests/fixtures/agent-h/agent-h-keyed-archive \
               > /tmp/kaj.log 2>&1 || true
-            grep -E '^(objc: send|FAIL |OK |encfail|encvalue|mb-loader)' /tmp/kaj.log \
+            grep -E '^(objc: send|FAIL |OK |z[0-9]|encfail|encvalue|mb-loader)' /tmp/kaj.log \
               | tail -10 || true
           fi
           echo "== end agent-h =="
