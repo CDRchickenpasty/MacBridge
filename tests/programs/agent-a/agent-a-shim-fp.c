@@ -72,7 +72,8 @@ int main(void) {
         aa_fail("agent-a-shim-fp", 20);
     if (ldexp(0.5, 4) != 8.0) aa_fail("agent-a-shim-fp", 21);
     double ip = 0.0;
-    if (modf(3.25, &ip) != 0.25 || ip != 3.0)
-        aa_fail("agent-a-shim-fp", 22);
+    double frac = modf(3.25, &ip);
+    if (frac != 0.25) aa_fail("agent-a-shim-fp", 22);
+    if (ip != 3.0) aa_fail("agent-a-shim-fp", 23);
     return aa_pass("agent-a-shim-fp");
 }
