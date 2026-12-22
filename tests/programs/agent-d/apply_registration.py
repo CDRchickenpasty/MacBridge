@@ -557,10 +557,8 @@ def main():
             bad "agent-d Wave 3 ObjC test missing: $BIN_T"
             continue
           fi
-          out0=$(MB_JIT=0 MB_APPKIT_TRACE=1 MB_APPKIT_AUTOTERMINATE_MS=1500 \\
-                   "$BIN" "$BIN_T" 2>&1); rc0=$?
-          out1=$(env -u MB_NO_JIT MB_JIT=1 MB_APPKIT_TRACE=1 \\
-                   MB_APPKIT_AUTOTERMINATE_MS=1500 "$BIN" "$BIN_T" 2>&1); rc1=$?
+          out0=$(timeout 5 env MB_JIT=0 "$BIN" "$BIN_T" 2>&1); rc0=$?
+          out1=$(timeout 5 env -u MB_NO_JIT MB_JIT=1 "$BIN" "$BIN_T" 2>&1); rc1=$?
           if [[ $rc0 == 0 && $out0 == *"OK $t"* ]]; then
             ok "$t interpreter"
           else
@@ -572,10 +570,12 @@ def main():
             bad "JIT differential $t: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
           fi
           if [[ $t == agent-d-wm && $rc0 == 0 ]]; then
-            if [[ $out0 == *"terminate source=cmd-q"* ]]; then
+            trace_out=$(timeout 5 env MB_JIT=0 MB_APPKIT_TRACE=1 \\
+                          MB_APPKIT_AUTOTERMINATE_MS=1500 "$BIN" "$BIN_T" 2>&1)
+            if [[ $trace_out == *"terminate source=cmd-q"* ]]; then
               ok "agent-d-wm Cmd-Q through X11 Q keycode/responder chain"
             else
-              bad "agent-d-wm Cmd-Q trace missing: $out0"
+              bad "agent-d-wm Cmd-Q trace missing: $trace_out"
             fi
           fi
         done

@@ -27,6 +27,7 @@ jobs:
           cd /tmp/tree
           python3 tests/programs/agent-d/apply_registration.py --check . > /tmp/reg-check.log 2>&1; rc_check=$?
           python3 tests/programs/agent-d/apply_registration.py . > /tmp/reg.log 2>&1; rc_reg=$?
+          python3 tests/programs/agent-d/apply_registration.py . > /tmp/reg2.log 2>&1; rc_reg2=$?
           make > /tmp/make.log 2>&1; rc_make=$?
           bash tests/programs/agent-d/build-test-app.sh > /tmp/ta.log 2>&1; rc_ta=$?
           bash tests/programs/agent-d/build-objc-app.sh > /tmp/oa.log 2>&1; rc_oa=$?
@@ -41,9 +42,12 @@ jobs:
           done
           bash tests/run.sh > /tmp/run.log 2>&1; rc_run=$?
           kill $XPID 2>/dev/null || true
+          BIN=/tmp/tree/build/mb-loader
+          FIX=/tmp/tree/tests/fixtures
           {
-            echo "APPLY check=$rc_check apply=$rc_reg make=$rc_make TestApp=$rc_ta ObjCApp=$rc_oa ObjCTests=$rc_ot RUN=$rc_run"
+            echo "APPLY check=$rc_check apply=$rc_reg rerun=$rc_reg2 make=$rc_make TestApp=$rc_ta ObjCApp=$rc_oa ObjCTests=$rc_ot RUN=$rc_run"
             echo "--- reg tail ---"; tail -25 /tmp/reg.log
+            echo "--- reg2 tail ---"; tail -10 /tmp/reg2.log
             echo "--- reg check ---"; cat /tmp/reg-check.log
             echo "--- make tail ---"; tail -35 /tmp/make.log
             echo "--- test-app tail ---"; tail -20 /tmp/ta.log
@@ -51,10 +55,18 @@ jobs:
             echo "--- objc app tail ---"; tail -20 /tmp/oa.log
             echo "--- run FAIL lines ---"; grep -n "^FAIL:" /tmp/run.log | tail -40
             echo "--- run tail ---"; tail -200 /tmp/run.log
-            for t in agent-d-controls agent-d-drawrect agent-d-delegate-full agent-d-wm; do
+            OBJDUMP=$(command -v llvm-objdump || command -v llvm-objdump-18 || true)
+            if [[ -n "$OBJDUMP" ]]; then
+              "$OBJDUMP" -d "$FIX/agent-d/objc/agent-d-wm" > /tmp/wm.dis 2>&1 || true
+              echo "--- wm disasm 0x100001330 ---"
+              grep -n -B10 -A10 "100001330:" /tmp/wm.dis | head -80
+              echo "--- wm disasm symbols ---"
+              grep -n -E "applicationDidFinish|DWmView|drawRect|find_app_window|check_hints" /tmp/wm.dis | head -30
+            fi
+            for t in agent-d-controls agent-d-wm; do
               echo "--- debug $t ---"
-              MB_JIT=0 MB_APPKIT_TRACE=1 MB_OBJC_DEBUG=1 MB_APPKIT_AUTOTERMINATE_MS=1500 \
-                timeout 10 "$BIN" "$FIX/agent-d/objc/$t" 2>&1 | tail -30
+              timeout 10 env MB_JIT=0 MB_APPKIT_TRACE=1 MB_OBJC_DEBUG=1 \
+                MB_APPKIT_AUTOTERMINATE_MS=800 "$BIN" "$FIX/agent-d/objc/$t" 2>&1 | tail -40
             done
           } > /tmp/compile-report.txt
           cat /tmp/compile-report.txt
