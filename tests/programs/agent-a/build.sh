@@ -15,7 +15,9 @@ trap 'rm -rf "$TMP"' EXIT
       -fno-stack-protector -c "$ROOT/tests/programs/support.c" -o "$TMP/support.o"
 
 for t in agent-a-pthread-basic agent-a-tls agent-a-mach-port agent-a-mach-errors \
-         agent-a-mach-rights agent-a-jit-threads; do
+         agent-a-mach-rights agent-a-jit-threads agent-a-shim-fp \
+         agent-a-cg-byvalue agent-a-ct-byvalue agent-a-oslog \
+         agent-a-platform agent-a-libsystem-audit; do
   "$CC" --target=arm64-apple-macos11 -O2 -ffreestanding -fno-builtin \
         -fno-stack-protector -ffp-contract=off -c "$HERE/$t.c" -o "$TMP/$t.o"
   "$LD" -arch arm64 -platform_version macos 11.0 11.0 -e _main \
