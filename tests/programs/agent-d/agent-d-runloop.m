@@ -1,8 +1,9 @@
 #import "AppKit.h"
 #include "../arm64_test.h"
 
-extern uint64_t dispatch_get_main_queue(void);
-extern uint64_t dispatch_async_f(uint64_t q, uint64_t ctx, uint64_t fn);
+extern unsigned long dispatch_get_main_queue(void);
+extern unsigned long dispatch_async_f(unsigned long q, unsigned long ctx,
+                                     unsigned long fn);
 extern int mb_appkit_runloop_pump(int wait_ms);
 
 @interface DRunLoopMarker : NSObject
@@ -21,9 +22,9 @@ static int ok = 1;
 
 int main(void) {
     @autoreleasepool {
-        uint64_t q = dispatch_get_main_queue();
+        unsigned long q = dispatch_get_main_queue();
         CK(q != 0, "queue");
-        dispatch_async_f(q, 0, (uint64_t)(uintptr_t)&main_job);
+        dispatch_async_f(q, 0, (unsigned long)&main_job);
         (void)mb_appkit_runloop_pump(0);
         CK(ran == 1, "dispatch main queue");
         (void)mb_appkit_runloop_pump(0);

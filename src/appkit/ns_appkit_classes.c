@@ -858,10 +858,19 @@ static uint64_t a_progress_set_double(ARGS6) {
     return 0;
 }
 
-static double a_progress_double(ARGS6) {
+/* Host IMPs whose type encoding starts with 'd' are dispatched by agent C's
+ * guest stub with kind MB_IMP_HOST_DOUBLE: the stub moves x0 into d0, so
+ * the adapter must return the IEEE-754 bits in x0 rather than in xmm0. */
+static uint64_t double_bits(double v) {
+    uint64_t bits = 0;
+    memcpy(&bits, &v, sizeof(bits));
+    return bits;
+}
+
+static uint64_t a_progress_double(ARGS6) {
     UNUSED6;
     struct mb_nsview *v = unwrap_view(P(self));
-    return v ? NSProgressIndicator_doubleValue(v) : 0.0;
+    return double_bits(v ? NSProgressIndicator_doubleValue(v) : 0.0);
 }
 
 static uint64_t a_progress_set_min(ARGS6) {
@@ -872,10 +881,10 @@ static uint64_t a_progress_set_min(ARGS6) {
     return 0;
 }
 
-static double a_progress_min(ARGS6) {
+static uint64_t a_progress_min(ARGS6) {
     UNUSED6;
     struct mb_nsview *v = unwrap_view(P(self));
-    return v ? NSProgressIndicator_minValue(v) : 0.0;
+    return double_bits(v ? NSProgressIndicator_minValue(v) : 0.0);
 }
 
 static uint64_t a_progress_set_max(ARGS6) {
@@ -886,10 +895,10 @@ static uint64_t a_progress_set_max(ARGS6) {
     return 0;
 }
 
-static double a_progress_max(ARGS6) {
+static uint64_t a_progress_max(ARGS6) {
     UNUSED6;
     struct mb_nsview *v = unwrap_view(P(self));
-    return v ? NSProgressIndicator_maxValue(v) : 0.0;
+    return double_bits(v ? NSProgressIndicator_maxValue(v) : 0.0);
 }
 
 static uint64_t a_progress_start(ARGS6) {
