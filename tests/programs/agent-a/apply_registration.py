@@ -474,6 +474,37 @@ def main():
         '    F("dyld_stub_binder", mb_darwin_dyld_stub_binder),\n',
         "shims.c _mach_port_mod_refs bridge",
     )
+    # 8b. Integration-copy fixes for F's pointer-form NULL rect and for
+    #     the Wave 2 XPC dispatch order after the Wave 3 merges.
+    replace_once(
+        p("src", "shims.c"),
+        "static int abi_cg_draw_image(mb_shim_abi_v_t *abi) {\n"
+        "    CGContextRef ctx = (CGContextRef)(uintptr_t)abi->x[0];\n"
+        "    if (abi_guest_doubles(abi->x[1], 4)) {\n",
+        "static int abi_cg_draw_image(mb_shim_abi_v_t *abi) {\n"
+        "    CGContextRef ctx = (CGContextRef)(uintptr_t)abi->x[0];\n"
+        "    if (abi->x[1] == 0) {\n"
+        "        /* Pointer form with NULL rect (F draws at the image size). */\n"
+        "        CGContextDrawImage(ctx, NULL, (CGImageRef)(uintptr_t)abi->x[2]);\n"
+        "        return 1;\n"
+        "    }\n"
+        "    if (abi_guest_doubles(abi->x[1], 4)) {\n",
+        "shims.c pointer-form NULL CG rect",
+    )
+    replace_once(
+        p("src", "shims.c"),
+        "int mb_shim_call(void *fn, const uint64_t args[6], uint64_t *ret) {\n"
+        "    if (mb_xpc_shim_call(fn, args, ret)) return 1;\n"
+        "    if (mb_cf_shim_call(fn, args, ret)) return 1;\n"
+        "    if (mb_appkit_shim_call(fn, args, ret)) return 1;\n"
+        "    if (mb_cg_shim_call(fn, args, ret)) return 1;\n",
+        "int mb_shim_call(void *fn, const uint64_t args[6], uint64_t *ret) {\n"
+        "    if (mb_cf_shim_call(fn, args, ret)) return 1;\n"
+        "    if (mb_appkit_shim_call(fn, args, ret)) return 1;\n"
+        "    if (mb_xpc_shim_call(fn, args, ret)) return 1;\n"
+        "    if (mb_cg_shim_call(fn, args, ret)) return 1;\n",
+        "shims.c dispatch order",
+    )
 
     # 9. ARCHITECTURE.md / COMPATIBILITY.md: document the threading, JIT
     #    locking and local Mach IPC model and its explicit gaps.  Both docs

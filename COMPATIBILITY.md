@@ -110,29 +110,6 @@ Legend: **CI-tested** = executed by GitHub Actions on Ubuntu/Debian/Arch;
 | NSXPCConnection / ObjC XPC wrappers | missing | deferred (DI-E5) |
 | Authentication / entitlements | missing | filesystem permissions only (DI-E4) |
 
-## CoreFoundation subset (agent D)
-
-| Feature | Status | Notes |
-|---|---|---|
-| CFString / CFArray / CFDictionary / CFNumber / CFBoolean | implemented | CFBasic opaque handles; CFType callbacks retain/release/compare |
-| CFData / CFURL / CFDate | implemented | binary plist support objects; URL from filesystem path |
-| CFRunLoop | implemented | single-threaded main loop; sources, timers, self-pipe, X11/fd polling |
-| CFBundle + bplist00 | implemented | binary Info.plist only; CFBundleExecutable/identifier; XML plist returns NULL with error |
-| CFBinaryPListCreate | implemented | returns CFTypeRef decoded root; truncated/XML/null rejected with error |
-| CFString/CFArray/CFRunLoop host shims | implemented | mb_cf_shim_lookup/mb_cf_shim_call wired by registration script |
-| Allocator/locales/formatters/mutable CF types/streams/XML plist | missing | deferred; not claimed |
-
-## AppKit subset and .app bundles (agent D)
-
-| Feature | Status | Notes |
-|---|---|---|
-| NSApplication / NSResponder / NSWindow / NSView / NSTextField | implemented | C-shim path; X11 under Xvfb; Cmd-Q, close button and timer terminate |
-| NSEvent / responder chain | implemented | key/flag/mouse events from X11; no text input/IME |
-| C-shim delegate + ObjC bridge hook | implemented | delegate guest re-entry via mb_a64_run; ObjC bridge post-merge |
-| .app loader (binary Info.plist, Contents/Frameworks) | implemented | Contents/MacOS/<exec>; mb_dyld_dlopen when mb_dyld.h present; marked fallback; exit status propagated |
-| Window rendering | implemented | X11 pixels + built-in 5x7 ASCII bitmap font; no CoreGraphics/Quartz/CA/Metal |
-| NSMenu/NSButton/NSTextView/nib/Auto Layout/native menu bar | missing | deferred; not claimed |
-
 ## AArch64 instruction engine (`src/arm64.c`)
 
 CI-tested via fixtures: MOVZ, MOVN, MOVK, ADR, ADRP, ADD/SUB (imm and shifted

@@ -123,35 +123,45 @@ jobs:
           set -o pipefail
           make
           bash tests/run.sh 2>&1 | tee clang-program-tests.log
-          awk '/^Passed:/ { complete = ($2 >= 307 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log
-          test "$(grep -c 'PASS.*JIT differential' clang-program-tests.log)" -ge 109
-      - name: Wave 2 registrations on pinned base 6914c36 (folded 302/107)
+          awk '/^Passed:/ { complete = ($2 >= 421 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log
+          test "$(grep -c 'PASS.*JIT differential' clang-program-tests.log)" -eq 159
+      - name: Wave 3 registrations on pinned base 054dec2 (folded 421/159)
         run: |
           set -euo pipefail
-          base=6914c36d8b1c043e0fc0fdfcbcb1e8bb6b5f56e6
-          git fetch --no-tags --depth=1 origin "$base"
+          base=054dec2ee6c3481bc109e106cdce5344dc77dcd4
+          a_core=d7cbb2925eba0a63456e2db9930203b0fe639d0a
+          git fetch --no-tags --depth=1 origin "$base" "$a_core"
           rm -rf /tmp/mb-fresh && mkdir -p /tmp/mb-fresh
-          git archive FETCH_HEAD | tar -x -C /tmp/mb-fresh
-          for a in e g i; do
+          git archive "$base" | tar -x -C /tmp/mb-fresh
+          git show "$a_core:src/shims.c" > /tmp/mb-fresh/src/shims.c
+          git diff --name-only "$base" HEAD -- src | while read -r f; do
+            case "$f" in
+              src/shims.c|src/main.c|src/arm64.c|src/macho.c|src/darwin_syscall.c)
+                continue ;;
+            esac
+            mkdir -p "/tmp/mb-fresh/$(dirname "$f")"
+            cp "$f" "/tmp/mb-fresh/$f"
+          done
+          for a in a b c d f h; do
+            rm -rf "/tmp/mb-fresh/tests/programs/agent-$a"
             cp -R "tests/programs/agent-$a" "/tmp/mb-fresh/tests/programs/"
           done
-          cp src/mb_dispatch.h /tmp/mb-fresh/src/
-          cp src/foundation/ns_operation_queue.c /tmp/mb-fresh/src/foundation/
-          cp -R src/libdispatch /tmp/mb-fresh/src/
-          cp src/mb_unwind.h src/unwind.c src/objc_exception.c /tmp/mb-fresh/src/
-          cp src/mb_xpc.h /tmp/mb-fresh/src/
-          cp -R src/xpc /tmp/mb-fresh/src/
           cd /tmp/mb-fresh
-          for a in e g i; do
+          : > "$GITHUB_WORKSPACE/registration.log"
+          for a in a c b d f h; do
             script="tests/programs/agent-$a/apply_registration.py"
-            python3 "$script" --check . > "$GITHUB_WORKSPACE/registration.log"
+            echo "=== agent $a --check before ===" >> "$GITHUB_WORKSPACE/registration.log"
+            python3 "$script" --check . >> "$GITHUB_WORKSPACE/registration.log"
+            echo "=== agent $a apply ===" >> "$GITHUB_WORKSPACE/registration.log"
             python3 "$script" . >> "$GITHUB_WORKSPACE/registration.log"
+            echo "=== agent $a --check after ===" >> "$GITHUB_WORKSPACE/registration.log"
             python3 "$script" --check . > /tmp/reg-check.log
             cat /tmp/reg-check.log >> "$GITHUB_WORKSPACE/registration.log"
             if grep -q 'would patch' /tmp/reg-check.log; then
               echo "registration agent $a is not idempotent after apply"
               exit 1
             fi
+            echo "=== agent $a apply twice ===" >> "$GITHUB_WORKSPACE/registration.log"
             python3 "$script" . > /tmp/reg-apply2.log
             cat /tmp/reg-apply2.log >> "$GITHUB_WORKSPACE/registration.log"
             if grep -q '^patched ' /tmp/reg-apply2.log; then
@@ -159,37 +169,15 @@ jobs:
               exit 1
             fi
           done
-          a_count=$(grep -c '^agent-a-' tests/programs.manifest)
-          test "$a_count" -eq 6
-          cf_count=$(grep -c '^cf_core ' tests/programs.manifest)
-          test "$cf_count" -eq 1
-          e_count=$(grep -c '^agent-e-' tests/programs.manifest)
-          test "$e_count" -eq 9
-          i_count=$(grep -c '^agent-i-' tests/programs.manifest)
-          test "$i_count" -eq 1
-          pthread_count=$(grep -c 'mb_darwin_pthread_create' src/shims.c)
-          test "$pthread_count" -eq 1
-          syscall_count=$(grep -c 'case 286:' src/arm64.c)
-          test "$syscall_count" -eq 1
-          b_count=$(grep -c 'agent B dyld suite' tests/run.sh)
-          test "$b_count" -eq 1
-          c_count=$(grep -c 'agent C: Objective-C' tests/run.sh)
-          test "$c_count" -eq 1
-          d_count=$(grep -c 'AppKit GUI app bundle' tests/run.sh)
-          test "$d_count" -eq 1
-          e_hook=$(grep -c 'Agent E: libdispatch' tests/run.sh)
-          test "$e_hook" -eq 1
-          g_hook=$(grep -c 'agent G: DWARF/compact unwinder' tests/run.sh)
-          test "$g_hook" -eq 1
-          i_hook=$(grep -c 'agent I: XPC' tests/run.sh)
-          test "$i_hook" -eq 1
+          bash tests/programs/agent-d/build-objc-app.sh
+          bash tests/programs/agent-d/build-objc-tests.sh
           bash tests/programs/agent-d/build-test-app.sh
           make
           bash tests/run.sh > "$GITHUB_WORKSPACE/fresh.log" 2>&1 || true
           tail -n 30 "$GITHUB_WORKSPACE/fresh.log"
-          awk '/^Passed:/ { complete = ($2 == 302 && $4 == 0 && $6 == 0) } END { exit !complete }' "$GITHUB_WORKSPACE/fresh.log"
+          awk '/^Passed:/ { complete = ($2 == 421 && $4 == 0 && $6 == 0) } END { exit !complete }' "$GITHUB_WORKSPACE/fresh.log"
           diff_count=$(grep -c 'PASS.*JIT differential' "$GITHUB_WORKSPACE/fresh.log")
-          test "$diff_count" -eq 107
+          test "$diff_count" -eq 159
       - name: Measure interpreter vs JIT performance
         run: bash scripts/bench-perf.sh 2>&1 | tee perf.log
       - name: Upload failure log

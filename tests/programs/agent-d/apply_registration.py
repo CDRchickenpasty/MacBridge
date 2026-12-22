@@ -923,8 +923,9 @@ def main():
         roadmap_objc_block,
         "ROADMAP.md agent D ObjC Cocoa section",
     )
-    replace_once(
+    insert_once(
         p("COMPATIBILITY.md"),
+        "## CoreFoundation subset (agent D)",
         "## AArch64 instruction engine (`src/arm64.c`)\n",
         "## CoreFoundation subset (agent D)\n"
         "\n"
@@ -948,8 +949,7 @@ def main():
         "| .app loader (binary Info.plist, Contents/Frameworks) | implemented | Contents/MacOS/<exec>; mb_dyld_dlopen when mb_dyld.h present; marked fallback; exit status propagated |\n"
         "| Window rendering | implemented | X11 pixels + built-in 5x7 ASCII bitmap font; no CoreGraphics/Quartz/CA/Metal |\n"
         "| NSMenu/NSButton/NSTextView/nib/Auto Layout/native menu bar | missing | deferred; not claimed |\n"
-        "\n"
-        "## AArch64 instruction engine (`src/arm64.c`)\n",
+        "\n",
         "COMPATIBILITY.md agent D tables",
     )
     compat_objc_block = (
