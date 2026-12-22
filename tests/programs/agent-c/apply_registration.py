@@ -28,10 +28,11 @@ Shared-file anchors:
     after the hello_bind block ending "fi"; both are below that line, so the
     three anchors are disjoint and order-independent.
     The hook parses run-agent-c.sh's "RESULT <name> PASS|FAIL ..." lines and
-    calls ok/bad itself: 18 PASS for the checks (17 guest tests + NSLog
-    deterministic digest) and 17 "PASS: JIT differential <name> ==
-    interpreter" lines for the interp/JIT comparisons, i.e. +35 PASS and
-    +17 comparisons in the standard tests/run.sh summary.
+    calls ok/bad itself: 32 PASS for the checks (31 guest tests + NSLog
+    deterministic digest) and 31 "PASS: JIT differential <name> ==
+    interpreter" lines for the interp/JIT comparisons, i.e. +63 PASS and
+    +31 comparisons over the pre-agent-C suite (Wave 3 adds 14 tests:
+    +28 PASS and +14 comparisons over the 302/107 baseline).
   * src/main.c and src/shims.c are untouched by agents A and B.
   * No g_sysmap entries are added (no Darwin syscalls), so no key overlap
     with agent A's 286, 301-309, 334, 360, 361, 372, 610, 611.
@@ -201,8 +202,9 @@ def main():
   fi
 
 """
-    replace_once(
+    replace_once_marker(
         p("tests", "run.sh"),
+        "  # ---- agent C: Objective-C runtime + minimal Foundation guest tests",
         "  # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)\n",
         agent_c_block
         + "  # ---- compiled ARM64 Mach-O programs (Clang + LLVM ld64.lld)\n",
@@ -210,8 +212,9 @@ def main():
     )
 
     # 3. src/main.c: resolve ObjC/Foundation symbols and bootstrap classes.
-    replace_once(
+    replace_once_marker(
         p("src", "main.c"),
+        "static void *lookup_shim(const char *name) {",
         '#include "arm64.h"\n\nstatic void usage(void) {\n',
         '#include "arm64.h"\n'
         '#include "mb_objc.h"\n'
@@ -248,8 +251,9 @@ def main():
     )
 
     # 4. src/shims.c: dispatch ObjC/Foundation host IMPs by address.
-    replace_once(
+    replace_once_marker(
         p("src", "shims.c"),
+        "if (mb_objc_shim_call(fn, args, ret)) return 1;",
         "            *ret = f(args[0], args[1], args[2], args[3], args[4], args[5]);\n"
         "            return 1;\n"
         "        }\n"
@@ -291,8 +295,9 @@ def main():
 
     # 4c. src/shims.c: do not host-free pointers from the guest ObjC arena
     # (class_copyPropertyList arrays live there so guest code can read them).
-    replace_once(
+    replace_once_marker(
         p("src", "shims.c"),
+        "if (!p || mb_objc_guest_ptr(p)) return;",
         "static void shim_free(void *p) { free(p); }\n",
         "static void shim_free(void *p) {\n"
         "    extern int mb_objc_guest_ptr(const void *p);\n"
@@ -437,8 +442,9 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
         "unwinding, stack-passed NSLog varargs, thread-safe weak refs.\n",
         "ROADMAP.md next work item 5",
     )
-    replace_once(
+    replace_once_marker(
         p("ROADMAP.md"),
+        "ObjC runtime + minimal Foundation + language gaps (agent C:",
         "| 5 | Basic Objective-C Foundation app | in development | ObjC runtime "
         "+ minimal Foundation (agent C: ABI 2 metadata, dispatch stub, ARC/weak, "
         "NSString/NSArray/NSDictionary/NSNumber/NSData/NSException/NSError/"
@@ -450,8 +456,9 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
         "`tests/programs/agent-c/`) |\n",
         "ROADMAP.md milestone 5 row update",
     )
-    replace_once(
+    replace_once_marker(
         p("ROADMAP.md"),
+        "remaining: guest block copy/dispose helpers",
         "5. ObjC runtime + minimal Foundation in-tree (from-scratch, no "
         "upstream); remaining: protocols, associated objects, blocks, `@throw` "
         "unwinding, stack-passed NSLog varargs, thread-safe weak refs.\n",
@@ -543,8 +550,9 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
         "`arm64.c` `mb_shim_enter` hook |\n",
         "COMPATIBILITY.md NSLog row update",
     )
-    replace_once(
+    replace_once_marker(
         p("COMPATIBILITY.md"),
+        "| Protocols (`protocol_t`, `conformsToProtocol`) | CI-tested |",
         "| Exception unwinding / `@try`/`@catch` landing pads | missing | "
         "personality entries are stubs; `@throw` does not unwind |\n",
         "| Exception unwinding / `@try`/`@catch` landing pads | missing | "
@@ -653,8 +661,9 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
   arena-bounded buffers (bump arena slots not reclaimed until process exit;
   `shim_free` skips them), `@throw` unwinding (personality stubs).
 """
-    replace_once(
+    replace_once_marker(
         p("CHANGELOG.md"),
+        "- objc/foundation explicit gaps:",
         "## 0.3.6 (in development)\n\n",
         "## 0.3.6 (in development)\n\n" + gaps_changelog,
         "CHANGELOG.md agent C language gaps entry",
@@ -674,6 +683,126 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
         "  buffers (bump arena slots not reclaimed until process exit; "
         "`shim_free` skips them).\n",
         "CHANGELOG.md known gaps update",
+    )
+
+    # ------------------------------------------------------------ Wave 3 docs
+    wave3_compat_rows = """| KVC (`valueForKey:` / `setValue:forKey:` + key paths) | CI-tested | getter/setter/ivar auto-discovery, `+accessInstanceVariablesDirectly`, NSNumber boxing, undefined-key methods, batch dictionary access; `tests/programs/agent-c/agent-c-kvc.m` |
+| KVO (single key) | CI-tested | automatic setter KVO via per-class `NSKVONotifying_<Class>`, New/Old/Initial/Prior options, change dictionary kind/old/new keys, context-specific removal; `agent-c-kvo-basic.m`, `agent-c-kvo-options.m` |
+| NSNotificationCenter / NSNotification / NSNotificationQueue | CI-tested | selector and block observations, name/object filtering, tokens, `userInfo`, synchronous queue enqueue; `agent-c-notification-selector.m`, `agent-c-notification-block.m` |
+| NSMethodSignature / NSInvocation | CI-tested | type-encoding parser, integer/pointer arguments (indices 2..5), x0 return, `invokeWithTarget:`, `retainArguments`, `performSelector:`; `agent-c-invocation.m` |
+| Method swizzling / replacement | CI-tested | `class_addMethod`, `class_replaceMethod`, `method_setImplementation`, `method_exchangeImplementations`, argument/return introspection, `object_setClass`; mutates the same method table used by class registration (host-registered Foundation/AppKit-path class methods can be swapped and restored); `agent-c-swizzle.m` |
+| Class clusters / NS<->CF bridge | CI-tested | `__NSCFString`/`__NSCFArray`/`__NSCFDictionary`/`__NSCFNumber`/`__NSCFData` factories, cached NSString<->CFString/NSArray<->CFArray/NSNumber<->CFNumber/NSData<->CFData identity, type-ID mapping; `agent-c-bridging.m` |
+| `@synchronized` | CI-tested | per-object recursive mutex, nested regions and guest thread exclusion; `agent-c-sync.m` |
+| NSFastEnumeration | CI-tested | `countByEnumeratingWithState:objects:count:` on NSArray/NSDictionary with guest-arena batches; `agent-c-fastenum.m` |
+| NSProxy | CI-tested | root proxy class with `methodSignatureForSelector:`/`forwardInvocation:` forwarding through `invokeWithTarget:`; `agent-c-proxy.m` |
+| Struct/union `@property` synthesis | CI-tested | <=16-byte integer/pointer composites via a guest return trampoline (x0/x1) and host setter (x2/x3); **HFA structs (CGPoint/CGRect) are NOT synthesized** (no FP-field layout; use manual accessors); `agent-c-struct-property.m` |
+| `+initialize` thread safety | CI-tested | one initializer per class, other threads wait on the init condition before dispatch; `agent-c-initialize-thread.m` |
+| Weak zeroing stress | CI-tested | weak slots zeroed under concurrent allocate/release; `agent-c-weak-stress.m` |
+| Documented gaps (Wave 3) | explicit | collection KVO (Insertion/Removal/Replacement, indexes key) and dotted KVO key paths not observed; observers not retained; direct ivar KVO needs manual will/did; NSInvocation struct/float/double args, struct returns, >4 user arguments and object return retention; direct `CFGetTypeID` on an NS object, CFDictionary -> NS, CFBoolean/CFURL/CFDate; HFA structs (CGPoint/CGRect) are not synthesized as properties, nor are FP/HFA or >16-byte structs and array/vector properties; swizzling classifies IMPs outside the main image segments as host; notification queue/coalescing is synchronous; enumeration mutation not detected; NSProxy default `methodSignatureForSelector:` is nil |
+"""
+    replace_once(
+        p("COMPATIBILITY.md"),
+        "| Thread-safe weak references | CI-tested | weak/refcount tables "
+        "under the `mb_thread.h` mutex; `objc_loadWeakRetained` retains under "
+        "the lock; concurrent release/load/store/destroy test |\n",
+        "| Thread-safe weak references | CI-tested | weak/refcount tables "
+        "under the `mb_thread.h` mutex; `objc_loadWeakRetained` retains under "
+        "the lock; concurrent release/load/store/destroy test |\n"
+        + wave3_compat_rows,
+        "COMPATIBILITY.md Wave 3 rows",
+    )
+    wave3_arch = """## Wave 3 Objective-C runtime breadth (agent C)
+
+`src/objc_guest_call.c` re-enters the ARM64 engine for guest IMPs called
+from host code (KVC accessors, KVO observers, notification selectors and
+blocks, NSInvocation targets, NSProxy forwarding) through a synthetic
+trampoline page, capturing x0/x1/v0 and passing d0; nested calls keep
+every caller stack acceptable to `mem_ok()` by appending the seen stacks
+as segments to the main and active images.  `src/objc_kvc.c` implements
+KVC accessor/ivar discovery and key paths, `src/objc_kvo.c` the observer
+table and per-class `NSKVONotifying_<Class>` setter overrides,
+`src/foundation/ns_notification_center.c` NSNotification/Center/Queue,
+`src/objc_invocation.c` NSMethodSignature/NSInvocation,
+`src/objc_swizzle.c` method replacement/exchange/introspection,
+`src/objc_cluster.c` the `__NSCF*` class clusters and the cached
+NS<->CF bridge, `src/objc_sync.c` the per-object recursive
+`@synchronized` table, `src/objc_fastenum.c` NSArray/NSDictionary
+enumeration batches in the guest arena, and `src/objc_proxy.c` NSProxy
+forwarding; `objc_class_register.c` serialises `+initialize` with a
+condition variable; `objc_properties.c` synthesizes accessors for
+<=16-byte integer/pointer struct/union properties through a guest return
+trampoline page attached to the image being registered (HFA structs such
+as CGPoint/CGRect are skipped: no FP-field synthesis).  Known gaps are
+listed in COMPATIBILITY.md (Documented gaps (Wave 3)).
+
+"""
+    replace_once_marker(
+        p("ARCHITECTURE.md"),
+        "## Wave 3 Objective-C runtime breadth (agent C)",
+        "## Objective-C Cocoa classes, IMP returns and ObjCApp (agent D)\n",
+        wave3_arch
+        + "## Objective-C Cocoa classes, IMP returns and ObjCApp (agent D)\n",
+        "ARCHITECTURE.md Wave 3 section",
+    )
+    wave3_roadmap = """## Objective-C runtime breadth (agent C, Wave 3)
+
+Landed: KVC (`valueForKey:`/`setValue:` + key paths), KVO (single key,
+automatic setter KVO, New/Old/Initial/Prior), NSNotificationCenter and
+NSNotificationQueue, NSMethodSignature/NSInvocation, method swizzling /
+replacement, `__NSCF*` class clusters + NS<->CF bridge, `@synchronized`,
+NSFastEnumeration, NSProxy forwarding, struct/union `@property` synthesis
+(<=16 bytes non-FP; HFA structs such as CGPoint/CGRect are skipped),
+`+initialize` thread safety.  Remaining gaps:
+collection KVO and dotted KVO key paths, NSInvocation struct/float
+arguments and struct returns, direct CFGetTypeID on NS objects,
+CFDictionary -> NS, HFA (CGPoint/CGRect) and >16-byte struct properties,
+enumeration mutation detection, notification queue coalescing.  Tests:
+`tests/programs/agent-c/agent-c-kvc.m`, `agent-c-kvo-basic.m`,
+`agent-c-kvo-options.m`, `agent-c-notification-selector.m`,
+`agent-c-notification-block.m`, `agent-c-invocation.m`,
+`agent-c-swizzle.m`, `agent-c-bridging.m`, `agent-c-struct-property.m`,
+`agent-c-sync.m`, `agent-c-initialize-thread.m`,
+`agent-c-weak-stress.m`, `agent-c-fastenum.m`, `agent-c-proxy.m`.
+
+"""
+    replace_once_marker(
+        p("ROADMAP.md"),
+        "## Objective-C runtime breadth (agent C, Wave 3)",
+        "## Next work items\n",
+        wave3_roadmap + "## Next work items\n",
+        "ROADMAP.md Wave 3 section",
+    )
+    wave3_changelog = """- objc: Wave 3 runtime breadth (agent C): KVC (`valueForKey:`/
+  `setValue:` + key paths + `+accessInstanceVariablesDirectly`),
+  KVO (single-key observation, per-class `NSKVONotifying_<Class>`
+  setter overrides, New/Old/Initial/Prior and change dictionary keys),
+  NSNotificationCenter/NSNotification/NSNotificationQueue (selector +
+  block observations, tokens, userInfo), NSMethodSignature/NSInvocation
+  (subset b: integer/pointer args, x0 return), method swizzling and
+  replacement API, `__NSCF*` class clusters + cached NS<->CF bridge,
+  `@synchronized` per-object recursive mutex, NSFastEnumeration for
+  NSArray/NSDictionary, NSProxy forwarding, struct/union `@property`
+  synthesis (<=16 bytes non-FP; HFA CGPoint/CGRect skipped), and
+  `+initialize` thread safety; 14 new
+  guest tests in `tests/programs/agent-c/` (`agent-c-kvc`,
+  `agent-c-kvo-basic`, `agent-c-kvo-options`,
+  `agent-c-notification-selector`, `agent-c-notification-block`,
+  `agent-c-invocation`, `agent-c-swizzle`, `agent-c-bridging`,
+  `agent-c-struct-property`, `agent-c-sync`, `agent-c-initialize-thread`,
+  `agent-c-weak-stress`, `agent-c-fastenum`, `agent-c-proxy`).
+- known gaps (explicit, not silent): collection KVO and dotted KVO key
+  paths, NSInvocation struct/float/double arguments and struct returns,
+  direct `CFGetTypeID` on NS objects and CFDictionary -> NS,
+  HFA (CGPoint/CGRect) and >16-byte struct properties, enumeration mutation detection,
+  notification queue coalescing, NSProxy default methodSignature nil.
+
+"""
+    replace_once_marker(
+        p("CHANGELOG.md"),
+        "- objc: Wave 3 runtime breadth (agent C):",
+        "## 0.3.6 (in development)\n\n",
+        "## 0.3.6 (in development)\n\n" + wave3_changelog,
+        "CHANGELOG.md Wave 3 entry",
     )
 
     print("registration check passed (dry run)" if CHECK

@@ -68,8 +68,28 @@ const char *method_getTypeEncoding(void *method);
 void *method_getName(void *method);
 void *method_getImplementation(void *method);
 void *class_getMethodImplementation(void *cls, void *sel);
+void *class_getMethodImplementation_stret(void *cls, void *sel);
 int class_respondsToSelector(void *cls, void *sel);
 int object_respondsToSelector(void *obj, void *sel);
+/* Method swizzling / replacement surface (Wave 3, DC3.7 a). */
+int class_addMethod(void *cls, void *sel, void *imp, const char *types);
+void *class_replaceMethod(void *cls, void *sel, void *imp, const char *types);
+void *method_setImplementation(void *method, void *imp);
+void method_exchangeImplementations(void *m1, void *m2);
+unsigned method_getNumberOfArguments(void *method);
+void method_getArgumentType(void *method, unsigned index, char *dst,
+                            size_t dst_len);
+void method_getReturnType(void *method, char *dst, size_t dst_len);
+char *method_copyArgumentType(void *method, unsigned index);
+char *method_copyReturnType(void *method);
+void *object_setClass(void *obj, void *cls);
+
+/* @synchronized (DC3.4 a): per-object recursive mutex. */
+int objc_sync_enter(void *obj);
+int objc_sync_exit(void *obj);
+
+/* NSFastEnumeration mutation callback (DC3.5 a; no-op in this subset). */
+void objc_enumerationMutation(void *obj);
 void *class_getInstanceVariable(void *cls, const char *name);
 void *object_getIvar(void *obj, void *ivar);
 void object_setIvar(void *obj, void *ivar, void *value);

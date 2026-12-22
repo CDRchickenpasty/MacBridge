@@ -44,14 +44,17 @@ JITSUM="$TMP/jitsum.txt"
 
 # Failure diagnostics are accumulated and printed at the very end so the
 # whole per-test result set stays visible in the tail of CI logs.
+# Every loader run is wrapped in a timeout so a hung guest program (sync /
+# +initialize / weak stress) reports rc=124 instead of stalling CI.
+RUN_TIMEOUT="${MB_TEST_TIMEOUT:-60}"
 debug_dump() {
   local name=$1 bin=$2 show_interp=${3:-1} want_jit=${4:-0}
   local dbg="" out_tail=""
   if [[ $show_interp == 1 ]]; then
-    dbg=$(MB_OBJC_DEBUG=1 MB_JIT=0 "$LOADER" "$bin" 2>&1 |
+    dbg=$(MB_OBJC_DEBUG=1 MB_JIT=0 timeout "$RUN_TIMEOUT" "$LOADER" "$bin" 2>&1 |
           grep -E 'objc: send|objc: super2|objc: methods|objc: load|objc: category|objcdbg|nslogdbg|nsstrdbg|nsfmtdbg|faulting|unimplemented|mb-loader: arm64' |
           tail -n 30)
-    out_tail=$(MB_JIT=0 "$LOADER" "$bin" 2>&1 | tail -2)
+    out_tail=$(MB_JIT=0 timeout "$RUN_TIMEOUT" "$LOADER" "$bin" 2>&1 | tail -2)
   fi
   if [[ -n "$dbg" ]]; then
     {
@@ -73,7 +76,7 @@ debug_dump() {
   if [[ ${JIT_DBG_SHOWN:-0} == 0 && $want_jit == 1 ]]; then
     JIT_DBG_SHOWN=1
     local tr lastpc
-    tr=$(MB_JIT=1 MB_TRACE=1 "$LOADER" "$bin" 2>&1 | tail -6 || true)
+    tr=$(MB_JIT=1 MB_TRACE=1 timeout "$RUN_TIMEOUT" "$LOADER" "$bin" 2>&1 | tail -6 || true)
     {
       echo "--- JIT trace tail ($name) ---"
       printf '%s\n' "$tr"
@@ -124,8 +127,8 @@ check_test() {
     return
   fi
   local out0 rc0 out1 rc1
-  out0=$(MB_JIT=0 "$LOADER" "$bin" 2>&1); rc0=$?
-  out1=$(env -u MB_NO_JIT MB_JIT=1 "$LOADER" "$bin" 2>&1); rc1=$?
+  out0=$(MB_JIT=0 timeout "$RUN_TIMEOUT" "$LOADER" "$bin" 2>&1); rc0=$?
+  out1=$(env -u MB_NO_JIT MB_JIT=1 timeout "$RUN_TIMEOUT" "$LOADER" "$bin" 2>&1); rc1=$?
   local eq=no mk=no
   [[ "$out0" == "$out1" ]] && eq=yes
   [[ "$out0" == *"$marker"* ]] && mk=yes
@@ -178,6 +181,20 @@ check_test agent-c-varargs "OK objc-varargs"
 check_test agent-c-mutable-string "OK objc-mutable-string"
 check_test agent-c-weak-concurrent "OK objc-weak-concurrent"
 check_test agent-c-register-image "OK objc-register-image"
+check_test agent-c-kvc "OK objc-kvc"
+check_test agent-c-kvo-basic "OK objc-kvo-basic"
+check_test agent-c-kvo-options "OK objc-kvo-options"
+check_test agent-c-notification-selector "OK objc-notification-selector"
+check_test agent-c-notification-block "OK objc-notification-block"
+check_test agent-c-invocation "OK objc-invocation"
+check_test agent-c-swizzle "OK objc-swizzle"
+check_test agent-c-bridging "OK objc-bridging"
+check_test agent-c-struct-property "OK objc-struct-property"
+check_test agent-c-sync "OK objc-sync"
+check_test agent-c-initialize-thread "OK objc-initialize-thread"
+check_test agent-c-weak-stress "OK objc-weak-stress"
+check_test agent-c-fastenum "OK objc-fastenum"
+check_test agent-c-proxy "OK objc-proxy"
 
 if [[ -x "$OUT/agent-c-foundation-nslog" ]]; then
   d1=$(MB_JIT=0 "$LOADER" "$OUT/agent-c-foundation-nslog" 2>&1 | sha256sum | cut -d' ' -f1)
@@ -201,6 +218,10 @@ echo
 echo "===== agent-c JIT trace (first JIT-only failure) ====="
 cat "$JITSUM"
 echo "===== end JIT trace ====="
+echo
+echo "===== agent-c failure summary ====="
+cat "$SUMMARY"
+echo "===== end summary ====="
 echo
 echo "===== agent-c results ====="
 cat "$RESULTS"

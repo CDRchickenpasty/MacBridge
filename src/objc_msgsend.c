@@ -64,6 +64,24 @@ static uint64_t mb_dispatch_at(mb_class_t *start, uint64_t self,
         out->sel = sel;
     }
     if (!m) {
+        if (self && mb_objc_proxy_class()) {
+            mb_class_t *rcls = *(mb_class_t **)(uintptr_t)self;
+            mb_class_t *pcls = mb_objc_proxy_class();
+            int is_proxy = 0;
+            for (mb_class_t *c = rcls; c; c = c->superclass)
+                if (c == pcls) { is_proxy = 1; break; }
+            if (is_proxy &&
+                mb_objc_lookup_method_entry(rcls, "forwardInvocation:")) {
+                if (out) {
+                    out->imp = (uint64_t)(uintptr_t)mb_objc_proxy_forward_imp();
+                    out->kind = MB_IMP_HOST_NORMAL;
+                    out->fp_ptr = (uint64_t)(uintptr_t)mb_objc_fp_snapshot();
+                    out->self = self;
+                    out->sel = sel;
+                }
+                return 1;
+            }
+        }
         if (out) { out->imp = 0; out->kind = MB_IMP_NONE; }
         return 0;
     }
