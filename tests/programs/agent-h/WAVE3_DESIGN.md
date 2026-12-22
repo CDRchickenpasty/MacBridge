@@ -1247,7 +1247,7 @@ NSInvocation paths are used.
   suite now 20 tests total, 40 PASS lines of which 24 are new).
 - Same branch job also passed: registration `--check` → apply →
   `--check` (`would patch` 0) → second apply (no `patched ` lines) on
-  the branch tree; `MB-STUB` grep 0; gcc and clang `-Werror` compiles;
+  the branch tree; stub-marker grep 0; gcc and clang `-Werror` compiles;
   ObjCApp/agent-d tests/TestApp.app builds; Xvfb + full `tests/run.sh`.
 - Registration idempotency on plain main `054dec2` passed in the same
   job (`--check` → apply → `--check` → second apply, no changes,
@@ -1523,3 +1523,4 @@ ProcessInfo symbol quote (`src/shims.c` 533-535):
   `apply_registration.py` runs), so shared `ci.yml` keeps its strict
   302/107 assertions; registered-tree numbers remain 326/119 as
   recorded in section 7.
+
