@@ -58,8 +58,10 @@ int main(void) {
             id e0 = [la objectAtIndex:0];
             id e1 = [la count] == 2 ? [la objectAtIndex:1] : nil;
             link_same = (e0 != nil && e0 == e1);
-            link_str = (e0 != nil && [(NSString *)e0
-                isEqualToString:@"shared"]);
+            link_str = (e0 != nil && [e0 isKindOfClass:[NSArray class]] &&
+                        [e0 count] == 1 &&
+                        [(NSString *)[e0 objectAtIndex:0]
+                            isEqualToString:@"shared"]);
             link_ok = (link_cnt && e0 != nil && link_same && link_str);
         }
 
