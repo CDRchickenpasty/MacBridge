@@ -1394,14 +1394,18 @@ static uint64_t enc_ref_uid(enc_state_t *s, void *obj, int depth) {
     }
     if (mb_h_io_is_value(obj)) {
         uint64_t uid = enc_ref_add(s, obj);
-        s->objects->items[uid] = enc_value_node(s, obj);
-        if (!s->objects->items[uid]) enc_fail(s, "invalid NSValue");
+        /* enc_value_node appends the class-info entry and may realloc
+         * s->objects->items, so compute it before indexing the array. */
+        mb_h_io_bnode_t *node = enc_value_node(s, obj);
+        s->objects->items[uid] = node;
+        if (!node) enc_fail(s, "invalid NSValue");
         return uid;
     }
     if (mb_h_io_is_indexset(obj)) {
         uint64_t uid = enc_ref_add(s, obj);
-        s->objects->items[uid] = enc_indexset_node(s, obj);
-        if (!s->objects->items[uid]) enc_fail(s, "invalid NSIndexSet");
+        mb_h_io_bnode_t *node = enc_indexset_node(s, obj);
+        s->objects->items[uid] = node;
+        if (!node) enc_fail(s, "invalid NSIndexSet");
         return uid;
     }
     if (mb_nsarray_is_obj(obj)) {
