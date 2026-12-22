@@ -16,6 +16,9 @@ Related reports in this directory: `SHIM_GAP_AUDIT.md` (T1 gap report),
 Signoff is requested before any T4–T6 implementation; this section records
 the proposals and, after the owner's answer, the approval line.
 
+**Owner signoff recorded before implementation: DA3.1 (a), DA3.2 (a),
+DA3.3 (a), DA3.4 (a) approved as recommended.**
+
 ### DA3.1 — shim ABI shape
 
 **Proposal: (a) one ABI-aware table with a per-symbol flag.**  Keep

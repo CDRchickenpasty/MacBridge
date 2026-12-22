@@ -78,9 +78,9 @@ table or `g_shims`), **deferred** = still a gap after this wave.
 | symbol | currently shimmed | needed for Apple-linked ObjC app |
 |---|---|---|
 | `_sin`, `_cos`, `_tan`, `_asin`, `_acos`, `_atan`, `_atan2` | gap | yes — added as MB_SHIM_ABI_FP shims |
-| `_sinh`, `_cosh`, `_tanh`, `_asinh`, `_acosh`, `_atanh` | gap | yes — added |
+| `_sinh`, `_cosh`, `_tanh` | gap | yes — added |
 | `_sqrt`, `_pow`, `_exp`, `_exp2`, `_expm1`, `_log`, `_log2`, `_log10`, `_log1p`, `_cbrt`, `_hypot` | gap | yes — added |
-| `_fabs`, `_floor`, `_ceil`, `_round`, `_trunc`, `_fmod`, `_remainder`, `_fmin`, `_fmax`, `_copysign`, `_ldexp`, `_frexp`, `_modf`, `_scalbn`, `_nan` | gap | yes — added |
+| `_fabs`, `_floor`, `_ceil`, `_round`, `_fmod`, `_fmin`, `_fmax`, `_copysign`, `_ldexp`, `_modf` | gap | yes — added |
 | `_sinf`/`_cosf`/`_sqrtf`/`_powf` and the rest of the `f`/`l` variants | gap | common — deferred (single-precision needs s-register adapters) |
 
 ## os_log family (libsystem_trace)
