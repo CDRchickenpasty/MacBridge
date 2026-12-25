@@ -22,6 +22,8 @@
 #include <sys/time.h>
 #include <sys/uio.h>
 #include <sys/random.h>
+#include <sys/auxv.h>
+#include <elf.h>
 #include <limits.h>
 
 #include "mb_cf.h"
@@ -54,6 +56,29 @@ static char *mb_progname;
 static int mb_nxargc;
 static char **mb_nxargv;
 
+/* Agent A Wave 4: libSystem stack-protector guard (Mach-O
+ * ___stack_chk_guard / C __stack_chk_guard).  A data symbol, not a
+ * function; shims_ctor initialises the 8-byte guard from
+ * getauxval(AT_RANDOM) before main.  The fixed constant is only the
+ * fallback when getauxval fails or yields zero. */
+#ifndef AT_RANDOM
+#define AT_RANDOM 25
+#endif
+static uintptr_t g_stack_chk_guard = 0x9e3779b97f4a7c15ULL;
+
+/* Trivial C runtime handle slot (Mach-O ___dso_handle / C __dso_handle):
+ * only its address/handle is observed by static destructor registration. */
+static uintptr_t g_dso_handle;
+
+static void shim_stack_chk_guard_init(void) {
+    unsigned long at_random = getauxval(AT_RANDOM);
+    if (at_random) {
+        uintptr_t canary = 0;
+        memcpy(&canary, (const void *)(uintptr_t)at_random, sizeof(canary));
+        if (canary) g_stack_chk_guard = canary;
+    }
+}
+
 void mb_shims_set_args(int argc, char **argv) {
     mb_nxargc = argc;
     mb_nxargv = argv;
@@ -62,12 +87,16 @@ void mb_shims_set_args(int argc, char **argv) {
 
 __attribute__((constructor))
 static void shims_ctor(void) {
+    shim_stack_chk_guard_init();
+    g_dso_handle = (uintptr_t)&g_dso_handle;
     mb_stdoutp = stdout;
     mb_stderrp = stderr;
     mb_stdinp = stdin;
 }
 
 void mb_shims_init(void) {
+    shim_stack_chk_guard_init();
+    g_dso_handle = (uintptr_t)&g_dso_handle;
     mb_stdoutp = stdout;
     mb_stderrp = stderr;
     mb_stdinp = stdin;
@@ -323,7 +352,12 @@ static void shim_arc4random_buf(void *buf, size_t n) {
 
 /* ---------------------------------------------------------------- stack check */
 
-static void shim_stack_chk_fail(void) { abort(); }
+static void shim_stack_chk_fail(void) {
+    static const char msg[] = "mb-loader: guest stack smashing detected\n";
+    ssize_t written = write(STDERR_FILENO, msg, sizeof(msg) - 1);
+    (void)written;
+    abort();
+}
 
 /* ================================================================ agent A
  * Wave 3: full-register shim ABI (src/mb_shim_abi.h), by-value CG/CT
@@ -1239,6 +1273,47 @@ static uint64_t shim_is_os_version_at_least(uint64_t major, uint64_t minor,
     return (uint64_t)shim_version_at_least(major, minor, patch);
 }
 
+/* ---------------------------------------------------------------- guest data symbols */
+
+/* 1 when [addr, addr + len) lies inside one of the libSystem data
+ * symbols exposed to the guest from the host binary's .bss/.data (stack
+ * guard, dso handle, argv/environ, stdio pointers, os_log_default).
+ * The ARM64 engine's mem_ok() only knows guest image/stack mappings;
+ * src/arm64.c asks this hook before rejecting a guest access. */
+static int shim_guest_data_range(uint64_t addr, size_t len,
+                                 const void *base, size_t size) {
+    if (!addr || len == 0) return 0;
+    uint64_t b = (uint64_t)(uintptr_t)base;
+    if (addr < b) return 0;
+    uint64_t off = addr - b;
+    if (off > size || len > size - off) return 0;
+    return 1;
+}
+
+int mb_shim_guest_data_ok(uint64_t addr, size_t len) {
+    if (shim_guest_data_range(addr, len, &g_stack_chk_guard,
+                              sizeof(g_stack_chk_guard))) return 1;
+    if (shim_guest_data_range(addr, len, &g_dso_handle,
+                              sizeof(g_dso_handle))) return 1;
+    if (shim_guest_data_range(addr, len, &mb_nxargc, sizeof(mb_nxargc)))
+        return 1;
+    if (shim_guest_data_range(addr, len, &mb_nxargv, sizeof(mb_nxargv)))
+        return 1;
+    if (shim_guest_data_range(addr, len, &mb_progname, sizeof(mb_progname)))
+        return 1;
+    if (shim_guest_data_range(addr, len, &mb_oslog_default,
+                              sizeof(mb_oslog_default))) return 1;
+    if (shim_guest_data_range(addr, len, &mb_stdoutp, sizeof(mb_stdoutp)))
+        return 1;
+    if (shim_guest_data_range(addr, len, &mb_stderrp, sizeof(mb_stderrp)))
+        return 1;
+    if (shim_guest_data_range(addr, len, &mb_stdinp, sizeof(mb_stdinp)))
+        return 1;
+    if (shim_guest_data_range(addr, len, &environ, sizeof(environ)))
+        return 1;
+    return 0;
+}
+
 /* ---------------------------------------------------------------- table */
 
 typedef struct { const char *name; void *fn; } shim_entry_t;
@@ -1500,6 +1575,8 @@ void *mb_shim_lookup(const char *name) {
     if (strcmp(name, "_NXArgc") == 0) return &mb_nxargc;
     if (strcmp(name, "_NXArgv") == 0) return &mb_nxargv;
     if (strcmp(name, "_os_log_default") == 0) return &mb_oslog_default;
+    if (strcmp(name, "___stack_chk_guard") == 0) return &g_stack_chk_guard;
+    if (strcmp(name, "___dso_handle") == 0) return &g_dso_handle;
     if (strcmp(name, "_environ") == 0) return &environ;
     void *hio = mb_foundation_io_lookup_symbol(name);
     if (hio) return hio;

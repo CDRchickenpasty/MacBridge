@@ -226,10 +226,11 @@ def main():
         + "  # ---- syscall translation: hello writes 14 bytes; check exact stdout only\n",
         "tests/run.sh agent A block",
     )
-    # 2b. Extend the agent A loop with the rights, worker-JIT and Wave 3
-    #     tests.  A pre-wave-2 list (as inserted by step 2 above) and the
-    #     wave-2 list on main 054dec2 both transition to the Wave 3 list;
-    #     the Wave 3 list counts as already applied.
+    # 2b. Extend the agent A loop with the rights, worker-JIT and Wave 3/4
+    #     tests.  A pre-wave-2 list (as inserted by step 2 above), the
+    #     wave-2 list on main 054dec2 and the Wave 3 list on main 4bae21b
+    #     all transition to the Wave 4 list; the Wave 4 list counts as
+    #     already applied.
     loop_old = (
         "  for t in agent-a-pthread-basic agent-a-tls agent-a-mach-port \\\n"
         "           agent-a-mach-errors; do\n"
@@ -246,10 +247,18 @@ def main():
         "           agent-a-cg-byvalue agent-a-ct-byvalue agent-a-oslog \\\n"
         "           agent-a-platform agent-a-libsystem-audit; do\n"
     )
+    loop_wave4 = (
+        "  for t in agent-a-pthread-basic agent-a-tls agent-a-mach-port \\\n"
+        "           agent-a-mach-errors agent-a-mach-rights \\\n"
+        "           agent-a-jit-threads agent-a-shim-fp \\\n"
+        "           agent-a-cg-byvalue agent-a-ct-byvalue agent-a-oslog \\\n"
+        "           agent-a-platform agent-a-libsystem-audit \\\n"
+        "           agent-a-stack-chk; do\n"
+    )
     ensure_loop_final(
         p("tests", "run.sh"),
-        [loop_old, loop_wave2],
-        loop_wave3,
+        [loop_old, loop_wave2, loop_wave3],
+        loop_wave4,
         "tests/run.sh agent A loop new tests",
     )
 
@@ -272,6 +281,7 @@ def main():
         "agent-a-oslog          O2",
         "agent-a-platform       O2",
         "agent-a-libsystem-audit O2",
+        "agent-a-stack-chk      O2",
     ]
     present_names = set()
     for line in manifest_lines:
@@ -320,6 +330,21 @@ def main():
         "LD64_FLAGS=(-arch arm64 -platform_version macos 11.0 11.0 -e _main "
         "-undefined dynamic_lookup)\n",
         "build-clang-programs.sh dynamic_lookup",
+    )
+    # A separate case before the agent E case keeps F's later anchor
+    # (`case "$src" in\n    */tests/programs/agent-e/*)`) intact on a
+    # fresh 054dec2 tree, where this script runs before F's.
+    replace_once(
+        p("scripts", "build-clang-programs.sh"),
+        '  extra=()\n  extra_objs=("$TMP/support.o")\n',
+        '  extra=()\n'
+        '  extra_objs=("$TMP/support.o")\n'
+        '  case "$src" in\n'
+        '    */tests/programs/agent-a/agent-a-stack-chk.c)\n'
+        '      extra+=(-fstack-protector-all)\n'
+        '      ;;\n'
+        '  esac\n',
+        "build-clang-programs.sh agent-a stack protector flags",
     )
 
     # 5. src/darwin_syscall.c: table entries (x86-64 ptrace path).

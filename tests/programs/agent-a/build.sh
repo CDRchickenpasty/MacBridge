@@ -17,9 +17,12 @@ trap 'rm -rf "$TMP"' EXIT
 for t in agent-a-pthread-basic agent-a-tls agent-a-mach-port agent-a-mach-errors \
          agent-a-mach-rights agent-a-jit-threads agent-a-shim-fp \
          agent-a-cg-byvalue agent-a-ct-byvalue agent-a-oslog \
-         agent-a-platform agent-a-libsystem-audit; do
-  "$CC" --target=arm64-apple-macos11 -O2 -ffreestanding -fno-builtin \
-        -fno-stack-protector -ffp-contract=off -c "$HERE/$t.c" -o "$TMP/$t.o"
+         agent-a-platform agent-a-libsystem-audit agent-a-stack-chk; do
+  cflags=(-O2 -ffreestanding -fno-builtin -fno-stack-protector -ffp-contract=off)
+  if [ "$t" = agent-a-stack-chk ]; then
+    cflags=(-O2 -ffreestanding -fno-builtin -fstack-protector-all -ffp-contract=off)
+  fi
+  "$CC" --target=arm64-apple-macos11 "${cflags[@]}" -c "$HERE/$t.c" -o "$TMP/$t.o"
   "$LD" -arch arm64 -platform_version macos 11.0 11.0 -e _main \
         -undefined dynamic_lookup -o "$OUT/$t" "$TMP/$t.o" "$TMP/support.o"
   echo "built $OUT/$t"
