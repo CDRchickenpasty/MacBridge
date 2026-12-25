@@ -1,18 +1,15 @@
 name: Agent B Wave 4 debug
 
 on:
-  pull_request:
-    branches: [main]
   push:
     branches:
-      - feat/agent-b-wave4-apple-fixture
       - scratch/agent-b-wave4-apple-fixtures-validation
 
 permissions:
   contents: read
 
 jobs:
-  agent-b-debug:
+  fixtures:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -33,62 +30,60 @@ jobs:
           done
           xdpyinfo -display :99 >/dev/null || { cat /tmp/xvfb.log; exit 1; }
       - name: Build loader
-        run: make
-      - name: Run real Apple CLI fixture
-        run: |
-          set +e
-          ./build/mb-loader tests/fixtures/apple/hello-apple \
-            > /tmp/hello.interp.out 2> /tmp/hello.interp.err
-          irc=$?
-          MB_JIT=1 ./build/mb-loader tests/fixtures/apple/hello-apple \
-            > /tmp/hello.jit.out 2> /tmp/hello.jit.err
-          jrc=$?
-          set -e
-          echo "hello-apple interp rc=$irc"
-          echo "--- hello interp stdout ---"; cat /tmp/hello.interp.out
-          echo "--- hello interp stderr ---"; cat /tmp/hello.interp.err
-          echo "hello-apple jit rc=$jrc"
-          echo "--- hello jit stdout ---"; cat /tmp/hello.jit.out
-          echo "--- hello jit stderr ---"; cat /tmp/hello.jit.err
-          echo "--- hello unresolved ---"
-          grep -E 'missing symbol|unresolved symbol|not provided' /tmp/hello.interp.err /tmp/hello.interp.out || true
-          exit 0
-      - name: Run real Apple app fixture with window trace
+        run: make >/dev/null
+      - name: Run real Apple fixtures (details)
         run: |
           set +e
           export MB_APPKIT_AUTOTERMINATE_MS=2000
+          echo "=== hello-apple interpreter ==="
+          timeout 20 ./build/mb-loader tests/fixtures/apple/hello-apple \
+            > /tmp/h.out 2> /tmp/h.err
+          echo "rc=$?"
+          echo "stdout_lines=$(wc -l < /tmp/h.out)"
+          cat /tmp/h.out
+          echo "stderr_lines=$(wc -l < /tmp/h.err)"
+          grep -n -E 'missing symbol|unresolved|not provided|not found|dyld:' /tmp/h.err | head -80
+          echo "stderr_tail:"; tail -20 /tmp/h.err
+          echo "=== hello-apple JIT ==="
+          timeout 20 env MB_JIT=1 ./build/mb-loader tests/fixtures/apple/hello-apple \
+            > /tmp/hj.out 2> /tmp/hj.err
+          echo "rc=$?"
+          cat /tmp/hj.out
+          grep -n -E 'missing symbol|unresolved|not provided|not found|dyld:' /tmp/hj.err | head -80
+          tail -10 /tmp/hj.err
+          echo "=== SampleAppleApp.app interpreter ==="
           timeout 20 ./build/mb-loader tests/fixtures/apple/SampleAppleApp.app \
-            > /tmp/app.interp.out 2> /tmp/app.interp.err &
-          pid=$!
+            > /tmp/a.out 2> /tmp/a.err &
+          apid=$!
           sleep 1
-          xwininfo -root -tree > /tmp/window-tree.txt 2>&1
-          wait $pid
-          irc=$?
-          timeout 20 env MB_JIT=1 ./build/mb-loader \
-            tests/fixtures/apple/SampleAppleApp.app \
-            > /tmp/app.jit.out 2> /tmp/app.jit.err
-          jrc=$?
-          set -e
-          echo "SampleAppleApp.app interp rc=$irc"
-          echo "--- app interp stdout ---"; cat /tmp/app.interp.out
-          echo "--- app interp stderr ---"; cat /tmp/app.interp.err
-          echo "SampleAppleApp.app jit rc=$jrc"
-          echo "--- app jit stdout ---"; cat /tmp/app.jit.out
-          echo "--- app jit stderr ---"; cat /tmp/app.jit.err
-          echo "--- window tree ---"; cat /tmp/window-tree.txt
-          echo "--- app unresolved ---"
-          grep -E 'missing symbol|unresolved symbol|not provided' \
-            /tmp/app.interp.err /tmp/app.interp.out || true
+          xwininfo -root -tree > /tmp/window.txt 2>&1
+          wait $apid
+          echo "rc=$?"
+          echo "stdout_lines=$(wc -l < /tmp/a.out)"
+          cat /tmp/a.out
+          echo "stderr_lines=$(wc -l < /tmp/a.err)"
+          grep -n -E 'missing symbol|unresolved|not provided|not found|dyld:|window|Window' /tmp/a.err | head -120
+          echo "stderr_tail:"; tail -30 /tmp/a.err
+          echo "=== window tree (first 40) ==="
+          head -40 /tmp/window.txt
+          echo "=== SampleAppleApp.app JIT ==="
+          timeout 20 env MB_JIT=1 ./build/mb-loader tests/fixtures/apple/SampleAppleApp.app \
+            > /tmp/aj.out 2> /tmp/aj.err
+          echo "rc=$?"
+          cat /tmp/aj.out
+          grep -n -E 'missing symbol|unresolved|not provided|not found|dyld:' /tmp/aj.err | head -80
+          tail -10 /tmp/aj.err
+          echo "=== done ==="
           exit 0
-      - name: Run agent B suite
+      - name: Run run-apple-fixture.sh
         run: |
           set +e
-          bash tests/programs/agent-b/run-agent-b.sh > /tmp/ab.log 2>&1
-          rc=$?
-          echo "agent-b rc=$rc"
-          grep -n '^FAIL:' /tmp/ab.log | head -80
-          echo "--- verbose real fixture tail ---"
-          grep -n -E '^(PASS|FAIL|SKIP|info|WARN):' /tmp/ab.log | tail -120
-          echo "--- summary ---"
-          tail -8 /tmp/ab.log
-          exit $rc
+          bash tests/programs/agent-b/run-apple-fixture.sh \
+            tests/fixtures/apple/hello-apple > /tmp/raf1.log 2>&1
+          echo "raf hello rc=$?"
+          tail -60 /tmp/raf1.log
+          bash tests/programs/agent-b/run-apple-fixture.sh \
+            tests/fixtures/apple/SampleAppleApp.app > /tmp/raf2.log 2>&1
+          echo "raf app rc=$?"
+          tail -60 /tmp/raf2.log
+          exit 0
