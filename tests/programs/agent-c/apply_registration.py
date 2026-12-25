@@ -829,26 +829,6 @@ enumeration mutation detection, notification queue coalescing.  Tests:
         "`agent-c-struct-property.m`, `agent-c-hfa-property.m` |\n",
         "COMPATIBILITY.md HFA property row update",
     )
-    replace_once_marker(
-        p("COMPATIBILITY.md"),
-        "non-geometry HFA and >16-byte/array/vector `@property` synthesis, "
-        "arena-bounded buffers",
-        "| Documented gaps | explicit | guest block copy/dispose helper "
-        "invocation and byref keep/destroy helpers, guest `copy` IMPs under "
-        "COPY policy (retain fallback), `protocol_getMethodDescription` types "
-        "word (single-x0 shim return), struct/union/array/vector `@property` "
-        "synthesis, arena-bounded buffers (bump arena slots not reclaimed "
-        "until process exit; `shim_free` skips them), `@throw` unwinding "
-        "(DC-E1 c) |\n",
-        "| Documented gaps | explicit | guest block copy/dispose helper "
-        "invocation and byref keep/destroy helpers, guest `copy` IMPs under "
-        "COPY policy (retain fallback), `protocol_getMethodDescription` types "
-        "word (single-x0 shim return), non-geometry HFA and >16-byte/array/"
-        "vector `@property` synthesis, arena-bounded buffers (bump arena "
-        "slots not reclaimed until process exit; `shim_free` skips them), "
-        "`@throw` unwinding (DC-E1 c) |\n",
-        "COMPATIBILITY.md generic gaps row update",
-    )
     wave4_compat_rows = """| HFA geometry `@property` synthesis | CI-tested | CGPoint/CGSize (d0..d1) and CGRect (d0..d3) getter trampoline + host setter reading the guest FP snapshot; other HFA structs remain unsynthesized; `agent-c-hfa-property.m` |
 | Collection KVO (count) | CI-tested | observing `count` on NSMutableArray/NSMutableDictionary emits Prior and did-change notifications (Old/New counts) from addObject:/removeLastObject/setObject:forKey: (new key)/removeObjectForKey:; insertion/removal/replacement kinds and index sets deferred; `agent-c-kvo-collection.m` |
 | NSInvocation FP / struct / HFA | CI-tested | double/float and geometry HFA arguments/returns, <=16-byte struct arguments/returns, object return retention, object-argument retention with retainArguments; host targets take FP args through the guest FP snapshot and do not capture HFA returns; `agent-c-invocation-fp.m`, `agent-c-invocation-struct.m` |
