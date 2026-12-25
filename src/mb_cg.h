@@ -12,6 +12,12 @@
  * RGBA/gray CGColor spaces, and an explicit PNG-deferred entry point.
  * Shadows are deferred (DF3.4 option a).
  *
+ * Wave 4 (DF4.2/DF4.3 signoff in DESIGN-WAVE4.md) adds an own zlib
+ * inflate + PNG decoder (8-bit gray/RGB/gray+alpha/RGBA, filters 0..4,
+ * no interlace), a minimal CGImageSource over one PNG buffer, and
+ * shadow state (`CGContextSetShadow`/`SetShadowWithColor`) composited
+ * through an internal layer with a separable box-blur approximation.
+ *
  * ABI contract (guest ARM64 -> host shim):
  *   mb_shim_call forwards only x0..x5 and returns RAX; floating-point
  *   registers are not forwarded.  Every CGFloat-valued argument is
@@ -245,9 +251,9 @@ void CGContextSetAlpha(CGContextRef ctx, const CGFloat *alpha);
 void CGContextSetLineWidth(CGContextRef ctx, const CGFloat *line_width);
 
 /* Graphics state save/restore: fill, stroke, global alpha, line width,
- * cap, join, miter limit, dash, CTM, blend mode and the clip mask.  The
- * current path and the present hook are not saved.  Restore with an
- * empty stack is a no-op. */
+ * cap, join, miter limit, dash, CTM, blend mode, shadow state and the
+ * clip mask.  The current path and the present hook are not saved.
+ * Restore with an empty stack is a no-op. */
 void CGContextSaveGState(CGContextRef ctx);
 void CGContextRestoreGState(CGContextRef ctx);
 

@@ -19,6 +19,12 @@
  * The legacy `CTLineCreateWithString` / `CTFontCreateWithName` keep the
  * Wave 2 5x7 bitmap face exactly.
  *
+ * Wave 4 (DF4.1/DF4.4 signoff in DESIGN-WAVE4.md) adds OpenType CFF
+ * ('OTTO') outlines through an own CFF parser + Type 2 charstring
+ * interpreter (cubic contours, local/global subrs, CID FDArray/FDSelect;
+ * seac fails explicitly) and legacy `kern` format 0 pair kerning applied
+ * in CTLine width and draw cursor advance within one real-font run.
+ *
  * ABI: as in mb_cg.h, CGFloat arguments are pointers and double outputs
  * are out pointers; no struct is returned by value.
  */
@@ -78,13 +84,14 @@ void CTFontGetAdvanceForGlyph(CTFontRef font, uint32_t glyph, CGFloat *out);
 int CTFontGetKerningForGlyphs(CTFontRef font, uint32_t left,
                               uint32_t right, CGFloat *out);
 
-/* Real font loading (DF3.1 option a, glyph 'glyf' outlines only).
- * CTFontManagerRegisterFontsForURL reads a TTF file from the host
- * filesystem and registers it for matching by family/full/PostScript/
- * filename; scope is ignored.  CTFontManagerRegisterFontData copies and
- * parses an in-memory TTF (an optional fallback family name is used when
- * the font has no name table).  Both return 1 on success; on failure
- * they return 0 and set mb_cg_last_error().  CFF ('OTTO') fonts fail
+/* Real font loading (DF3.1 / DF4.1): TrueType `glyf` outlines and CFF
+ * ('OTTO') outlines are both supported.  CTFontManagerRegisterFontsForURL
+ * reads a font file from the host filesystem and registers it for
+ * matching by family/full/PostScript/filename; scope is ignored.
+ * CTFontManagerRegisterFontData copies and parses an in-memory font (an
+ * optional fallback family name is used when the font has no name table).
+ * Both return 1 on success; on failure they return 0 and set
+ * mb_cg_last_error().  Unsupported/malformed CFF and TrueType data fail
  * explicitly. */
 int CTFontManagerRegisterFontsForURL(const char *path, int scope);
 int CTFontManagerRegisterFontData(const char *name, const uint8_t *data,

@@ -1,10 +1,12 @@
 /*
- * ct_truetype.c — own TrueType `glyf` subset parser for agent F Wave 3
- * (DF3.1 option a).  Reads sfnt/ttcf table directories, head, maxp, hhea,
- * hmtx, loca, glyf, cmap (formats 0, 4, 6 and 12) and name (family/full/
+ * ct_truetype.c — own TrueType `glyf` subset parser for agent F Wave 3 /
+ * Wave 4.  Reads sfnt/ttcf table directories, head, maxp, hhea, hmtx,
+ * loca, glyf, cmap (formats 0, 4, 6 and 12) and name (family/full/
  * PostScript).  Simple and XY-offset composite glyphs are expanded into
- * quadratic contours in font units; CFF ('OTTO') fonts fail explicitly.
- * No FreeType, fontconfig or other external font library is used.
+ * quadratic contours in font units.  OpenType CFF ('OTTO') fonts load
+ * through the `CFF ` table (ct_cff.c) and inherit metrics from hhea/hmtx;
+ * legacy `kern` format 0 pairs are parsed for CTLine kerning.  No
+ * FreeType, fontconfig or other external font library is used.
  */
 #define MB_CT_IMPL 1
 #include "../mb_ct.h"
