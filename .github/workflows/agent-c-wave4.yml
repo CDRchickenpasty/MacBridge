@@ -62,6 +62,8 @@ jobs:
           make CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"
       - name: Run ObjC/Foundation suite
         shell: bash
+        env:
+          MB_TEST_TIMEOUT: 15
         run: |
           set -o pipefail
           bash tests/programs/agent-c/run-agent-c.sh 2>&1 | tee objc-tests.log
@@ -150,10 +152,10 @@ jobs:
           echo "===== key summaries ====="
           grep -a -E "agent-c: Passed|RESULT digest" objc-tests.log 2>/dev/null | tail -4 || true
           grep -a -E "Passed: [0-9]+|JIT differential" loader-tests.log 2>/dev/null | tail -6 || true
-          echo "===== LAST: build failures ====="
-          grep -a -n -B2 -A12 "FAIL: build" objc-tests.log 2>/dev/null | head -n 150 || true
-          echo "===== LAST: engine errors ====="
-          grep -a -n -E "^(FAIL |FAIL:|mb-loader:|mb-objc:|branch to unmapped|load at 0x|store at 0x|pc 0x.* is not|unknown instruction|guest call)" objc-tests.log 2>/dev/null | tail -n 60 || true
           echo "===== LAST: failure summary tail ====="
-          sed -n '/^===== agent-c failure summary =====$/,/^===== end summary =====$/p' objc-tests.log 2>/dev/null | tail -n 90 || true
+          sed -n '/^===== agent-c failure summary =====$/,/^===== end summary =====$/p' objc-tests.log 2>/dev/null | tail -n 50 || true
+          echo "===== FINAL: build failures ====="
+          grep -a -n -A22 "FAIL: build" objc-tests.log 2>/dev/null | head -n 120 || true
+          echo "===== FINAL: engine errors ====="
+          grep -a -n -E "^(FAIL |FAIL:|interp tail|jit tail|mb-loader:|mb-objc:|branch to unmapped|load at 0x|store at 0x|pc 0x.* is not|unknown instruction|guest call)" objc-tests.log 2>/dev/null | tail -n 40 || true
           exit 0

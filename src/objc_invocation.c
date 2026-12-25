@@ -625,7 +625,14 @@ static void mb_inv_do_invoke(mb_inv_t *inv) {
         if (rk == MB_ARG_DOUBLE) {
             memcpy(inv->rbuf, &r.v[0], 8);
         } else if (rk == MB_ARG_FLOAT) {
-            float f = (float)r.v[0];
+            /* a guest float return leaves the float bits in the low 32 bits
+             * of v0; r.v[0] holds the raw 64-bit register pattern, so take
+             * those bits instead of a double cast */
+            uint64_t bits = 0;
+            memcpy(&bits, &r.v[0], sizeof(bits));
+            uint32_t fb = (uint32_t)bits;
+            float f = 0.0f;
+            memcpy(&f, &fb, sizeof(f));
             memcpy(inv->rbuf, &f, 4);
         } else if (rk == MB_ARG_STRUCT) {
             memcpy(inv->rbuf, &r.x0, 8);

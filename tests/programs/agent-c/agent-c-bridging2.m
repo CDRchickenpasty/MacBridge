@@ -146,7 +146,7 @@ int main(void) {
         const void *cfStrPath = CFStringCreateWithCString(0, "/tmp/mbtest2",
                                                           CF_STR_UTF8);
         const void *cfu2 = cfStrPath
-            ? CFURLCreateWithFileSystemPath(0, cfStrPath, 0, 0) : NULL;
+            ? CFURLCreateWithFileSystemPath(0, cfStrPath, 0, 0) : 0;
         if (cfStrPath) CFRelease(cfStrPath);
         if (!cfu2) FAIL(46);
         else {
