@@ -33,13 +33,6 @@ CGImageRef CGImageCreateWithRGBA(size_t width, size_t height,
     return img;
 }
 
-CGImageRef CGImageCreateWithPNGData(const uint8_t *data, size_t length) {
-    (void)data;
-    (void)length;
-    mb_cg_set_error("PNG decoding is deferred (DF3.2 option c)");
-    return NULL;
-}
-
 CGImageRef CGBitmapContextCreateImage(CGContextRef ctx) {
     if (!ctx || !ctx->pixels) return NULL;
     return CGImageCreateWithRGBA(ctx->width, ctx->height, ctx->bytes_per_row,
@@ -100,8 +93,8 @@ static int standardize_rect(const CGRect *rect, double *x0, double *y0,
     return 1;
 }
 
-void CGContextDrawImage(CGContextRef ctx, const CGRect *rect,
-                        CGImageRef image) {
+static void draw_image_body(CGContextRef ctx, const CGRect *rect,
+                            CGImageRef image) {
     if (!ctx || !ctx->pixels || !image || image->width == 0 ||
         image->height == 0)
         return;
@@ -205,4 +198,12 @@ void CGContextDrawImage(CGContextRef ctx, const CGRect *rect,
             mb_cg_blend_premult(ctx, (int)x, (int)y, sr, sg, sb, sa);
         }
     }
+}
+
+void CGContextDrawImage(CGContextRef ctx, const CGRect *rect,
+                        CGImageRef image) {
+    if (!ctx || !image) return;
+    int sg = mb_cg_shadow_begin(ctx);
+    draw_image_body(ctx, rect, image);
+    if (sg) mb_cg_shadow_end(ctx);
 }

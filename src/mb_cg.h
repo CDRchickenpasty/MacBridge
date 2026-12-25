@@ -181,6 +181,7 @@ typedef struct mb_cg_image *CGImageRef;
 typedef struct mb_cg_color_space *CGColorSpaceRef;
 typedef struct mb_cg_gradient *CGGradientRef;
 typedef struct mb_cg_path_obj *CGPathRef;
+typedef struct mb_cg_image_source *CGImageSourceRef;
 
 /* ---------------------------------------------------------------- errors */
 
@@ -394,9 +395,22 @@ void CGContextClearRect(CGContextRef ctx, const CGRect *rect);
  * from rgba (row 0 top, bytes_per_row == 0 selects width*4). */
 CGImageRef CGImageCreateWithRGBA(size_t width, size_t height,
                                  size_t bytes_per_row, const uint8_t *rgba);
-/* DF3.2 option (c): PNG decoding is deferred.  Always returns NULL and
- * sets last error; never returns a partial image. */
+/* DF4.2 PNG: own inflate + PNG decoder.  Supports 8-bit gray (0),
+ * RGB (2), gray+alpha (4) and RGBA (6), PNG filters 0..4 and no
+ * interlace; returns a premultiplied RGBA8888 CGImage or NULL with
+ * mb_cg_last_error() set (invalid/unsupported data never returns a
+ * partial image).  Palette, 16-bit, tRNS and interlaced PNGs fail
+ * explicitly. */
 CGImageRef CGImageCreateWithPNGData(const uint8_t *data, size_t length);
+/* Minimal CGImageSource over one PNG buffer (copied).  Count is 1 for a
+ * non-NULL source; index 0 decodes through the PNG decoder, other
+ * indices return NULL with an error. */
+CGImageSourceRef CGImageSourceCreateWithData(const uint8_t *data,
+                                             size_t length);
+CGImageRef CGImageSourceCreateImageAtIndex(CGImageSourceRef source,
+                                           size_t index);
+size_t CGImageSourceGetCount(CGImageSourceRef source);
+void CGImageSourceRelease(CGImageSourceRef source);
 void CGImageRelease(CGImageRef image);
 /* Draw image into rect in user space with nearest-neighbor sampling.  A
  * NULL rect draws at (0,0) at the image's pixel size.  The image's top
@@ -448,6 +462,21 @@ typedef struct {
 void CGContextDrawRadialGradient(CGContextRef ctx, CGGradientRef gradient,
                                  const mb_cg_radial_gradient_t *params,
                                  uint32_t options);
+
+/* ---------------------------------------------------------------- shadows */
+
+/* DF4.3(a): shadows are approximated with a single separable box blur of
+ * radius ceil(blur) pixels (blur <= 0 is a hard offset shadow).  The
+ * offset is in device/base user space pixels (+x right, +y up).  The
+ * shadow color defaults to black with alpha 1/3 for SetShadow; blur and
+ * offset NaN values are treated as 0.  Drawing operations render into an
+ * internal layer, blur its alpha into the shadow mask (clipped to the
+ * shadow bounding box + current clip), then composite shadow and content
+ * with the context blend mode/global alpha. */
+void CGContextSetShadow(CGContextRef ctx, const CGSize *offset,
+                        const CGFloat *blur);
+void CGContextSetShadowWithColor(CGContextRef ctx, const CGSize *offset,
+                                 const CGFloat *blur, CGColorRef color);
 
 /* ---------------------------------------------------------------- present hook */
 
@@ -515,6 +544,11 @@ typedef struct {
     CGAffineTransform ctm;
     int blend_mode;
     uint8_t *clip_mask;       /* width*height coverage, owned; NULL = full */
+    int shadow_enabled;
+    double shadow_dx;
+    double shadow_dy;
+    double shadow_blur;
+    CGColorComponents shadow_color;
 } mb_cg_gstate_t;
 
 struct mb_cg_context {
@@ -536,6 +570,18 @@ struct mb_cg_context {
     CGAffineTransform ctm;
     int blend_mode;
     uint8_t *clip_mask;
+    int shadow_enabled;
+    double shadow_dx;
+    double shadow_dy;
+    double shadow_blur;
+    CGColorComponents shadow_color;
+    int shadow_active;        /* internal shadow layer recording */
+    uint8_t *shadow_saved_pixels;
+    uint8_t *shadow_saved_clip;
+    uint8_t *shadow_pixels;   /* width*height RGBA scratch, owned */
+    double *shadow_alpha;     /* width*height alpha, owned */
+    double *shadow_tmp;       /* width*height blur scratch, owned */
+    size_t shadow_pixels_cap;
     mb_cg_path_t path;
     mb_cg_gstate_t *stack;
     size_t stack_count;
@@ -566,6 +612,11 @@ struct mb_cg_image {
     uint8_t *pixels;
 };
 
+struct mb_cg_image_source {
+    uint8_t *data;
+    size_t length;
+};
+
 struct mb_cg_path_obj {
     int refcount;
     mb_cg_path_t path;
@@ -585,6 +636,9 @@ void mb_cg_blend_rgba(CGContextRef ctx, int x, int y, double r, double g,
 void mb_cg_blend_premult(CGContextRef ctx, int x, int y, double r, double g,
                          double b, double a);
 void mb_cg_set_error(const char *msg);
+int mb_cg_shadow_begin(CGContextRef ctx);
+void mb_cg_shadow_end(CGContextRef ctx);
+void mb_cg_shadow_free(CGContextRef ctx);
 
 /* Internal geometry helpers (cg_path.c). */
 int mb_cg_path_move_to(mb_cg_path_t *path, double x, double y);

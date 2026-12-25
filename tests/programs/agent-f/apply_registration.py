@@ -154,6 +154,37 @@ def ensure_manifest(path, header, entries):
     print(f"patched {path}: agent F manifest entries {missing}")
 
 
+def add_line_tokens(path, anchor, tokens, label):
+    """Append any missing tokens to every line containing anchor, before a
+    trailing line-continuation backslash.  Idempotent; fails when anchor is
+    absent."""
+    lines = read_text(path).splitlines(keepends=True)
+    hits = 0
+    changed = False
+    for i, line in enumerate(lines):
+        if anchor not in line:
+            continue
+        hits += 1
+        missing = [t for t in tokens if t not in line]
+        if not missing:
+            continue
+        body = line.rstrip("\n")
+        newline = "\n" if line.endswith("\n") else ""
+        cont = body.endswith("\\")
+        if cont:
+            body = body[:-1].rstrip()
+        body = body + " " + " ".join(missing) + (" \\" if cont else "")
+        lines[i] = body + newline
+        changed = True
+    if hits == 0:
+        raise SystemExit(f"{path}: anchor for {label} not found")
+    if changed:
+        write_text(path, "".join(lines))
+        print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+    else:
+        print(f"ok {path}: {label} (already applied)")
+
+
 def main():
     global CHECK
     root = None
@@ -171,8 +202,9 @@ def main():
     f_srcs = (
         "src/cg/cg_context.c src/cg/cg_path.c src/cg/cg_path_obj.c "
         "src/cg/cg_color.c src/cg/cg_image.c src/cg/cg_gradient.c "
+        "src/cg/cg_png.c src/cg/cg_shadow.c "
         "src/ct/ct_font.c src/ct/ct_line.c src/ct/ct_glyphs.c "
-        "src/ct/ct_truetype.c src/ct/ct_attributed.c "
+        "src/ct/ct_truetype.c src/ct/ct_cff.c src/ct/ct_attributed.c "
         "src/ct/ct_framesetter.c"
     )
 
@@ -222,9 +254,11 @@ def main():
         '"$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" '
         '"$HERE/src/cg/cg_path_obj.c" "$HERE/src/cg/cg_color.c" '
         '"$HERE/src/cg/cg_image.c" "$HERE/src/cg/cg_gradient.c" '
+        '"$HERE/src/cg/cg_png.c" "$HERE/src/cg/cg_shadow.c" '
         '"$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" '
         '"$HERE/src/ct/ct_glyphs.c" "$HERE/src/ct/ct_truetype.c" '
-        '"$HERE/src/ct/ct_attributed.c" "$HERE/src/ct/ct_framesetter.c"'
+        '"$HERE/src/ct/ct_cff.c" "$HERE/src/ct/ct_attributed.c" '
+        '"$HERE/src/ct/ct_framesetter.c"'
     )
 
     def add_run_srcs(line):
@@ -236,10 +270,13 @@ def main():
                 '"$HERE/src/cg/cg_color.c"',
                 '"$HERE/src/cg/cg_image.c"',
                 '"$HERE/src/cg/cg_gradient.c"',
+                '"$HERE/src/cg/cg_png.c"',
+                '"$HERE/src/cg/cg_shadow.c"',
                 '"$HERE/src/ct/ct_font.c"',
                 '"$HERE/src/ct/ct_line.c"',
                 '"$HERE/src/ct/ct_glyphs.c"',
                 '"$HERE/src/ct/ct_truetype.c"',
+                '"$HERE/src/ct/ct_cff.c"',
                 '"$HERE/src/ct/ct_attributed.c"',
                 '"$HERE/src/ct/ct_framesetter.c"',
             ) if t not in line
@@ -258,22 +295,6 @@ def main():
         add_run_srcs,
         "tests/run.sh build sources",
     )
-    replace_once(
-        p("tests", "run.sh"),
-        '         "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \\\n'
-        '         "$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" \\\n'
-        '         "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\\n'
-        '         "$HERE/src/ct/ct_glyphs.c" \\\n'
-        '         -lm -lX11 2>"$BUILD/objc-bridge-build.log"; then\n',
-        '         "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \\\n'
-        '         "$HERE/src/cg/cg_path_obj.c" "$HERE/src/cg/cg_color.c" \\\n'
-        '         "$HERE/src/cg/cg_image.c" "$HERE/src/cg/cg_gradient.c" \\\n'
-        '         "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\\n'
-        '         "$HERE/src/ct/ct_glyphs.c" "$HERE/src/ct/ct_truetype.c" \\\n'
-        '         "$HERE/src/ct/ct_attributed.c" "$HERE/src/ct/ct_framesetter.c" \\\n'
-        '         -lm -lX11 2>"$BUILD/objc-bridge-build.log"; then\n',
-        "tests/run.sh ObjC bridge host-check sources",
-    )
 
     host_block = """  # ---- agent F: CoreGraphics/software rasterizer + CoreText host checks
   if gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \\
@@ -282,9 +303,11 @@ def main():
        "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \\
        "$HERE/src/cg/cg_path_obj.c" "$HERE/src/cg/cg_color.c" \\
        "$HERE/src/cg/cg_image.c" "$HERE/src/cg/cg_gradient.c" \\
+       "$HERE/src/cg/cg_png.c" "$HERE/src/cg/cg_shadow.c" \\
        "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\
        "$HERE/src/ct/ct_glyphs.c" "$HERE/src/ct/ct_truetype.c" \\
-       "$HERE/src/ct/ct_attributed.c" "$HERE/src/ct/ct_framesetter.c" \\
+       "$HERE/src/ct/ct_cff.c" "$HERE/src/ct/ct_attributed.c" \\
+       "$HERE/src/ct/ct_framesetter.c" \\
        -lm 2>"$BUILD/cg-host-build.log"; then
     if timeout 10 "$BUILD/cg-host-test" >"$BUILD/cg-host.log" 2>&1; then
       ok "CoreGraphics/CT host pixel checks"
@@ -309,29 +332,20 @@ def main():
         "agent F: CoreGraphics/software rasterizer + CoreText host checks",
         "tests/run.sh agent F host test hook",
     )
-    # Tree at 054dec2 already carries the Wave 2 host block (same marker);
-    # upgrade its compile source list in place.  On a Wave 2 base the
-    # insert above already wrote the new list, so "new in text" skips.
-    replace_once(
+    # Wave 4 upgrades the Wave 3 ObjC-bridge and host-check source lists in
+    # place.  add_line_tokens is idempotent and also touches the single-line
+    # build list (already patched above, so it is a no-op there).
+    add_line_tokens(
         p("tests", "run.sh"),
-        '  if gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \\\n'
-        '       -o "$BUILD/cg-host-test" \\\n'
-        '       "$HERE/tests/programs/agent-f/cg_host_test.c" \\\n'
-        '       "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \\\n'
-        '       "$HERE/src/cg/cg_color.c" "$HERE/src/cg/cg_image.c" \\\n'
-        '       "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\\n'
-        '       "$HERE/src/ct/ct_glyphs.c" -lm 2>"$BUILD/cg-host-build.log"; then\n',
-        '  if gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \\\n'
-        '       -o "$BUILD/cg-host-test" \\\n'
-        '       "$HERE/tests/programs/agent-f/cg_host_test.c" \\\n'
-        '       "$HERE/src/cg/cg_context.c" "$HERE/src/cg/cg_path.c" \\\n'
-        '       "$HERE/src/cg/cg_path_obj.c" "$HERE/src/cg/cg_color.c" \\\n'
-        '       "$HERE/src/cg/cg_image.c" "$HERE/src/cg/cg_gradient.c" \\\n'
-        '       "$HERE/src/ct/ct_font.c" "$HERE/src/ct/ct_line.c" \\\n'
-        '       "$HERE/src/ct/ct_glyphs.c" "$HERE/src/ct/ct_truetype.c" \\\n'
-        '       "$HERE/src/ct/ct_attributed.c" "$HERE/src/ct/ct_framesetter.c" \\\n'
-        '       -lm 2>"$BUILD/cg-host-build.log"; then\n',
-        "tests/run.sh agent F host source list (Wave 3 upgrade)",
+        '"$HERE/src/cg/cg_gradient.c"',
+        ['"$HERE/src/cg/cg_png.c"', '"$HERE/src/cg/cg_shadow.c"'],
+        "tests/run.sh CG PNG/shadow sources",
+    )
+    add_line_tokens(
+        p("tests", "run.sh"),
+        '"$HERE/src/ct/ct_truetype.c"',
+        ['"$HERE/src/ct/ct_cff.c"'],
+        "tests/run.sh CT CFF source",
     )
 
     # 3. scripts/build-clang-programs.sh: find agent-f guest sources.
@@ -392,6 +406,17 @@ def main():
             "agent-f-ct-attributed O2",
             "agent-f-ct-framesetter O2",
             "agent-f-ct-realtext O2",
+        ],
+    )
+
+    ensure_manifest(
+        p("tests", "programs.manifest"),
+        "# Agent F Wave 4: CFF, PNG, shadows and kerning guest ARM64 programs.",
+        [
+            "agent-f-ct-cff O2",
+            "agent-f-cg-png O2",
+            "agent-f-cg-shadow O2",
+            "agent-f-ct-kerning O2",
         ],
     )
 
@@ -649,6 +674,100 @@ forms; other agents' suites keep their existing flags and are unaffected.
         lambda l: l.startswith("| 6 | First GUI app in a native Linux window |"),
         update_roadmap_wave3,
         "ROADMAP.md milestone 6 Wave 3 note",
+    )
+
+    # 9. Wave 4 docs blocks.
+    arch4 = """## Software CoreGraphics/CoreText Wave 4 (agent F)
+
+`src/ct/ct_cff.c` is an own CFF 1.x parser and Type 2 charstring
+interpreter (Header, Name/Top DICT/String/Global Subr INDEX, CharStrings,
+Private DICT + local Subrs, FDArray/FDSelect for CID-keyed fonts;
+charstring lines/cubics mapped through FontMatrix * unitsPerEm; seac and
+unknown operators fail explicitly).  `ct_truetype.c` now loads OTTO fonts
+through the CFF table and parses legacy `kern` format 0 pairs (TrueType
+v0 and Apple v1 layouts); `ct_line.c` flattens cubic glyph segments and
+applies kerning in CTLine width and cursor advance for adjacent glyphs in
+one real-font run.  `src/cg/cg_png.c` is an own zlib inflate (stored,
+fixed and dynamic Huffman) + PNG decoder (8-bit gray/RGB/gray+alpha/RGBA,
+filters 0..4, no interlace) plus a one-image `CGImageSource`.
+`src/cg/cg_shadow.c` implements `CGContextSetShadow` and
+`SetShadowWithColor` by rendering the drawing operation into an internal
+layer, shifting and blurring its alpha with one separable box pass
+(radius ceil(blur), cap 64), and compositing shadow then content with
+the clip/blend mode; this is a documented approximation, not a Gaussian.
+See tests/programs/agent-f/DESIGN-WAVE4.md.
+"""
+    insert_before(
+        p("ARCHITECTURE.md"),
+        "\n## Design rules\n",
+        "\n" + arch4,
+        "## Software CoreGraphics/CoreText Wave 4 (agent F)",
+        "ARCHITECTURE.md Wave 4 CG/CT section",
+    )
+
+    compat4 = """## CoreGraphics and CoreText Wave 4 subset (agent F)
+
+Wave 4 adds OpenType CFF (`OTTO`) outlines through an own Type 2
+charstring interpreter (cubic contours, local/global subrs, FDArray/
+FDSelect CID-keyed fonts; `seac` 4-argument endchar and unknown operators
+fail explicitly; CFF2 is not supported), own zlib inflate + PNG decoding
+(8-bit gray/RGB/gray+alpha/RGBA, filters 0..4, no interlace; palette,
+16-bit, tRNS, CRC validation and interlaced PNGs fail explicitly) with a
+minimal single-image `CGImageSource`, `CGContextSetShadow`/
+`SetShadowWithColor` via a single separable box blur of radius
+ceil(blur) capped at 64 px (documented approximation; offset/blur in
+device/base pixels, default color black alpha 1/3), and legacy `kern`
+format 0 pair kerning (TrueType v0 and Apple v1 layouts) applied to
+CTLine width and draw cursor advance inside one real-font run.  GPOS
+PairPos kerning, kern formats 2/3, PNG palette/16-bit/tRNS/interlace and
+Gaussian/true transparency-group shadow blur remain known gaps.  Wave 2
+bitmap text, Wave 3 glyf/attributed/CTM/clip/gradient pixel behavior are
+unchanged.  New symbols stay pointer-form; agent A's by-value adapter
+maps Apple's `CGContextSetShadow`/`SetShadowWithColor` `CGSize`/`CGFloat`
+arguments.  Agent-f guest tests keep `-fno-vectorize -fno-slp-vectorize`.
+"""
+    append_once(
+        p("COMPATIBILITY.md"),
+        compat4,
+        "## CoreGraphics and CoreText Wave 4 subset (agent F)",
+        "COMPATIBILITY.md Wave 4 CG/CT table",
+    )
+
+    changelog4 = (
+        "- CoreGraphics/CoreText Wave 4 (agent F): own OpenType CFF/OTTO\n"
+        "  parser + Type 2 charstring outlines (`ct_cff.c`, cubic contours,\n"
+        "  local/global subrs, CID FDArray/FDSelect, explicit seac/error\n"
+        "  paths), own zlib inflate + PNG decoder (`cg_png.c`, stored/fixed/\n"
+        "  dynamic Huffman, 8-bit gray/RGB/gray+alpha/RGBA, filters 0..4,\n"
+        "  CGImageSource), box-blur `CGContextSetShadow`/`SetShadowWithColor`\n"
+        "  (`cg_shadow.c`), legacy `kern` format 0 kerning in CTLine width and\n"
+        "  draw cursor; host + four new guest interp/JIT tests.\n"
+    )
+    insert_after(
+        p("CHANGELOG.md"),
+        "## 0.3.6 (in development)\n\n",
+        changelog4,
+        "CoreGraphics/CoreText Wave 4 (agent F)",
+        "CHANGELOG.md agent F Wave 4 entry",
+    )
+
+    def update_roadmap_wave4(line):
+        if "Wave 4" in line:
+            return line
+        note = "Wave 3 real TTF fonts, attributed layout, CTM/clip/gradients"
+        if note in line:
+            return line.replace(
+                note,
+                note + " + Wave 4 CFF/OTTO, PNG, shadows, legacy kerning",
+                1,
+            )
+        return line
+
+    edit_line_merge(
+        p("ROADMAP.md"),
+        lambda l: l.startswith("| 6 | First GUI app in a native Linux window |"),
+        update_roadmap_wave4,
+        "ROADMAP.md milestone 6 Wave 4 note",
     )
 
     print("registration check passed (dry run)" if CHECK

@@ -986,16 +986,20 @@ int mb_cg_stroke_path_color(CGContextRef ctx, const mb_cg_path_t *path,
 
 void CGContextFillPath(CGContextRef ctx) {
     if (!ctx) return;
+    int sg = mb_cg_shadow_begin(ctx);
     if (ctx->path.count > 0)
         (void)mb_cg_fill_path_color(ctx, &ctx->path, &ctx->fill, 0);
     mb_cg_path_clear(&ctx->path);
+    if (sg) mb_cg_shadow_end(ctx);
 }
 
 void CGContextStrokePath(CGContextRef ctx) {
     if (!ctx) return;
+    int sg = mb_cg_shadow_begin(ctx);
     if (ctx->path.count > 0)
         (void)mb_cg_stroke_path_color(ctx, &ctx->path, &ctx->stroke);
     mb_cg_path_clear(&ctx->path);
+    if (sg) mb_cg_shadow_end(ctx);
 }
 
 void CGContextStrokeRect(CGContextRef ctx, const CGRect *rect) {
@@ -1008,9 +1012,11 @@ void CGContextStrokeRect(CGContextRef ctx, const CGRect *rect) {
     if (w < 0.0) { x0 += w; w = -w; }
     if (h < 0.0) { y0 += h; h = -h; }
     if (!(w > 0.0) || !(h > 0.0)) return;
+    int sg = mb_cg_shadow_begin(ctx);
     mb_cg_path_t tmp;
     mb_cg_path_init(&tmp);
     if (mb_cg_path_add_rect(&tmp, x0, y0, x0 + w, y0 + h))
         (void)mb_cg_stroke_path_color(ctx, &tmp, &ctx->stroke);
     mb_cg_path_free(&tmp);
+    if (sg) mb_cg_shadow_end(ctx);
 }

@@ -116,6 +116,7 @@ void CGContextDrawLinearGradient(CGContextRef ctx, CGGradientRef gradient,
     if (!(len2 > 1e-18)) return;
     CGAffineTransform inv;
     if (!mb_cg_affine_invert(&ctx->ctm, &inv)) return;
+    int sg = mb_cg_shadow_begin(ctx);
     double height = (double)ctx->height;
     for (long y = 0; y < (long)ctx->height; y++) {
         double yc = height - (double)y - 0.5;
@@ -138,6 +139,7 @@ void CGContextDrawLinearGradient(CGContextRef ctx, CGGradientRef gradient,
             blend_gradient_pixel(ctx, x, y, &c);
         }
     }
+    if (sg) mb_cg_shadow_end(ctx);
 }
 
 void CGContextDrawRadialGradient(CGContextRef ctx, CGGradientRef gradient,
@@ -162,6 +164,7 @@ void CGContextDrawRadialGradient(CGContextRef ctx, CGGradientRef gradient,
     double A = dx * dx + dy * dy - dr * dr;
     CGAffineTransform inv;
     if (!mb_cg_affine_invert(&ctx->ctm, &inv)) return;
+    int sg = mb_cg_shadow_begin(ctx);
     double height = (double)ctx->height;
     int has_before = (options & kCGGradientDrawsBeforeStartLocation) != 0;
     int has_after = (options & kCGGradientDrawsAfterEndLocation) != 0;
@@ -234,4 +237,5 @@ void CGContextDrawRadialGradient(CGContextRef ctx, CGGradientRef gradient,
             blend_gradient_pixel(ctx, x, y, &c);
         }
     }
+    if (sg) mb_cg_shadow_end(ctx);
 }

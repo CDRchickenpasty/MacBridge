@@ -262,6 +262,14 @@ static CGContextRef create_common(size_t width, size_t height,
     ctx->miter_limit = 10.0;
     ctx->ctm = CGAffineTransformIdentityValue();
     ctx->blend_mode = kCGBlendModeNormal;
+    ctx->shadow_enabled = 0;
+    ctx->shadow_dx = 0.0;
+    ctx->shadow_dy = 0.0;
+    ctx->shadow_blur = 0.0;
+    ctx->shadow_color.r = 0.0;
+    ctx->shadow_color.g = 0.0;
+    ctx->shadow_color.b = 0.0;
+    ctx->shadow_color.a = 1.0 / 3.0;
     mb_cg_path_init(&ctx->path);
     return ctx;
 }
@@ -350,6 +358,7 @@ void CGContextRelease(CGContextRef ctx) {
     free(ctx->stack);
     free(ctx->dash);
     free(ctx->clip_mask);
+    mb_cg_shadow_free(ctx);
     mb_cg_path_free(&ctx->path);
     if (ctx->owns_pixels) free(ctx->pixels);
     free(ctx);
@@ -488,6 +497,11 @@ void CGContextSaveGState(CGContextRef ctx) {
     g->dash_phase = ctx->dash_phase;
     g->ctm = ctx->ctm;
     g->blend_mode = ctx->blend_mode;
+    g->shadow_enabled = ctx->shadow_enabled;
+    g->shadow_dx = ctx->shadow_dx;
+    g->shadow_dy = ctx->shadow_dy;
+    g->shadow_blur = ctx->shadow_blur;
+    g->shadow_color = ctx->shadow_color;
     if (ctx->dash_count && ctx->dash) {
         g->dash = (double *)malloc(ctx->dash_count * sizeof(double));
         if (!g->dash) return;
@@ -524,6 +538,11 @@ void CGContextRestoreGState(CGContextRef ctx) {
     ctx->dash_phase = g->dash_phase;
     ctx->ctm = g->ctm;
     ctx->blend_mode = g->blend_mode;
+    ctx->shadow_enabled = g->shadow_enabled;
+    ctx->shadow_dx = g->shadow_dx;
+    ctx->shadow_dy = g->shadow_dy;
+    ctx->shadow_blur = g->shadow_blur;
+    ctx->shadow_color = g->shadow_color;
     ctx->clip_mask = g->clip_mask;
     ctx->stack_count--;
     g->dash = NULL;
@@ -605,7 +624,7 @@ static int standardize_rect(const CGRect *rect, double *x0, double *y0,
     return 1;
 }
 
-void CGContextFillRect(CGContextRef ctx, const CGRect *rect) {
+static void fill_rect_body(CGContextRef ctx, const CGRect *rect) {
     if (!ctx || !rect) return;
     if (!mb_cg_ctm_is_identity(&ctx->ctm)) {
         double x0, y0, x1, y1;
@@ -633,6 +652,13 @@ void CGContextFillRect(CGContextRef ctx, const CGRect *rect) {
         for (int x = ix0; x < ix1; x++)
             mb_cg_blend_rgba(ctx, x, y, ctx->fill.r, ctx->fill.g,
                              ctx->fill.b, ctx->fill.a);
+}
+
+void CGContextFillRect(CGContextRef ctx, const CGRect *rect) {
+    if (!ctx || !rect) return;
+    int sg = mb_cg_shadow_begin(ctx);
+    fill_rect_body(ctx, rect);
+    if (sg) mb_cg_shadow_end(ctx);
 }
 
 void CGContextClearRect(CGContextRef ctx, const CGRect *rect) {
@@ -788,6 +814,12 @@ static const cg_shim_entry_t g_cg_shims[] = {
     CG_F(CGGradientRelease),
     CG_F(CGContextDrawLinearGradient),
     CG_F(CGContextDrawRadialGradient),
+    CG_F(CGImageSourceCreateWithData),
+    CG_F(CGImageSourceCreateImageAtIndex),
+    CG_F(CGImageSourceGetCount),
+    CG_F(CGImageSourceRelease),
+    CG_F(CGContextSetShadow),
+    CG_F(CGContextSetShadowWithColor),
     CG_F(mb_cg_last_error),
     CG_F(mb_cg_clear_last_error),
     CG_F(mb_cg_has_error),

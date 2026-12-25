@@ -21,6 +21,13 @@ static double font_glyph_advance(CTFontRef font, uint32_t gid) {
     return adv;
 }
 
+static double font_kern(CTFontRef font, uint32_t left, uint32_t right) {
+    if (!font || !font->real) return 0.0;
+    CGFloat k = 0.0;
+    if (!CTFontGetKerningForGlyphs(font, left, right, &k)) return 0.0;
+    return k;
+}
+
 static void line_include_metrics(CTLineRef line, CTFontRef font) {
     if (!line || !font) return;
     CGFloat a = 0.0, d = 0.0, l = 0.0;
@@ -127,6 +134,8 @@ CTLineRef CTLineCreateWithString(CTFontRef font, const char *utf8) {
         uint32_t cp = 0;
         size_t adv = mb_ct_utf8_next(bytes, i, &cp);
         uint32_t gid = CGFontGetGlyphForChar(font->font, cp);
+        if (count > 0)
+            line->width += font_kern(font, line->glyphs[count - 1], gid);
         line->glyphs[count++] = gid;
         if (!run_append_glyph(run, gid)) {
             CTLineRelease(line);
@@ -192,6 +201,9 @@ CTLineRef mb_ct_line_create_attributed_slice(CFAttributedStringRef attr,
         }
         uint32_t cp = attr->scalars ? attr->scalars[idx] : 0;
         uint32_t gid = CGFontGetGlyphForChar(font->font, cp);
+        if (!need_new && last && last->count > 0)
+            line->width +=
+                font_kern(font, last->glyphs[last->count - 1], gid);
         if (!run_append_glyph(run, gid)) {
             CTLineRelease(line);
             return NULL;
@@ -253,6 +265,48 @@ static void flatten_quad(mb_cg_path_t *path, double x0, double y0,
     flatten_quad(path, xm, ym, x12, y12, x1, y1, tol, depth - 1);
 }
 
+static double point_line_distance(double px, double py, double ax, double ay,
+                                   double bx, double by) {
+    double dx = bx - ax;
+    double dy = by - ay;
+    double len2 = dx * dx + dy * dy;
+    if (len2 < 1e-12) {
+        double ex = px - ax;
+        double ey = py - ay;
+        return sqrt(ex * ex + ey * ey);
+    }
+    double cross = (px - ax) * dy - (py - ay) * dx;
+    return fabs(cross) / sqrt(len2);
+}
+
+static void flatten_cubic(mb_cg_path_t *path, double x0, double y0,
+                           double x1, double y1, double x2, double y2,
+                           double x3, double y3, double tol, int depth) {
+    double d1 = point_line_distance(x1, y1, x0, y0, x3, y3);
+    double d2 = point_line_distance(x2, y2, x0, y0, x3, y3);
+    double d = d1 > d2 ? d1 : d2;
+    if (depth <= 0 || d <= tol) {
+        (void)mb_cg_path_line_to(path, x3, y3);
+        return;
+    }
+    double x01 = (x0 + x1) * 0.5;
+    double y01 = (y0 + y1) * 0.5;
+    double x12 = (x1 + x2) * 0.5;
+    double y12 = (y1 + y2) * 0.5;
+    double x23 = (x2 + x3) * 0.5;
+    double y23 = (y2 + y3) * 0.5;
+    double x012 = (x01 + x12) * 0.5;
+    double y012 = (y01 + y12) * 0.5;
+    double x123 = (x12 + x23) * 0.5;
+    double y123 = (y12 + y23) * 0.5;
+    double xm = (x012 + x123) * 0.5;
+    double ym = (y012 + y123) * 0.5;
+    flatten_cubic(path, x0, y0, x01, y01, x012, y012, xm, ym, tol,
+                  depth - 1);
+    flatten_cubic(path, xm, ym, x123, y123, x23, y23, x3, y3, tol,
+                  depth - 1);
+}
+
 static void draw_real_glyph(CGContextRef ctx, CTFontRef font, uint32_t gid,
                             double origin_x, double origin_y,
                             const CGColorComponents *color) {
@@ -283,8 +337,15 @@ static void draw_real_glyph(CGContextRef ctx, CTFontRef font, uint32_t gid,
             const mb_tt_seg_t *s = &c->segs[si];
             double ex = origin_x + s->x * scale;
             double ey = origin_y + s->y * scale;
-            if (!s->curve) {
+            if (s->curve == 0) {
                 (void)mb_cg_path_line_to(&path, ex, ey);
+            } else if (s->curve == 2) {
+                double c1x = origin_x + s->ctrl_x * scale;
+                double c1y = origin_y + s->ctrl_y * scale;
+                double c2x = origin_x + s->ctrl2_x * scale;
+                double c2y = origin_y + s->ctrl2_y * scale;
+                flatten_cubic(&path, cur_x, cur_y, c1x, c1y, c2x, c2y, ex,
+                              ey, CT_QUAD_TOLERANCE, CT_QUAD_MAX_DEPTH);
             } else {
                 double cx = origin_x + s->ctrl_x * scale;
                 double cy = origin_y + s->ctrl_y * scale;
@@ -316,6 +377,7 @@ static void draw_underline(CGContextRef ctx, double x0, double x1,
 
 void CTLineDraw(CGContextRef ctx, CTLineRef line, const CGPoint *origin) {
     if (!ctx || !line || !origin) return;
+    int shadow = mb_cg_shadow_begin(ctx);
     double cursor = origin->x;
     for (size_t ri = 0; ri < line->run_count; ri++) {
         mb_ct_run_t *run = &line->runs[ri];
@@ -327,6 +389,8 @@ void CTLineDraw(CGContextRef ctx, CTLineRef line, const CGPoint *origin) {
         if (font->real && font->font->ttf) {
             for (size_t gi = 0; gi < run->count; gi++) {
                 uint32_t gid = run->glyphs[gi];
+                if (gi > 0)
+                    cursor += font_kern(font, run->glyphs[gi - 1], gid);
                 draw_real_glyph(ctx, font, gid, cursor, origin->y, &color);
                 cursor += font_glyph_advance(font, gid);
             }
@@ -367,6 +431,7 @@ void CTLineDraw(CGContextRef ctx, CTLineRef line, const CGPoint *origin) {
             }
         }
     }
+    if (shadow) mb_cg_shadow_end(ctx);
 }
 
 void CTLineGetTypographicBounds(CTLineRef line, CGFloat *ascent,

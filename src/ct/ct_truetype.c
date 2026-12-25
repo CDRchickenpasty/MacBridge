@@ -18,6 +18,11 @@
 #define TT_MAX_POINTS 16384
 #define TT_MAX_DEPTH 8
 
+struct mb_kern_pair {
+    uint32_t key;         /* (left << 16) | right */
+    double value;         /* font units */
+};
+
 struct mb_ct_ttf {
     int refcount;
     uint8_t *data;
@@ -42,6 +47,12 @@ struct mb_ct_ttf {
     char full[64];
     char ps[64];
     char filename[64];
+    struct mb_ct_cff *cff;    /* CFF ('OTTO') outlines, NULL for glyf */
+    const uint8_t *kern;
+    size_t kern_len;
+    struct mb_kern_pair *kern_pairs;
+    size_t kern_count;
+    size_t kern_cap;
 };
 
 /* ---------------------------------------------------------------- byte reads */
@@ -360,6 +371,7 @@ static int contour_add_seg(mb_tt_contour_t *c, int curve, double ctrl_x,
         c->cap = ncap;
     }
     mb_tt_seg_t *s = &c->segs[c->count++];
+    memset(s, 0, sizeof(*s));
     s->curve = curve;
     s->ctrl_x = ctrl_x;
     s->ctrl_y = ctrl_y;
@@ -626,11 +638,17 @@ static void transform_contour(mb_tt_contour_t *c, double m0, double m1,
     c->start_y = m1 * x + m3 * y + dy;
     for (size_t i = 0; i < c->count; i++) {
         mb_tt_seg_t *s = &c->segs[i];
-        if (s->curve) {
+        if (s->curve >= 1) {
             x = s->ctrl_x;
             y = s->ctrl_y;
             s->ctrl_x = m0 * x + m2 * y + dx;
             s->ctrl_y = m1 * x + m3 * y + dy;
+        }
+        if (s->curve == 2) {
+            x = s->ctrl2_x;
+            y = s->ctrl2_y;
+            s->ctrl2_x = m0 * x + m2 * y + dx;
+            s->ctrl2_y = m1 * x + m3 * y + dy;
         }
         x = s->x;
         y = s->y;
@@ -722,6 +740,7 @@ static int parse_composite_glyph(struct mb_ct_ttf *ttf, const uint8_t *g,
 
 static int parse_glyph(struct mb_ct_ttf *ttf, uint32_t gid, int depth,
                        mb_tt_outline_t *out) {
+    if (ttf->cff) return mb_ct_cff_glyph_outline(ttf->cff, gid, out);
     const uint8_t *g = NULL;
     size_t glen = 0;
     if (!glyph_range(ttf, gid, &g, &glen)) return 0;
@@ -746,6 +765,137 @@ int mb_ct_ttf_glyph_outline(struct mb_ct_ttf *ttf, uint32_t gid,
     return 1;
 }
 
+/* ---------------------------------------------------------------- legacy kern */
+
+#define TT_KERN_MAX_PAIRS 200000u
+
+static void kern_add(struct mb_ct_ttf *ttf, uint32_t left, uint32_t right,
+                     int16_t value) {
+    if (value == 0) return;
+    if (ttf->kern_count >= TT_KERN_MAX_PAIRS) return;
+    if (ttf->kern_count == ttf->kern_cap) {
+        size_t ncap = ttf->kern_cap ? ttf->kern_cap * 2 : 64;
+        if (ncap > TT_KERN_MAX_PAIRS) ncap = TT_KERN_MAX_PAIRS;
+        if (ncap > SIZE_MAX / sizeof(*ttf->kern_pairs)) return;
+        struct mb_kern_pair *np = (struct mb_kern_pair *)realloc(
+            ttf->kern_pairs, ncap * sizeof(*np));
+        if (!np) return;
+        ttf->kern_pairs = np;
+        ttf->kern_cap = ncap;
+    }
+    ttf->kern_pairs[ttf->kern_count].key = (left << 16) | right;
+    ttf->kern_pairs[ttf->kern_count].value = (double)value;
+    ttf->kern_count++;
+}
+
+static void kern_read_pairs(struct mb_ct_ttf *ttf, const uint8_t *d,
+                            size_t len, size_t sub_off, size_t sub_len,
+                            size_t pairs_off) {
+    uint16_t npairs = 0;
+    if (pairs_off < sub_off || pairs_off - sub_off + 8 > sub_len) return;
+    if (!rd_u16(d, len, pairs_off, &npairs)) return;
+    size_t data_off = pairs_off + 8;
+    size_t rel = data_off - sub_off;
+    if (rel > sub_len) return;
+    size_t avail = (sub_len - rel) / 6;
+    uint32_t count = npairs;
+    if ((size_t)count > avail) count = (uint32_t)avail;
+    for (uint32_t i = 0; i < count; i++) {
+        size_t rec = data_off + (size_t)i * 6;
+        uint16_t left = 0, right = 0;
+        int16_t value = 0;
+        if (!rd_u16(d, len, rec, &left) ||
+            !rd_u16(d, len, rec + 2, &right) ||
+            !rd_s16(d, len, rec + 4, &value))
+            break;
+        kern_add(ttf, left, right, value);
+    }
+}
+
+static void parse_kern_table(struct mb_ct_ttf *ttf) {
+    const uint8_t *d = ttf->kern;
+    size_t len = ttf->kern_len;
+    if (!d || len < 4) return;
+    uint16_t ver = 0, nt16 = 0;
+    if (!rd_u16(d, len, 0, &ver) || !rd_u16(d, len, 2, &nt16)) return;
+    if (ver == 0) {
+        size_t pos = 4;
+        for (uint32_t i = 0; i < (uint32_t)nt16; i++) {
+            uint16_t cov = 0, slen = 0;
+            if (pos > len || len - pos < 6) break;
+            if (!rd_u16(d, len, pos + 2, &slen) ||
+                !rd_u16(d, len, pos + 4, &cov))
+                break;
+            if (slen < 6 || (size_t)slen > len - pos) break;
+            uint16_t format = (uint16_t)(cov >> 8);
+            int horizontal = (cov & 1u) != 0;
+            if (format == 0 && horizontal)
+                kern_read_pairs(ttf, d, len, pos, (size_t)slen, pos + 6);
+            pos += (size_t)slen;
+        }
+    } else if (ver == 1) {
+        uint32_t ver32 = 0, ntab = 0;
+        if (!rd_u32(d, len, 0, &ver32) || ver32 != 0x00010000u) return;
+        if (!rd_u32(d, len, 4, &ntab)) return;
+        size_t pos = 8;
+        for (uint32_t i = 0; i < ntab; i++) {
+            uint32_t slen = 0;
+            if (pos > len || len - pos < 8) break;
+            if (!rd_u32(d, len, pos, &slen) || slen < 8 ||
+                (size_t)slen > len - pos)
+                break;
+            uint8_t coverage = d[pos + 4];
+            uint8_t format = d[pos + 5];
+            int horizontal = (coverage & 0x80u) == 0;
+            if (format == 0 && horizontal)
+                kern_read_pairs(ttf, d, len, pos, (size_t)slen, pos + 8);
+            pos += (size_t)slen;
+        }
+    }
+}
+
+static int kern_cmp(const void *a, const void *b) {
+    const struct mb_kern_pair *pa = (const struct mb_kern_pair *)a;
+    const struct mb_kern_pair *pb = (const struct mb_kern_pair *)b;
+    if (pa->key < pb->key) return -1;
+    if (pa->key > pb->key) return 1;
+    return 0;
+}
+
+static void kern_finish(struct mb_ct_ttf *ttf) {
+    if (!ttf->kern_pairs || ttf->kern_count == 0) return;
+    qsort(ttf->kern_pairs, ttf->kern_count, sizeof(*ttf->kern_pairs),
+          kern_cmp);
+    size_t out = 0;
+    for (size_t i = 0; i < ttf->kern_count; i++) {
+        if (out > 0 && ttf->kern_pairs[out - 1].key == ttf->kern_pairs[i].key)
+            continue;
+        ttf->kern_pairs[out++] = ttf->kern_pairs[i];
+    }
+    ttf->kern_count = out;
+}
+
+int mb_ct_ttf_kern_pair(struct mb_ct_ttf *ttf, uint32_t left, uint32_t right,
+                        double *out_units) {
+    if (!out_units) return 0;
+    *out_units = 0.0;
+    if (!ttf || !ttf->kern_pairs || ttf->kern_count == 0) return 0;
+    if (left > 0xFFFFu || right > 0xFFFFu) return 0;
+    uint32_t key = (left << 16) | right;
+    size_t lo = 0, hi = ttf->kern_count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        uint32_t k = ttf->kern_pairs[mid].key;
+        if (k == key) {
+            *out_units = ttf->kern_pairs[mid].value;
+            return 1;
+        }
+        if (k < key) lo = mid + 1;
+        else hi = mid;
+    }
+    return 0;
+}
+
 /* ---------------------------------------------------------------- load / parse */
 
 struct mb_ct_ttf *mb_ct_ttf_retain(struct mb_ct_ttf *ttf) {
@@ -756,6 +906,8 @@ struct mb_ct_ttf *mb_ct_ttf_retain(struct mb_ct_ttf *ttf) {
 void mb_ct_ttf_release(struct mb_ct_ttf *ttf) {
     if (!ttf) return;
     if (--ttf->refcount > 0) return;
+    if (ttf->cff) mb_ct_cff_release(ttf->cff);
+    free(ttf->kern_pairs);
     free(ttf->data);
     free(ttf);
 }
@@ -851,6 +1003,8 @@ struct mb_ct_ttf *mb_ct_ttf_parse(const uint8_t *data, size_t len,
     size_t cmap_len = 0;
     const uint8_t *name = NULL;
     size_t name_len = 0;
+    const uint8_t *cff = NULL;
+    size_t cff_len = 0;
     for (uint16_t i = 0; i < num_tables; i++) {
         size_t rec = base + 12 + (size_t)i * 16;
         uint32_t tag = 0, off = 0, tlen = 0;
@@ -869,18 +1023,11 @@ struct mb_ct_ttf *mb_ct_ttf_parse(const uint8_t *data, size_t len,
         else if (tag == 0x676C7966u) { ttf->glyf = tp; ttf->glyf_len = tlen; }
         else if (tag == 0x636D6170u) { cmap = tp; cmap_len = tlen; }
         else if (tag == 0x6E616D65u) { name = tp; name_len = tlen; }
-    }
-    if (!ttf->glyf) {
-        if (is_cff)
-            set_err(err, errlen,
-                    "CFF outlines deferred (DF3.1 option a)");
-        else
-            set_err(err, errlen, "missing glyf table");
-        mb_ct_ttf_release(ttf);
-        return NULL;
+        else if (tag == 0x43464620u) { cff = tp; cff_len = tlen; }
+        else if (tag == 0x6B65726Eu) { ttf->kern = tp; ttf->kern_len = tlen; }
     }
     if (!head || head_len < 54 || !maxp || maxp_len < 6 || !hhea ||
-        hhea_len < 36 || !ttf->loca || !ttf->hmtx || !cmap) {
+        hhea_len < 36 || !ttf->hmtx || !cmap) {
         set_err(err, errlen, "missing required TrueType tables");
         mb_ct_ttf_release(ttf);
         return NULL;
@@ -909,16 +1056,37 @@ struct mb_ct_ttf *mb_ct_ttf_parse(const uint8_t *data, size_t len,
         mb_ct_ttf_release(ttf);
         return NULL;
     }
-    size_t loca_need = ((size_t)nglyphs + 1) * (loca_fmt ? 4 : 2);
-    if (ttf->loca_len < loca_need || ttf->hmtx_len < (size_t)nhmetrics * 4) {
-        set_err(err, errlen, "truncated loca/hmtx");
+    if (ttf->hmtx_len < (size_t)nhmetrics * 4) {
+        set_err(err, errlen, "truncated hmtx");
         mb_ct_ttf_release(ttf);
         return NULL;
     }
     ttf->units_per_em = upem;
     ttf->num_glyphs = nglyphs;
-    ttf->loca_format = loca_fmt;
     ttf->num_h_metrics = nhmetrics;
+    int use_glyf = (ttf->glyf && ttf->loca) ? 1 : 0;
+    if (use_glyf) {
+        size_t loca_need = ((size_t)nglyphs + 1) * (loca_fmt ? 4 : 2);
+        if (ttf->loca_len < loca_need) {
+            set_err(err, errlen, "truncated loca/hmtx");
+            mb_ct_ttf_release(ttf);
+            return NULL;
+        }
+        ttf->loca_format = loca_fmt;
+    } else if (cff) {
+        ttf->cff = mb_ct_cff_parse(cff, cff_len, nglyphs, upem, err, errlen);
+        if (!ttf->cff) {
+            mb_ct_ttf_release(ttf);
+            return NULL;
+        }
+    } else {
+        if (is_cff)
+            set_err(err, errlen, "missing CFF table");
+        else
+            set_err(err, errlen, "missing glyf table");
+        mb_ct_ttf_release(ttf);
+        return NULL;
+    }
     choose_cmap(ttf, cmap, cmap_len);
     if (!ttf->cmap_sub) {
         set_err(err, errlen, "no supported cmap subtable (0/4/6/12)");
@@ -933,6 +1101,10 @@ struct mb_ct_ttf *mb_ct_ttf_parse(const uint8_t *data, size_t len,
         if (!ttf->family[0]) copy_ascii(ttf->family, sizeof(ttf->family), fb);
         if (!ttf->full[0]) copy_ascii(ttf->full, sizeof(ttf->full), fb);
         if (!ttf->ps[0]) copy_ascii(ttf->ps, sizeof(ttf->ps), fb);
+    }
+    if (ttf->kern) {
+        parse_kern_table(ttf);
+        kern_finish(ttf);
     }
     /* Table pointers already refer into the owned copy ttf->data. */
     return ttf;

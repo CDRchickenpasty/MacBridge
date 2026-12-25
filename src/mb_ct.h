@@ -72,6 +72,11 @@ void CTFontGetDescent(CTFontRef font, CGFloat *out);
 void CTFontGetLeading(CTFontRef font, CGFloat *out);
 void CTFontGetSize(CTFontRef font, CGFloat *out);
 void CTFontGetAdvanceForGlyph(CTFontRef font, uint32_t glyph, CGFloat *out);
+/* DF4.4(a): legacy kern table lookup.  Returns 1 and writes the kern
+ * value in user-space units when a pair exists for the font's glyph IDs;
+ * returns 0 with *out = 0 when no pair/font kern table exists. */
+int CTFontGetKerningForGlyphs(CTFontRef font, uint32_t left,
+                              uint32_t right, CGFloat *out);
 
 /* Real font loading (DF3.1 option a, glyph 'glyf' outlines only).
  * CTFontManagerRegisterFontsForURL reads a TTF file from the host
@@ -176,6 +181,10 @@ int mb_ct_shim_call(void *fn, const uint64_t args[6], uint64_t *ret);
 #ifdef MB_CT_IMPL
 
 struct mb_ct_ttf;
+struct mb_ct_cff;
+
+int mb_ct_ttf_kern_pair(struct mb_ct_ttf *ttf, uint32_t left,
+                        uint32_t right, double *out_units);
 
 struct mb_ct_font {
     int refcount;
@@ -242,9 +251,11 @@ double mb_ct_ttf_leading_units(struct mb_ct_ttf *ttf);
 typedef struct {
     double ctrl_x;
     double ctrl_y;
+    double ctrl2_x;
+    double ctrl2_y;
     double x;
     double y;
-    int curve;                /* 0 line, 1 quadratic */
+    int curve;                /* 0 line, 1 quadratic, 2 cubic */
 } mb_tt_seg_t;
 
 typedef struct {
@@ -260,6 +271,14 @@ typedef struct {
     size_t count;
     size_t cap;
 } mb_tt_outline_t;
+
+struct mb_ct_cff *mb_ct_cff_parse(const uint8_t *data, size_t len,
+                                  uint32_t num_glyphs, uint32_t upem,
+                                  char *err, size_t errlen);
+void mb_ct_cff_release(struct mb_ct_cff *cff);
+int mb_ct_cff_glyph_outline(struct mb_ct_cff *cff, uint32_t gid,
+                            mb_tt_outline_t *out);
+uint32_t mb_ct_cff_num_glyphs(struct mb_ct_cff *cff);
 
 /* Returns 1 with font-unit contours (true = filled outline, nonzero rule)
  * or 1 with an empty outline for an empty glyph; 0 on malformed data or

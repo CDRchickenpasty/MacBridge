@@ -167,6 +167,17 @@ void CTFontGetAdvanceForGlyph(CTFontRef font, uint32_t glyph, CGFloat *out) {
     }
 }
 
+int CTFontGetKerningForGlyphs(CTFontRef font, uint32_t left, uint32_t right,
+                              CGFloat *out) {
+    if (out) *out = 0.0;
+    if (!font || !out || !font->real || !font->font || !font->font->ttf)
+        return 0;
+    double units = 0.0;
+    if (!mb_ct_ttf_kern_pair(font->font->ttf, left, right, &units)) return 0;
+    *out = units * real_scale(font);
+    return 1;
+}
+
 /* ---------------------------------------------------------------- real font registry */
 
 static struct mb_ct_ttf **g_registry;
@@ -303,6 +314,13 @@ static void lazy_register_defaults(void) {
         "/usr/share/fonts/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/TTF/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/opentype/urw-base35/NimbusSans-Regular.otf",
+        "/usr/share/fonts/opentype/urw-base35/NimbusRoman-Regular.otf",
+        "/usr/share/fonts/opentype/urw-base35/NimbusMonoPS-Regular.otf",
+        "/usr/share/fonts/opentype/urw-base35/C059-Roman.otf",
+        "/usr/share/fonts/opentype/urw-base35/P052-Roman.otf",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/System/Library/Fonts/HelveticaNeue.ttc",
         NULL
     };
     for (int i = 0; paths[i]; i++) lazy_register_path(paths[i]);
@@ -402,6 +420,7 @@ static const ct_shim_entry_t g_ct_shims[] = {
     CT_F(CTFontGetLeading),
     CT_F(CTFontGetSize),
     CT_F(CTFontGetAdvanceForGlyph),
+    CT_F(CTFontGetKerningForGlyphs),
     CT_F(CTLineCreateWithString),
     CT_F(CTLineCreateWithAttributedString),
     CT_F(CTLineRelease),
