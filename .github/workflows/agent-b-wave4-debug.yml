@@ -9,45 +9,36 @@ permissions:
   contents: read
 
 jobs:
-  apptrace:
+  reg:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - name: Install tools
+        with:
+          fetch-depth: 0
+      - name: Simulate registration on old base
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y clang lld llvm binutils libx11-dev python3 make gcc xvfb x11-utils >/dev/null
-      - name: Start Xvfb
-        run: |
-          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
-          echo $! > /tmp/xvfb.pid
-          echo "DISPLAY=:99" >> "$GITHUB_ENV"
-          for i in $(seq 1 50); do
-            xdpyinfo -display :99 >/dev/null 2>&1 && break
-            sleep 0.1
+          set -euo pipefail
+          base=054dec2ee6c3481bc109e106cdce5344dc77dcd4
+          git fetch --no-tags --depth=1 origin "$base" \
+            feat/agent-b-wave4-apple-fixture
+          head=$(git rev-parse FETCH_HEAD)
+          echo "head=$head"
+          rm -rf /tmp/mb-fresh && mkdir -p /tmp/mb-fresh
+          git archive "$base" | tar -x -C /tmp/mb-fresh
+          for a in a c b d f h; do
+            rm -rf "/tmp/mb-fresh/tests/programs/agent-$a"
+            git archive "$head" "tests/programs/agent-$a" | tar -x -C /tmp/mb-fresh
           done
-      - name: Build and trace SampleAppleApp
-        run: |
-          set +e
-          make >/dev/null
-          mkdir -p /tmp/repl
-          python3 src/replacements/gen_replacements.py --root . /tmp/repl >/dev/null
-          export MB_REPLACE_PREFIX=/tmp/repl
-          export MB_APPKIT_AUTOTERMINATE_MS=3000
-          export MB_APPKIT_TRACE=1
-          ./build/mb-loader tests/fixtures/apple/SampleAppleApp.app > /tmp/a.out 2> /tmp/a.err &
-          apid=$!
-          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
-            sleep 0.25
-            count=$(xwininfo -root -tree 2>/dev/null | grep -c 'Apple Build Sample')
-            total=$(xwininfo -root -tree 2>/dev/null | grep -c 'child')
-            echo "t=$i windows_title_count=$count children_line=$total"
+          cd /tmp/mb-fresh
+          echo "--- gate before ---"
+          grep -n -E 'Passed:/|fresh\.log|JIT differential.*clang' .github/workflows/ci.yml | head -20
+          for a in a c b; do
+            script="tests/programs/agent-$a/apply_registration.py"
+            echo "=== agent $a ==="
+            python3 "$script" --check . >/tmp/check.log 2>&1 && cat /tmp/check.log || { cat /tmp/check.log; true; }
+            python3 "$script" . 2>&1 | tail -8 || true
+            echo "--- gate after agent $a ---"
+            grep -n -E 'Passed:/|fresh\.log' .github/workflows/ci.yml | head -20
           done
-          xwininfo -root -tree > /tmp/window.txt 2>&1
-          wait $apid
-          echo "app rc=$?"
-          echo "stdout:"; cat /tmp/a.out
-          echo "stderr:"; cat /tmp/a.err
-          echo "window tree:"; head -40 /tmp/window.txt
           exit 0
