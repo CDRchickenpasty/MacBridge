@@ -704,8 +704,9 @@ the local Mach-O scan is the fallback for a tree without `mb_dyld.h`.
 | Weak zeroing stress | CI-tested | weak slots zeroed under concurrent allocate/release; `agent-c-weak-stress.m` |
 | Documented gaps (Wave 3) | explicit | collection KVO (Insertion/Removal/Replacement, indexes key) and dotted KVO key paths not observed; observers not retained; direct ivar KVO needs manual will/did; NSInvocation struct/float/double args, struct returns, >4 user arguments and object return retention; direct `CFGetTypeID` on an NS object, CFDictionary -> NS, CFBoolean/CFURL/CFDate; HFA structs (CGPoint/CGRect) are not synthesized as properties, nor are FP/HFA or >16-byte structs and array/vector properties; swizzling classifies IMPs outside the main image segments as host; notification queue/coalescing is synchronous; enumeration mutation not detected; NSProxy default `methodSignatureForSelector:` is nil |
 """
-    replace_once(
+    replace_once_marker(
         p("COMPATIBILITY.md"),
+        "agent-c-kvc.m",
         "| Thread-safe weak references | CI-tested | weak/refcount tables "
         "under the `mb_thread.h` mutex; `objc_loadWeakRetained` retains under "
         "the lock; concurrent release/load/store/destroy test |\n",

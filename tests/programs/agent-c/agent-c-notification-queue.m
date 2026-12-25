@@ -168,7 +168,7 @@ int main(void) {
         if (!mainq) FAIL(22);
         id tokQ = [c addObserverForName:@"NQ3"
                                  object:nil
-                                  queue:(id)mainq
+                                  queue:(__bridge id)mainq
                              usingBlock:^(NSNotification *note) {
             (void)note;
             blkHits = blkHits + 1;
