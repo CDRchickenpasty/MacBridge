@@ -1558,7 +1558,7 @@ def main():
         "\n"
         "| Feature | Status | Notes |\n"
         "|---|---|---|\n"
-        "| XML Info.plist in `.app` bundles | implemented | H public NSPropertyListSerialization parse (`__has_include` guarded, explicit error without H) + D bplist00 fallback; CFBundleIdentifier/Name/ShortVersionString reads; malformed XML/non-dict/missing-executable errors |\n"
+        "| XML Info.plist in `.app` bundles | implemented | H public NSPropertyListSerialization parse (`__has_include` guarded, explicit error without H) + D bplist00 fallback; CFBundleExecutable required; CFBundleIdentifier/Name/ShortVersionString readable; other keys remain in the retained CFDictionary via CFBundleGetValueForInfoDictionaryKey (any CF type); NSNull/unsupported object types fail explicitly; malformed XML/non-dict/missing-executable errors |\n"
         "| Real WM CI (openbox) | implemented | `openbox --sm-disable` after Xvfb :99 in CI; `agent-d-wm-real` checks reparent/hints/resize/ConfigureNotify/WM_DELETE/Cmd-Q and xprop/xwininfo evidence; explicit skip + bare-Xvfb fallback when openbox is unavailable |\n"
         "| SampleApp.app / SampleAppClose.app | implemented | two windows, NSMenu action dispatch (`NSMenu_performActionForItemAtIndex`), NSButton target/action, editable NSTextField delegate, NSAlert, NSTimer, dispatch main-queue block, CFRunLoop source probe, resize redraw, Cmd-Q/close-button termination; interp/JIT deterministic trace |\n"
         "| Run-loop pump composition | implemented | `mb_appkit_runloop_pump` drains E main queue + one CFRunLoop turn (H NSTimer timer, host CFRunLoop source probe, X11 fd/WM events) on the main thread; no worker thread |\n"

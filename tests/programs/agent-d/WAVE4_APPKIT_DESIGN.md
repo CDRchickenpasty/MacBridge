@@ -1,9 +1,9 @@
 # Agent D — Wave 4 design (app bundle XML Info.plist + real WM + SampleApp)
 
 Branch: `feat/agent-d-wave4-appkit`, based on main `4bae21b` (421 passed /
-159 comparisons / 0 failed / 0 skipped). Status: **T1 design; DD4.1–DD4.4
-await owner signoff before T4.** No implementation files are changed in
-T1.
+159 comparisons / 0 failed / 0 skipped). Status: **T1–T6 implemented;
+DD4.1–DD4.4 approved as (a) and validated on the D-applied main `4bae21b`
+scratch tree and the base `054dec2` fresh-tree simulation.**
 
 ## T1 — H XML plist API confirmed on main 4bae21b
 
@@ -135,11 +135,15 @@ through `apply_registration.py`; no A/B/C/E/F/G/H/I file is edited.
 
 ## T5 — Run-loop pump composition (quote)
 
-Current `src/cf/cf_runloop_dispatch.c`:
+Final `src/cf/cf_runloop_dispatch.c`:
 
 ```c
 int mb_appkit_runloop_pump(int wait_ms) {
     int items = 0;
+    /* Drain anything Xlib already buffered (e.g. ConfigureNotify consumed
+     * during a synchronous X call) before waiting on the connection fd. */
+    if (mb_x11_is_open()) mb_x11_pump();
+    /* Drain the main dispatch queue before and after the CFRunLoop turn. */
     items += mb_dispatch_main_queue_pump();
     CFTimeInterval seconds;
     if (wait_ms < 0)
@@ -147,7 +151,10 @@ int mb_appkit_runloop_pump(int wait_ms) {
     else
         seconds = (CFTimeInterval)wait_ms / 1000.0;
     if (seconds > 10.0) seconds = 10.0;
+    /* CFRunLoop timers (NSTimer when H Wave 3 merges), fd sources
+     * (including the X11 connection fd) and the self-pipe are serviced here. */
     (void)CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, 0);
+    if (mb_x11_is_open()) mb_x11_pump();
     items += mb_dispatch_main_queue_pump();
     return items;
 }
@@ -176,14 +183,145 @@ is created.
 - Keep TestApp/ObjCApp/Wave 3 tests green; no test weakening; no nib
   claims beyond H's keyed-archive contract.
 
-## Signoff requested
+## Signoff
 
 - DD4.1: (a) H NSPropertyListSerialization XML parse + D CFBinaryPList
-  binary fallback.
+  binary fallback — approved.
 - DD4.2: (a) openbox under Xvfb in CI + real-WM test block; bare-Xvfb
-  fallback kept.
-- DD4.3: SampleApp scope as listed (or owner trim).
-- DD4.4: COMPATIBILITY app-bundle XML/binary + WM CI docs.
+  fallback kept — approved.
+- DD4.3: SampleApp scope as listed — approved.
+- DD4.4: COMPATIBILITY app-bundle XML/binary + WM CI docs — approved.
 
-Please sign off before T4; T2/T3 implementation follows the signed-off
-choices.
+## Implementation (T2–T6)
+
+- **T2 XML Info.plist (`src/app_bundle.c`, `src/cf/cf_bundle.c`,
+  `src/mb_cf.h`, `src/mb_app_bundle.h`)**: `Contents/Info.plist` is read
+  once (16 MiB bound). `bplist00` keeps the existing `CFBundleCreate` /
+  `CFBinaryPList` path unchanged. Other bytes go through
+  `mb_foundation_io_init()` + H's public
+  `mb_h_io_plist_parse_bytes` (`__has_include("mb_foundation_io.h")`;
+  explicit `XML Info.plist requires agent H NSPropertyListSerialization`
+  error without H). H Foundation objects are converted recursively to a D
+  CFDictionary (string, NSNumber bool/int/real, NSData, NSDate, array,
+  dictionary; NSNull and unsupported objects are explicit quoted errors)
+  and passed to the D-owned extension
+  `mb_cf_bundle_create_with_info(allocator, URL, info)`. No H file is
+  edited, no `MB_CF_IMPL` access in `app_bundle.c`, no duplicate plist
+  parsing. `CFBundleExecutable`, `CFBundleIdentifier`, `CFBundleName` and
+  `CFBundleShortVersionString` are validated through
+  `TestAppXML.app`; other keys stay in the retained CFDictionary readable
+  through `CFBundleGetValueForInfoDictionaryKey` (unsupported object
+  types fail explicitly). Malformed XML, non-dictionary roots and missing
+  `CFBundleExecutable` error checks are in the Wave 4 run.sh block.
+- **T3 openbox real-WM CI (`apply_registration.py`, `x11_backend.c`,
+  `agent-d-wm-real.m`)**: CI installs `openbox` and starts
+  `openbox --sm-disable` after Xvfb `:99` (explicit warning + bare-Xvfb
+  fallback if openbox is missing or fails to start). The Wave 4 block runs
+  `agent-d-wm-real` under the WM (wait for reparenting, check
+  WM_NAME/_NET_WM_NAME/WM_CLASS/WM_NORMAL_HINTS/WM_PROTOCOLS, resize
+  300x200 ConfigureNotify + CG redraw, WM_DELETE_WINDOW close of a
+  non-last window, Cmd-Q keycode 12 with Mod4/Mod1), captures
+  xprop/xwininfo evidence from the managed client window, runs a separate
+  bare-Xvfb display for bare SampleApp checks, and reports an explicit
+  `SKIP` when openbox/WM is unavailable. New `mb_x11_test_wm_present` is
+  a host Xlib hook; `agent-d-wm` uses it so existing Wave 3 tests take the
+  real-WM attribution path when a WM is present.
+- **T4 SampleApp (`SampleApp.m`, `build-sample-app.sh`)**:
+  `SampleApp.app` (Cmd-Q) and `SampleAppClose.app` (close-button) share
+  the same ARM64 ObjC executable, differing by `MBSampleExitMode` in the
+  binary Info.plist. Each has two windows (`SampleMain`/`SampleOther`),
+  an in-app NSMenu with a target/action item dispatched through
+  `NSMenu_performActionForItemAtIndex`, an NSButton target/action, an
+  editable NSTextField with `controlTextDidChange:`, an NSAlert runModal,
+  an NSTimer, a dispatch main-queue block, a CFRunLoop source probe, an
+  X11 resize redraw, and Cmd-Q or close-button termination. Output is
+  deterministic (synchronous markers + async summary + OK/FAIL), tested
+  interp+JIT under both openbox and bare Xvfb with
+  `MB_APPKIT_AUTOTERMINATE_MS=3000` and `timeout 10`.
+- **T5 run-loop composition (`src/cf/cf_runloop_dispatch.c`,
+  `src/cf/cf_runloop.c`, `app_bundle.c`)**: `mb_appkit_runloop_pump`
+  drains E's main queue, drains Xlib-buffered X11 events, runs one
+  bounded CFRunLoop turn (H NSTimer timers, CFRunLoop source probe,
+  X11 fd source) and drains the main queue again on the main thread; no
+  worker thread is created. The app loader now shares the E dispatch and
+  H foundation I/O link contexts with AppKit so timer/dispatch guest
+  callbacks re-enter the ARM64 engine. SampleApp's finish timer checks
+  each mechanism ran exactly once (no duplicates/starvation) before
+  requesting termination.
+- **T6 registration/docs (`apply_registration.py`)**: Wave 4 run.sh
+  blocks are gated on the SampleApp fixture being built (so the legacy
+  fresh-tree job without a SampleApp build stays at its 421/159 gate
+  while the Wave 4 CI tree runs 439/165). CI patches add openbox,
+  `build-sample-app.sh` build steps, ShellCheck/Shell/Python syntax
+  entries, and 439/165 gates. ARCHITECTURE/COMPATIBILITY/CHANGELOG/
+  ROADMAP Wave 4 blocks are marker-checked; COMPATIBILITY app-bundle
+  rows are updated from binary-only to XML+binary. No A/B/C/E/F/G/H/I/J
+  file is edited on the branch; shared files are changed only by the
+  idempotent registration script.
+
+## Validation
+
+- **D-applied main `4bae21b` scratch**: `apply_registration.py --check`
+  lists the Wave 4 patches; apply; second `--check` prints no
+  `would patch`; second apply prints no `patched`. Registered tree:
+  **Passed: 439  Failed: 0  Skipped: 0**, **165 PASS JIT differential
+  lines** (baseline 421/159; N_D = 18, M_D = 6).
+- **Raw branch**: `tests/run.sh` on the branch without registered shared
+  files: **Passed: 421  Failed: 0  Skipped: 0**, **159 PASS JIT
+  differential lines** (shared files untouched on the branch).
+- **Fresh-tree base `054dec2` simulation**: applying A/C/B/D/F/H
+  registrations on the pinned base + Wave 4 build steps yields
+  **Passed: 439  Failed: 0  Skipped: 0**, **165 JIT differential lines**;
+  with `SampleApp.app` removed (legacy fresh-tree without the build step),
+  Wave 4 blocks are inactive and the same tree yields **Passed: 421
+  Failed: 0  Skipped: 0**, **159 JIT differential lines**.
+- **Warnings-as-errors**: gcc and clang builds with
+  `-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter` pass;
+  ShellCheck on branch/D scripts and Python syntax pass; `MB-STUB` grep
+  in `src` and `tests/programs/agent-d` is 0.
+- **CI/fresh-tree quotes and PR checks** (job `159884168900`):
+  ```
+  Passed: 439  Failed: 0  Skipped: 0
+  PASS: agent-d Wave 4 XML Info.plist fixture starts with <?xml
+  PASS: AppKit TestAppXML reads XML Info.plist metadata and shows Hello (interp)
+  PASS: JIT differential TestAppXML.app == interpreter
+  PASS: XML Info.plist malformed XML fails with quoted error (rc=126)
+  PASS: XML Info.plist non-dictionary root rejected
+  PASS: XML Info.plist missing CFBundleExecutable rejected
+  bundle id=dev.macbridge.testapp.xml
+  bundle name=TestAppXML
+  bundle short=1.1
+  bundle exec=TestApp
+  ```
+  Real-WM evidence captured by the managed `WMReal` client window:
+  ```
+  _NET_SUPPORTING_WM_CHECK(WINDOW): window id # 0x20011f
+  WM_NAME(STRING) = "WMReal"
+  _NET_WM_NAME(UTF8_STRING) = "WMReal"
+  WM_CLASS(STRING) = "MacBridge", "NSWindow"
+  WM_NORMAL_HINTS(WM_SIZE_HINTS):
+          program specified minimum size: 1 by 1
+          program specified base size: 1 by 1
+  WM_PROTOCOLS(ATOM): protocols  WM_DELETE_WINDOW
+  ```
+  SampleApp deterministic trace:
+  ```
+  mb-appkit: menu 7 action index=0 title="Choose" selector="menuChosen:"
+  mb-appkit: button 9 click title="Click" enabled=1
+  mb-appkit: text 10 "Sample edit"
+  mb-appkit: window 1 mapped title=SampleMain
+  mb-appkit: window 3 mapped title=SampleOther
+  mb-appkit: alert 11 runModal message="Sample Alert" informative="Sample informative text" buttons=1
+  sample sync menu=1 button=1 field=1 alert=1
+  sample async menu=1 button=1 field=1 alert=1 dispatch=1 timer=1 source=1 resize=1
+  mb-appkit: terminate source=cmd-q
+  sample summary windows=2 menu=1 button=1 field=1 alert=1 dispatch=1 timer=1 source=1 resize=1 mode=cmd-q
+  OK agent-d-sample
+  ```
+  The fresh-tree simulation yields `Passed: 439  Failed: 0  Skipped: 0`
+  and the legacy tree without SampleApp yields `Passed: 421  Failed: 0
+  Skipped: 0` with explicit `SampleApp.app not built; block inactive`
+  attribution.  `MB-STUB` grep in `src` and `tests/programs/agent-d`
+  produced no output (0 matches).  PR opened against main `4bae21b`; the
+  temporary validation workflow is removed from the final branch head so
+  the PR keeps the standard shared checks.
