@@ -371,22 +371,16 @@ compiler identity; never claim a real Apple binary works without running it.
         marker="### Apple framework shells and real fixture contract (Wave 4, agent B)",
     )
 
-    compat4_anchor = (
-        "| `__objc_classrefs`, `__objc_superrefs` | pointer sections exposed beside classlist/selrefs/protolist |\n"
-        "\n"
-        "## CoreFoundation subset (agent D)\n"
-    )
+    compat4_anchor = "## CoreFoundation subset (agent D)\n"
     compat4_block = """| framework shell | CoreServices, IOKit, QuartzCore, Metal, CoreAnimation, AVFoundation, CoreData, WebKit: thin Apple-install-name dylibs with curated common-entry whitelists; calling a whitelisted entry prints framework + symbol and exits 127 (DB4.1 A); unknown symbols remain unresolved; Security stays empty |
 | `LC_DYLD_CHAINED_FIXUPS` arm64e 7/9/12 | structured quoted error naming path, command, format number and DYLD_CHAINED_PTR_ARM64E_* (DB4.3 A); bounds-checked before reporting; no crash |
 | real Apple fixture | `MB_APPLE_FIXTURE` executable/.app (default discovery tests/fixtures/apple/{hello-apple,SampleAppleApp.app}); rc 0 + identical interpreter/JIT output + optional MB_APPLE_FIXTURE_EXPECT; SKIP attribution when unset; `MB_APPLE_DYLIB_FIXTURE`/`MB_APPLE_DYLIB_SYMBOL` for export trie/reexport; provenance helper checks file/lipo/otool -L (DB4.2 A) |
 
-## CoreFoundation subset (agent D)
 """
-    compat4_prefix = compat4_anchor[:-len("## CoreFoundation subset (agent D)\n")]
     replace_once(
         p("COMPATIBILITY.md"),
         compat4_anchor,
-        compat4_prefix + compat4_block,
+        compat4_block + compat4_anchor,
         "COMPATIBILITY.md Wave 4 framework/fixture matrix",
         marker="| framework shell | CoreServices, IOKit, QuartzCore, Metal, CoreAnimation",
     )
