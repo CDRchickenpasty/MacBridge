@@ -21,6 +21,9 @@
 
 int mb_appkit_runloop_pump(int wait_ms) {
     int items = 0;
+    /* Drain anything Xlib already buffered (e.g. ConfigureNotify consumed
+     * during a synchronous X call) before waiting on the connection fd. */
+    if (mb_x11_is_open()) mb_x11_pump();
     /* Drain the main dispatch queue before and after the CFRunLoop turn. */
     items += mb_dispatch_main_queue_pump();
     CFTimeInterval seconds;
@@ -32,6 +35,7 @@ int mb_appkit_runloop_pump(int wait_ms) {
     /* CFRunLoop timers (NSTimer when H Wave 3 merges), fd sources
      * (including the X11 connection fd) and the self-pipe are serviced here. */
     (void)CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, 0);
+    if (mb_x11_is_open()) mb_x11_pump();
     items += mb_dispatch_main_queue_pump();
     return items;
 }

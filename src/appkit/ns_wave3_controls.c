@@ -715,6 +715,33 @@ int NSMenuItem_isEnabled(void *item) {
     return it ? it->enabled : 0;
 }
 
+void NSMenu_performActionForItemAtIndex(void *menu, long index) {
+    struct mb_nsmenu *m = menu_arg(menu);
+    if (!m || index < 0 || (size_t)index >= m->nitems) {
+        mb_appkit_trace("menu action invalid index=%ld", index);
+        return;
+    }
+    struct mb_nsmenuitem *it = m->items[index];
+    const char *title = it && it->title ? it->title : "";
+    if (!it || !it->enabled || !it->target || !it->action) {
+        mb_appkit_trace("menu %lu action index=%ld title=\"%s\" skipped",
+                        m->trace_id, index, title);
+        return;
+    }
+    const char *name = sel_getName(it->action);
+    mb_appkit_trace("menu %lu action index=%ld title=\"%s\" selector=\"%s\"",
+                    m->trace_id, index, title, name ? name : "");
+    if (!name || !name[0]) return;
+    const mb_appkit_objc_bridge_t *b = mb_appkit_get_objc_bridge();
+    if (!b || b->abi_version != MB_APPKIT_OBJC_BRIDGE_ABI || !b->msgSend1) {
+        mb_appkit_trace("menu %lu action skipped (no ObjC bridge)",
+                        m->trace_id);
+        return;
+    }
+    void *sender = mb_appkit_objc_wrap_new(it, "NSMenuItem");
+    b->msgSend1(it->target, name, sender ? sender : (void *)it);
+}
+
 /* ------------------------------------------------------- drawRect CG context */
 
 static void *g_current_cg_context;

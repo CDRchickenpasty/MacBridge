@@ -43,6 +43,7 @@
 - (void)removeAllItems;
 - (NSInteger)numberOfItems;
 - (NSMenuItem *)itemAtIndex:(NSInteger)index;
+- (void)performActionForItemAtIndex:(NSInteger)index;
 @end
 
 #endif /* MB_OBJC_NSMENU_H */

@@ -9,8 +9,10 @@
  *   1. app_path must name an .app directory containing Contents/Info.plist
  *      (a path to Contents itself is also accepted). Missing directory/plist is
  *      MB_ERR_FORMAT.
- *   2. Read Info.plist and parse it as a binary plist (bplist00, T4 parser).
- *      The root must be a CFDictionary.
+ *   2. Read Info.plist.  bplist00 is parsed by D's CFBinaryPList parser;
+ *      XML is parsed through agent H's public NSPropertyListSerialization
+ *      API and converted to a CFDictionary (explicit error when H is not
+ *      compiled in).  The root must be a CFDictionary.
  *   3. Resolve CFBundleExecutable (required string) -> Contents/MacOS/<name>.
  *      Reject empty, absolute, or path-escaping values. The executable must
  *      be a regular, executable file; otherwise MB_ERR_ENTRY.

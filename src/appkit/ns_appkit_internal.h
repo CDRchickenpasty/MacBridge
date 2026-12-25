@@ -197,6 +197,7 @@ void mb_x11_pump(void);
 
 /* x11_backend.c: DD3.4 a host-side Xlib queries and event senders used by
  * the guest WM test (registered in the AppKit guest shim table). */
+int mb_x11_test_wm_present(void);
 int mb_x11_test_find_window(const char *title, unsigned long *xwin_out,
                             int *reparented_out);
 int mb_x11_test_window_name(unsigned long xwin, char *buf, unsigned long cap);

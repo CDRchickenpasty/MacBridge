@@ -1,9 +1,12 @@
 /*
- * cf_bundle.c — CFBundle over a binary Info.plist for MacBridge.
+ * cf_bundle.c — CFBundle over a binary or caller-supplied Info.plist.
  *
- * Agent D (T4). Reads <bundle>/Contents/Info.plist as bplist00, retains the
- * root dictionary and exposes CFBundleExecutable / identifier lookups. The
- * main bundle is registered by mb_app_bundle_launch via mb_cf_bundle_set_main.
+ * Agent D (T4/Wave 4). CFBundleCreate reads <bundle>/Contents/Info.plist as
+ * bplist00 and retains the root dictionary; the .app loader parses XML
+ * Info.plist through agent H's NSPropertyListSerialization and builds the
+ * same CFBundle object with mb_cf_bundle_create_with_info. Both expose
+ * CFBundleExecutable / identifier / info lookups. The main bundle is
+ * registered by mb_app_bundle_launch via mb_cf_bundle_set_main.
  */
 #define _GNU_SOURCE
 #define MB_CF_IMPL
@@ -16,6 +19,35 @@
 #define MB_INFO_PLIST_MAX (16U * 1024U * 1024U)
 
 static CFBundleRef g_main_bundle;
+
+static CFBundleRef bundle_alloc_from_url(CFURLRef bundleURL, const void *info,
+                                         const char *caller) {
+    UInt8 pathbuf[4096];
+    if (!CFURLGetFileSystemRepresentation(bundleURL, 1, pathbuf,
+                                          (CFIndex)sizeof(pathbuf))) {
+        mb_cf_set_error("%s: invalid bundle URL", caller);
+        return NULL;
+    }
+    size_t path_len = strlen((const char *)pathbuf);
+    while (path_len > 1 && pathbuf[path_len - 1] == '/') path_len--;
+    struct __CFBundle *b = (struct __CFBundle *)mb_cf_alloc(MB_CF_KIND_BUNDLE,
+                                                            sizeof(*b));
+    if (!b) {
+        mb_cf_set_error("%s: out of memory", caller);
+        return NULL;
+    }
+    b->path = (char *)malloc(path_len + 1);
+    if (!b->path) {
+        free(b);
+        mb_cf_set_error("%s: out of memory", caller);
+        return NULL;
+    }
+    memcpy(b->path, pathbuf, path_len);
+    b->path[path_len] = '\0';
+    b->info = CFRetain(info); /* +1 retained by the bundle */
+    b->executable = NULL;
+    return b;
+}
 
 void mb_cf_bundle_set_main(CFBundleRef bundle) {
     struct __CFBundle *b = (struct __CFBundle *)(uintptr_t)bundle;
@@ -100,24 +132,27 @@ CFBundleRef CFBundleCreate(CFAllocatorRef allocator, CFURLRef bundleURL) {
         mb_cf_set_error("CFBundleCreate: %s root is not a dictionary", info_path);
         return NULL;
     }
-    struct __CFBundle *b = (struct __CFBundle *)mb_cf_alloc(MB_CF_KIND_BUNDLE, sizeof(*b));
-    if (!b) {
-        CFRelease(root);
-        mb_cf_set_error("out of memory");
+    CFBundleRef bundle = bundle_alloc_from_url(bundleURL, root,
+                                               "CFBundleCreate");
+    CFRelease(root);
+    return bundle;
+}
+
+CFBundleRef mb_cf_bundle_create_with_info(CFAllocatorRef allocator,
+                                          CFURLRef bundleURL,
+                                          CFDictionaryRef info) {
+    (void)allocator;
+    if (!bundleURL) {
+        mb_cf_set_error("mb_cf_bundle_create_with_info: invalid bundle URL");
         return NULL;
     }
-    b->path = (char *)malloc(path_len + 1);
-    if (!b->path) {
-        free(b);
-        CFRelease(root);
-        mb_cf_set_error("out of memory");
+    if (!info || CFGetTypeID(info) != CFDictionaryGetTypeID()) {
+        mb_cf_set_error("mb_cf_bundle_create_with_info: Info.plist is not a "
+                        "CFDictionary");
         return NULL;
     }
-    memcpy(b->path, pathbuf, path_len);
-    b->path[path_len] = '\0';
-    b->info = root; /* retained, +1 */
-    b->executable = NULL;
-    return b;
+    return bundle_alloc_from_url(bundleURL, info,
+                                 "mb_cf_bundle_create_with_info");
 }
 
 CFStringRef CFBundleGetExecutableName(CFBundleRef bundle) {

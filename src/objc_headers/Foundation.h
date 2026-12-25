@@ -19,6 +19,7 @@
 #import "NSError.h"
 #import "NSThread.h"
 #import "NSRunLoop.h"
+#import "NSTimer.h"
 
 /* Geometry: Apple's NSRect is four doubles (HFA in the ARM64 ABI). */
 #ifndef MB_OBJC_NSGEOMETRY

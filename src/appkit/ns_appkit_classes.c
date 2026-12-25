@@ -1043,6 +1043,13 @@ static uint64_t a_menu_item_at(ARGS6) {
                              "NSMenuItem", g_generic_cache));
 }
 
+static uint64_t a_menu_perform_action(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    void *m = unwrap_generic(P(self), "NSMenu");
+    if (m) NSMenu_performActionForItemAtIndex(m, (long)a2);
+    return 0;
+}
+
 static uint64_t a_menuitem_init(ARGS6) {
     (void)sel; (void)a5;
     mb_objc_generic_t *w = (mb_objc_generic_t *)P(self);
@@ -1274,7 +1281,8 @@ static const mb_objc_class_method_t g_nsmenu_methods[] = {
     AM("addItem:", "v24@0:8@16", a_menu_add_item),
     AM("removeAllItems", "v16@0:8", a_menu_remove_all),
     AM("numberOfItems", "q16@0:8", a_menu_count),
-    AM("itemAtIndex:", "@24@0:8q16", a_menu_item_at)
+    AM("itemAtIndex:", "@24@0:8q16", a_menu_item_at),
+    AM("performActionForItemAtIndex:", "v24@0:8q16", a_menu_perform_action)
 };
 
 static const mb_objc_class_method_t g_nsmenuitem_methods[] = {

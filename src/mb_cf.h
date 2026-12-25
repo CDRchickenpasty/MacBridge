@@ -316,11 +316,21 @@ const char *mb_cf_last_error(void);
 /* ---------------------------------------------------------------- bundles */
 
 /* Create a bundle for the Contents/Info.plist inside bundleURL's directory.
- * Reads and parses Info.plist as a binary plist (bplist00). Returns NULL and
- * leaves a message in mb_cf_last_error() when the plist is missing, XML, or
- * malformed, or when the root is not a dictionary. The dictionary is retained
- * by the bundle; CFBundleGetValueForInfoDictionaryKey reads it. */
+ * CFBundleCreate reads and parses Info.plist as a binary plist (bplist00);
+ * XML Info.plist bundles are parsed by the .app loader (agent H's public
+ * NSPropertyListSerialization API) and turned into a bundle through
+ * mb_cf_bundle_create_with_info below. Returns NULL and leaves a message
+ * in mb_cf_last_error() when the plist is missing, not bplist00, or
+ * malformed, or when the root is not a dictionary. The dictionary is
+ * retained by the bundle; CFBundleGetValueForInfoDictionaryKey reads it. */
 CFBundleRef CFBundleCreate(CFAllocatorRef allocator, CFURLRef bundleURL);
+/* MacBridge extension: create a bundle at bundleURL from an already parsed
+ * Info.plist CFDictionary (retained by the bundle). No file is read; the
+ * bundle path/executable lookups share the CFBundle object used by
+ * CFBundleCreate, CFBundleGetMainBundle and NSApplicationMain. */
+CFBundleRef mb_cf_bundle_create_with_info(CFAllocatorRef allocator,
+                                          CFURLRef bundleURL,
+                                          CFDictionaryRef info);
 CFBundleRef CFBundleGetMainBundle(void);
 /* CFBundleExecutable for the bundle, or NULL when missing/not a string.
  * The returned string is owned by the bundle (do not release). */
@@ -438,6 +448,13 @@ typedef void (*MBRunLoopFDCallBack)(int fd, short revents, void *info);
 int mb_cf_runloop_add_fd(CFRunLoopRef rl, int fd, short events,
                         MBRunLoopFDCallBack callback, void *info);
 void mb_cf_runloop_remove_fd(CFRunLoopRef rl, int fd);
+
+/* MacBridge run-loop composition test probes (D-owned): arm one
+ * host-perform CFRunLoop source on the current run loop's default mode
+ * (created, added and signaled) and report how many times its perform
+ * callback has fired. */
+int mb_cf_runloop_test_source_arm(void);
+int mb_cf_runloop_test_source_fires(void);
 
 /* ---------------------------------------------------------------- shim dispatch (coordinator wiring) */
 
