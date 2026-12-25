@@ -998,12 +998,15 @@ def main():
           done
           xdpyinfo -display :99 >/dev/null || { echo "error: Xvfb :99 unavailable"; cat xvfb.log; exit 1; }
 """
-    replace_once(
-        ci,
-        "      - name: Build loader and run compiled ARM64 tests\n",
-        ci_steps + "      - name: Build loader and run compiled ARM64 tests\n",
-        "ci.yml TestApp/Xvfb steps",
-    )
+    if "      - name: Start Xvfb display :99\n" in read_text(ci):
+        print(f"ok {ci}: ci.yml TestApp/Xvfb steps (already applied)")
+    else:
+        replace_once(
+            ci,
+            "      - name: Build loader and run compiled ARM64 tests\n",
+            ci_steps + "      - name: Build loader and run compiled ARM64 tests\n",
+            "ci.yml TestApp/Xvfb steps",
+        )
     openbox_anchor = (
         "          xdpyinfo -display :99 >/dev/null || "
         "{ echo \"error: Xvfb :99 unavailable\"; cat xvfb.log; exit 1; }\n"
@@ -1091,16 +1094,19 @@ def main():
         add_python_syntax,
         "ci.yml Python syntax list",
     )
-    replace_once(
-        ci,
-        "      - name: Build AppKit TestApp.app bundle\n",
-        "      - name: Build ObjCApp.app and agent-d ObjC tests\n"
-        "        run: |\n"
-        "          bash tests/programs/agent-d/build-objc-app.sh\n"
-        "          bash tests/programs/agent-d/build-objc-tests.sh\n"
-        "      - name: Build AppKit TestApp.app bundle\n",
-        "ci.yml ObjCApp/ObjC test build step",
-    )
+    if "      - name: Build ObjCApp.app and agent-d ObjC tests\n" in read_text(ci):
+        print(f"ok {ci}: ci.yml ObjCApp/ObjC test build step (already applied)")
+    else:
+        replace_once(
+            ci,
+            "      - name: Build AppKit TestApp.app bundle\n",
+            "      - name: Build ObjCApp.app and agent-d ObjC tests\n"
+            "        run: |\n"
+            "          bash tests/programs/agent-d/build-objc-app.sh\n"
+            "          bash tests/programs/agent-d/build-objc-tests.sh\n"
+            "      - name: Build AppKit TestApp.app bundle\n",
+            "ci.yml ObjCApp/ObjC test build step",
+        )
     objc_step_old = (
         "      - name: Build ObjCApp.app and agent-d ObjC tests\n"
         "        run: |\n"
