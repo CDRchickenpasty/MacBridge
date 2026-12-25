@@ -563,8 +563,8 @@ def extract(root):
     # not an ObjC class-prefixed import, so export it here; its re-export
     # terminal reaches lookup_shim -> mb_objc_lookup_symbol (C Wave 4),
     # which returns the NSConstantString class object.
-    cf |= {"___CFConstantStringClassReference",
-           "__CFConstantStringClassReference"}
+    cf = set(cf) | {"___CFConstantStringClassReference",
+                    "__CFConstantStringClassReference"}
     libs.append(("CoreFoundation",
                  "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
                  set(cf)))
