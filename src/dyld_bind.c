@@ -804,6 +804,34 @@ static int dyld_chained_ptr_format(uint16_t ptr_format) {
            ptr_format == 4 || ptr_format == 5 || ptr_format == 6;
 }
 
+/* Wave 4 DB4.3 A: structured names for unsupported chained pointer
+ * formats (especially arm64e 7/9/12) in the quoted LC_DYLD_CHAINED_FIXUPS
+ * error, so a real Apple arm64e binary fails predictably instead of
+ * crashing or being silently skipped. */
+static const char *dyld_chained_ptr_format_name(uint16_t ptr_format) {
+    switch (ptr_format) {
+    case 1: return "DYLD_CHAINED_PTR_ARM64E";
+    case 2: return "DYLD_CHAINED_PTR_64";
+    case 3: return "DYLD_CHAINED_PTR_32";
+    case 4: return "DYLD_CHAINED_PTR_32_CACHE";
+    case 5: return "DYLD_CHAINED_PTR_32_FIRMWARE";
+    case 6: return "DYLD_CHAINED_PTR_64_OFFSET";
+    case 7: return "DYLD_CHAINED_PTR_ARM64E_KERNEL";
+    case 8: return "DYLD_CHAINED_PTR_64_KERNEL_CACHE";
+    case 9: return "DYLD_CHAINED_PTR_ARM64E_USERLAND";
+    case 10: return "DYLD_CHAINED_PTR_ARM64E_FIRMWARE";
+    case 11: return "DYLD_CHAINED_PTR_X86_64_KERNEL_CACHE";
+    case 12: return "DYLD_CHAINED_PTR_ARM64E_USERLAND24";
+    case 13: return "DYLD_CHAINED_PTR_ARM64E_SHARED_CACHE";
+    case 14: return "DYLD_CHAINED_PTR_ARM64E_SEGMENTED";
+    default: return "unknown";
+    }
+}
+
+static int dyld_chained_ptr_format_is_arm64e(uint16_t ptr_format) {
+    return ptr_format == 7 || ptr_format == 9 || ptr_format == 12;
+}
+
 static int dyld_chained_ptr_is_32bit(uint16_t ptr_format) {
     return ptr_format == 3 || ptr_format == 4 || ptr_format == 5;
 }
@@ -1175,6 +1203,13 @@ static int dyld_apply_chained_fixups(dyld_env_t *env, mb_dyld_node_t *node) {
         uint16_t ptr_format = rd16(ss + 6);
         uint32_t max_valid_pointer = rd32(ss + 16);
         uint16_t page_count = rd16(ss + 20);
+        if (ss_size < 22u + (size_t)page_count * 2 ||
+            (size_t)ss_size > starts_size - so) {
+            dyld_seterr(env, MB_ERR_FORMAT,
+                        "\"%s\": LC_DYLD_CHAINED_FIXUPS starts_in_segment size %u out of bounds",
+                        node->resolved, ss_size);
+            rc = MB_ERR_FORMAT; goto out;
+        }
         if (page_size != 0x1000 && page_size != 0x4000) {
             dyld_seterr(env, MB_ERR_FORMAT,
                         "\"%s\": LC_DYLD_CHAINED_FIXUPS page size 0x%x unsupported",
@@ -1182,16 +1217,16 @@ static int dyld_apply_chained_fixups(dyld_env_t *env, mb_dyld_node_t *node) {
             rc = MB_ERR_FORMAT; goto out;
         }
         if (!dyld_chained_ptr_format(ptr_format)) {
-            dyld_seterr(env, MB_ERR_FORMAT,
-                        "\"%s\": LC_DYLD_CHAINED_FIXUPS pointer format %u not supported (64-bit: 1/2/6; 32-bit: 3/4/5; arm64e: 7/9/12 not claimed)",
-                        node->resolved, ptr_format);
-            rc = MB_ERR_FORMAT; goto out;
-        }
-        if (ss_size < 22u + (size_t)page_count * 2 ||
-            (size_t)ss_size > starts_size - so) {
-            dyld_seterr(env, MB_ERR_FORMAT,
-                        "\"%s\": LC_DYLD_CHAINED_FIXUPS starts_in_segment size %u out of bounds",
-                        node->resolved, ss_size);
+            const char *fname = dyld_chained_ptr_format_name(ptr_format);
+            if (dyld_chained_ptr_format_is_arm64e(ptr_format)) {
+                dyld_seterr(env, MB_ERR_FORMAT,
+                            "\"%s\": LC_DYLD_CHAINED_FIXUPS pointer format %u (%s) is arm64e and not supported (arm64e execution is out of scope)",
+                            node->resolved, ptr_format, fname);
+            } else {
+                dyld_seterr(env, MB_ERR_FORMAT,
+                            "\"%s\": LC_DYLD_CHAINED_FIXUPS pointer format %u (%s) not supported (64-bit: 1/2/6; 32-bit: 3/4/5; arm64e: 7/9/12)",
+                            node->resolved, ptr_format, fname);
+            }
             rc = MB_ERR_FORMAT; goto out;
         }
         if (si >= img->nsegs || dyld_seg_is_pagezero(&img->segs[si])) {

@@ -407,10 +407,29 @@ def main():
                        imports=[("_write", 1, 0, 0)], imports_format=2,
                        symbols_format=1, corrupt_symbols=bad_zlib)
 
-    # ---- unsupported pointer format (arm64e userland 9) -> explicit error
+    # ---- unsupported non-arm64e pointer format (8) -> explicit structured error
     base = 0x405000000
     words = {0x10: rebase_word(base + 0x2000, 0, 0)}
-    make_chain_fixture(outdir, "chain-bad-format", base, 9, [0x10], [], words)
+    make_chain_fixture(outdir, "chain-bad-format", base, 8, [0x10], [], words)
+
+    # ---- Wave 4 DB4.3 A: arm64e formats 7/9/12 -> structured quoted error
+    for fmt, name in ((7, "chain-arm64e-7"),
+                      (9, "chain-arm64e-9"),
+                      (12, "chain-arm64e-12")):
+        base = 0x405000000 + fmt * 0x100000
+        words = {0x10: rebase_word(base + 0x2000, 0, 0)}
+        make_chain_fixture(outdir, name, base, fmt, [0x10], [], words)
+
+    # ---- truncated / malformed chained-fixups payloads (no crash)
+    emit(os.path.join(outdir, "chain-truncated-head"), 0x405300000, MH_EXECUTE,
+         deps=("/usr/lib/libSystem.B.dylib",), main=True,
+         chained_payload=b"\0" * 10)
+    trunc_starts = chained_payload(
+        2, [0x10], [], DATA_SIZE, imports=[("_write", 1, 0, 0)],
+        imports_format=1)[:30]
+    emit(os.path.join(outdir, "chain-truncated-starts"), 0x405400000,
+         MH_EXECUTE, deps=("/usr/lib/libSystem.B.dylib",), main=True,
+         chained_payload=trunc_starts)
 
     # ---- malformed multi-start overflow index -> explicit quoted error
     base = 0x405100000

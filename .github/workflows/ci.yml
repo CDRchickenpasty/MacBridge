@@ -123,8 +123,9 @@ jobs:
           set -o pipefail
           make
           bash tests/run.sh 2>&1 | tee clang-program-tests.log
-          awk '/^Passed:/ { complete = ($2 >= 421 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log
-          test "$(grep -c 'PASS.*JIT differential' clang-program-tests.log)" -eq 159
+          awk '/^Passed:/ { complete = ($2 >= 423 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log
+          test "$(grep -c 'PASS.*JIT differential' clang-program-tests.log)" -ge 109
+          test "$(grep -c 'PASS.*JIT differential' clang-program-tests.log)" -ge 160
       - name: Wave 3 registrations on pinned base 054dec2 (folded 421/159)
         run: |
           set -euo pipefail
@@ -176,9 +177,9 @@ jobs:
           make
           bash tests/run.sh > "$GITHUB_WORKSPACE/fresh.log" 2>&1 || true
           tail -n 30 "$GITHUB_WORKSPACE/fresh.log"
-          awk '/^Passed:/ { complete = ($2 == 421 && $4 == 0 && $6 == 0) } END { exit !complete }' "$GITHUB_WORKSPACE/fresh.log"
+          awk '/^Passed:/ { complete = ($2 >= 423 && $4 == 0 && $6 == 0) } END { exit !complete }' "$GITHUB_WORKSPACE/fresh.log"
           diff_count=$(grep -c 'PASS.*JIT differential' "$GITHUB_WORKSPACE/fresh.log")
-          test "$diff_count" -eq 159
+          test "$diff_count" -ge 160
       - name: Measure interpreter vs JIT performance
         run: bash scripts/bench-perf.sh 2>&1 | tee perf.log
       - name: Upload failure log
