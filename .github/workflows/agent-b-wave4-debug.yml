@@ -1,31 +1,94 @@
 name: Agent B Wave 4 debug
+
 on:
   pull_request:
     branches: [main]
   push:
-    branches: [feat/agent-b-wave4-apple-fixture]
+    branches:
+      - feat/agent-b-wave4-apple-fixture
+      - scratch/agent-b-wave4-apple-fixtures-validation
+
+permissions:
+  contents: read
+
 jobs:
   agent-b-debug:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Install tools
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y clang lld llvm libx11-dev python3 make gcc xvfb x11-utils >/dev/null
+      - name: Start Xvfb display :99
+        run: |
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+          echo $! > /tmp/xvfb.pid
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          echo "MB_APPKIT_TESTS=1" >> "$GITHUB_ENV"
+          for i in $(seq 1 50); do
+            xdpyinfo -display :99 >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          xdpyinfo -display :99 >/dev/null || { cat /tmp/xvfb.log; exit 1; }
+      - name: Build loader
+        run: make
+      - name: Run real Apple CLI fixture
+        run: |
+          set +e
+          ./build/mb-loader tests/fixtures/apple/hello-apple \
+            > /tmp/hello.interp.out 2> /tmp/hello.interp.err
+          irc=$?
+          MB_JIT=1 ./build/mb-loader tests/fixtures/apple/hello-apple \
+            > /tmp/hello.jit.out 2> /tmp/hello.jit.err
+          jrc=$?
+          set -e
+          echo "hello-apple interp rc=$irc"
+          echo "--- hello interp stdout ---"; cat /tmp/hello.interp.out
+          echo "--- hello interp stderr ---"; cat /tmp/hello.interp.err
+          echo "hello-apple jit rc=$jrc"
+          echo "--- hello jit stdout ---"; cat /tmp/hello.jit.out
+          echo "--- hello jit stderr ---"; cat /tmp/hello.jit.err
+          echo "--- hello unresolved ---"
+          grep -E 'missing symbol|unresolved symbol|not provided' /tmp/hello.interp.err /tmp/hello.interp.out || true
+          exit 0
+      - name: Run real Apple app fixture with window trace
+        run: |
+          set +e
+          export MB_APPKIT_AUTOTERMINATE_MS=2000
+          timeout 20 ./build/mb-loader tests/fixtures/apple/SampleAppleApp.app \
+            > /tmp/app.interp.out 2> /tmp/app.interp.err &
+          pid=$!
+          sleep 1
+          xwininfo -root -tree > /tmp/window-tree.txt 2>&1
+          wait $pid
+          irc=$?
+          timeout 20 env MB_JIT=1 ./build/mb-loader \
+            tests/fixtures/apple/SampleAppleApp.app \
+            > /tmp/app.jit.out 2> /tmp/app.jit.err
+          jrc=$?
+          set -e
+          echo "SampleAppleApp.app interp rc=$irc"
+          echo "--- app interp stdout ---"; cat /tmp/app.interp.out
+          echo "--- app interp stderr ---"; cat /tmp/app.interp.err
+          echo "SampleAppleApp.app jit rc=$jrc"
+          echo "--- app jit stdout ---"; cat /tmp/app.jit.out
+          echo "--- app jit stderr ---"; cat /tmp/app.jit.err
+          echo "--- window tree ---"; cat /tmp/window-tree.txt
+          echo "--- app unresolved ---"
+          grep -E 'missing symbol|unresolved symbol|not provided' \
+            /tmp/app.interp.err /tmp/app.interp.out || true
+          exit 0
       - name: Run agent B suite
         run: |
           set +e
-          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
-          export DISPLAY=:99 MB_APPKIT_TESTS=1
-          for i in $(seq 1 50); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 0.1; done
-          make >/dev/null
           bash tests/programs/agent-b/run-agent-b.sh > /tmp/ab.log 2>&1
           rc=$?
           echo "agent-b rc=$rc"
           grep -n '^FAIL:' /tmp/ab.log | head -80
-          echo "--- host tail ---"
-          grep -n -E '^(PASS|FAIL|SKIP):' /tmp/ab.log | tail -80
+          echo "--- verbose real fixture tail ---"
+          grep -n -E '^(PASS|FAIL|SKIP|info|WARN):' /tmp/ab.log | tail -120
           echo "--- summary ---"
-          tail -4 /tmp/ab.log
+          tail -8 /tmp/ab.log
           exit $rc
