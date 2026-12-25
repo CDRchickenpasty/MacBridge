@@ -65,6 +65,10 @@ void *mb_objc_bridge_cf_dictionary_to_ns(const void *cf,
 /* Value of the immortal CFBoolean singletons (kCFBooleanTrue/kCFBooleanFalse)
  * without a guest load of D's host .data symbols. */
 const void *mb_objc_bridge_cf_boolean(int value);
+/* CFDate double absolute time exchanged as a bit pattern (the CF shim ABI
+ * is integer-only). */
+const void *mb_objc_bridge_cf_date_create_bits(uint64_t bits);
+int mb_objc_bridge_cf_date_bits(const void *cf, uint64_t *bits_out);
 /* Called from the object destroy path: releases the cached CF object and
  * drops the reverse entry. */
 void mb_objc_bridge_object_cleanup(void *obj);

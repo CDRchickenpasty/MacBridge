@@ -400,6 +400,22 @@ void *mb_objc_bridge_cf_dictionary_to_ns(const void *cf, const void *const *keys
     return dict;
 }
 
+/* CFDate helpers exchanging the double absolute time as a 64-bit bit
+ * pattern: the CF shim ABI passes integer x0..x5 only, so guest code cannot
+ * pass or return a double directly to CFDateCreate/CFDateGetAbsoluteTime. */
+const void *mb_objc_bridge_cf_date_create_bits(uint64_t bits) {
+    double at = 0.0;
+    memcpy(&at, &bits, sizeof(at));
+    return CFDateCreate(kCFAllocatorDefault, at);
+}
+
+int mb_objc_bridge_cf_date_bits(const void *cf, uint64_t *bits_out) {
+    if (!cf || CFGetTypeID(cf) != CFDateGetTypeID()) return 0;
+    double at = CFDateGetAbsoluteTime((CFDateRef)cf);
+    if (bits_out) memcpy(bits_out, &at, sizeof(at));
+    return 1;
+}
+
 /* Accessor for the immortal CFBoolean singletons.  Guest code cannot load
  * D's host .data symbols (kCFBooleanTrue/kCFBooleanFalse) in interpreter
  * mode because mem_ok rejects host data addresses, so the bridge exposes

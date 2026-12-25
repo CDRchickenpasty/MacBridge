@@ -115,7 +115,7 @@ int main(void) {
                 NSIndexPath *ip3 = [ip2 indexPathByRemovingLastIndex];
                 if (!ip3 || [ip3 length] != 1) FAIL(43);
                 else if ([ip3 indexAtPosition:0] != 5) FAIL(44);
-                if (![ip2 isEqual:ip]) FAIL(45);
+                if ([ip2 isEqual:ip]) FAIL(45);
             }
             if ([ip length] != 1) FAIL(46);   /* original unchanged */
         }

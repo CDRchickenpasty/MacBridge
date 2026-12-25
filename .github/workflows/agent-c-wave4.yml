@@ -155,9 +155,11 @@ jobs:
           echo "===== LAST: failure summary tail ====="
           sed -n '/^===== agent-c failure summary =====$/,/^===== end summary =====$/p' objc-tests.log 2>/dev/null | tail -n 50 || true
           echo "===== FINAL: engine errors ====="
-          grep -a -n -E "^(FAIL |FAIL:|interp tail|jit tail|mb-loader:|mb-objc:|branch to unmapped|load at 0x|store at 0x|pc 0x.* is not|unknown instruction|guest call)" objc-tests.log 2>/dev/null | tail -n 40 || true
-          echo "===== FINAL: build failures ====="
-          grep -a -n -B1 -A12 "FAIL: build" objc-tests.log 2>/dev/null | head -n 120 || true
-          echo "===== FINAL: last lines ====="
-          tail -n 25 objc-tests.log 2>/dev/null || true
+          grep -a -n -E "^(FAIL |FAIL:|interp tail|jit tail|mb-loader:|mb-objc:|branch to unmapped|load at 0x|store at 0x|pc 0x.* is not|unknown instruction|guest call)" objc-tests.log 2>/dev/null | tail -n 20 || true
+          echo "===== END: struct build error ====="
+          grep -a -n -A14 "FAIL: build agent-c-invocation-struct" objc-tests.log 2>/dev/null | head -n 20 || true
+          echo "===== END: nqdbg lines ====="
+          grep -a "nqdbg" objc-tests.log 2>/dev/null | tail -n 16 || true
+          echo "===== END: result lines ====="
+          grep -a -E "^RESULT (agent-c-invocation-struct|agent-c-nsset|agent-c-bridging2|agent-c-notification-queue)" objc-tests.log 2>/dev/null | tail -n 8 || true
           exit 0

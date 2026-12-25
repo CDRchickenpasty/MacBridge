@@ -179,13 +179,19 @@ int main(void) {
             if (!cfd) FAIL(54);
             else {
                 if (CFGetTypeID(cfd) != tidDate) FAIL(55);
-                double at = CFDateGetAbsoluteTime(cfd);
+                double at = 0.0;
+                unsigned long atbits = 0;
+                if (!mb_objc_bridge_cf_date_bits(cfd, &atbits)) FAIL(56);
+                memcpy(&at, &atbits, sizeof(at));
                 if (at != 1700000000.0 - CF_DATE_OFFSET) FAIL(56);
                 if (mb_objc_bridge_cf_to_ns(cfd) != (__bridge void *)date)
                     FAIL(57);
             }
         }
-        const void *cfDate2 = CFDateCreate(0, 12345.5);
+        double in_at = 12345.5;
+        unsigned long in_bits = 0;
+        memcpy(&in_bits, &in_at, sizeof(in_bits));
+        const void *cfDate2 = mb_objc_bridge_cf_date_create_bits(in_bits);
         if (!cfDate2) FAIL(58);
         else {
             void *nsd2 = mb_objc_bridge_cf_to_ns(cfDate2);
