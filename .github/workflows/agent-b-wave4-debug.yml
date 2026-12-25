@@ -20,9 +20,8 @@ jobs:
         run: |
           set -euo pipefail
           base=054dec2ee6c3481bc109e106cdce5344dc77dcd4
-          git fetch --no-tags --depth=1 origin "$base" \
-            feat/agent-b-wave4-apple-fixture
-          head=$(git rev-parse FETCH_HEAD)
+          git fetch --no-tags --depth=1 origin "$base"
+          head=$(git rev-parse origin/feat/agent-b-wave4-apple-fixture)
           echo "head=$head"
           rm -rf /tmp/mb-fresh && mkdir -p /tmp/mb-fresh
           git archive "$base" | tar -x -C /tmp/mb-fresh
