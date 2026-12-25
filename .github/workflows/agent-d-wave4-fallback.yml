@@ -53,6 +53,7 @@ jobs:
           Xvfb :99 -screen 0 1024x768x24 -nolisten tcp > /tmp/xvfb-fb.log 2>&1 &
           XPID=$!
           export DISPLAY=:99
+          export MB_APPKIT_TESTS=1
           for i in $(seq 1 50); do
             xdpyinfo -display :99 >/dev/null 2>&1 && break
             sleep 0.1
