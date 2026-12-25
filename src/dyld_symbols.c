@@ -176,6 +176,17 @@ static mb_dyld_node_t *dyld_dep_node(mb_dyld_node_t *req, int ordinal) {
     return d->node;
 }
 
+/* Real Apple binaries bind Foundation classes (for example NSDictionary and
+ * NSConstantArray) through CoreFoundation's re-export surface. The generated
+ * CoreFoundation replacement exports CF symbols, not every re-exported ObjC
+ * class, so for reserved ObjC metadata names ask the host ObjC bridge
+ * (lookup_shim) when the named dependency's export trie has no entry. */
+static void *dyld_objc_reserved_fallback(dyld_env_t *env, const char *name) {
+    if (!name || !dyld_is_objc_reserved(name)) return NULL;
+    if (!env || !env->ctx || !env->ctx->lookup_shim) return NULL;
+    return env->ctx->lookup_shim(name);
+}
+
 /* LC_REEXPORT_DYLIB re-exports all symbols of the dependency. Used as a
  * fallback when the trie's re-export terminal is absent or unhelpful. */
 static int dyld_node_reexports(dyld_env_t *env, mb_dyld_node_t *node,
@@ -454,6 +465,11 @@ static int dyld_resolve_ordinal(dyld_env_t *env, mb_dyld_node_t *req,
     }
     if (dyld_node_lookup_export(env, d->node, name, 0, &a, &wd)) {
         if (wd) a = dyld_coalesce_weak(env, name, a);
+        if (value_out) *value_out = a;
+        return 0;
+    }
+    a = dyld_objc_reserved_fallback(env, name);
+    if (a) {
         if (value_out) *value_out = a;
         return 0;
     }
