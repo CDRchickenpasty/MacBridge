@@ -28,11 +28,15 @@ Shared-file anchors:
     after the hello_bind block ending "fi"; both are below that line, so the
     three anchors are disjoint and order-independent.
     The hook parses run-agent-c.sh's "RESULT <name> PASS|FAIL ..." lines and
-    calls ok/bad itself: 32 PASS for the checks (31 guest tests + NSLog
-    deterministic digest) and 31 "PASS: JIT differential <name> ==
-    interpreter" lines for the interp/JIT comparisons, i.e. +63 PASS and
-    +31 comparisons over the pre-agent-C suite (Wave 3 adds 14 tests:
-    +28 PASS and +14 comparisons over the 302/107 baseline).
+    calls ok/bad itself: 41 PASS for the checks (40 guest tests + NSLog
+    deterministic digest) and 40 "PASS: JIT differential <name> ==
+    interpreter" lines for the interp/JIT comparisons, i.e. +81 PASS and
+    +40 comparisons over the pre-agent-C suite (302/107 baseline).  Wave 4
+    adds 9 tests (agent-c-constant-string, agent-c-hfa-property,
+    agent-c-kvo-collection, agent-c-invocation-fp,
+    agent-c-invocation-struct, agent-c-nsmutabledata, agent-c-nsset,
+    agent-c-bridging2, agent-c-notification-queue): +18 PASS and +9
+    comparisons over the Wave 3 suite (32 checks, 31 comparisons).
   * src/main.c and src/shims.c are untouched by agents A and B.
   * No g_sysmap entries are added (no Darwin syscalls), so no key overlap
     with agent A's 286, 301-309, 334, 360, 361, 372, 610, 611.
@@ -803,6 +807,188 @@ enumeration mutation detection, notification queue coalescing.  Tests:
         "## 0.3.6 (in development)\n\n",
         "## 0.3.6 (in development)\n\n" + wave3_changelog,
         "CHANGELOG.md Wave 3 entry",
+    )
+
+    # ------------------------------------------------------------ Wave 4 docs
+    # Update the Wave 3 rows that said HFA structs are not synthesized and the
+    # old generic gaps row, then append the Wave 4 rows / sections.
+    replace_once_marker(
+        p("COMPATIBILITY.md"),
+        "HFA geometry structs (CGPoint/CGSize/CGRect) are synthesized",
+        "| Struct/union `@property` synthesis | CI-tested | <=16-byte "
+        "integer/pointer composites via a guest return trampoline (x0/x1) and "
+        "host setter (x2/x3); **HFA structs (CGPoint/CGRect) are NOT "
+        "synthesized** (no FP-field layout; use manual accessors); "
+        "`agent-c-struct-property.m` |\n",
+        "| Struct/union `@property` synthesis | CI-tested | <=16-byte "
+        "integer/pointer composites via a guest return trampoline (x0/x1) and "
+        "host setter (x2/x3); HFA geometry structs (CGPoint/CGSize/CGRect) "
+        "are synthesized (guest HFA getter trampoline returning d0..d1/d0..d3, "
+        "host setter reading the guest FP snapshot); other HFA structs and "
+        ">16-byte/array/vector composites are not synthesized; "
+        "`agent-c-struct-property.m`, `agent-c-hfa-property.m` |\n",
+        "COMPATIBILITY.md HFA property row update",
+    )
+    replace_once_marker(
+        p("COMPATIBILITY.md"),
+        "non-geometry HFA and >16-byte/array/vector `@property` synthesis, "
+        "arena-bounded buffers",
+        "| Documented gaps | explicit | guest block copy/dispose helper "
+        "invocation and byref keep/destroy helpers, guest `copy` IMPs under "
+        "COPY policy (retain fallback), `protocol_getMethodDescription` types "
+        "word (single-x0 shim return), struct/union/array/vector `@property` "
+        "synthesis, arena-bounded buffers (bump arena slots not reclaimed "
+        "until process exit; `shim_free` skips them), `@throw` unwinding "
+        "(DC-E1 c) |\n",
+        "| Documented gaps | explicit | guest block copy/dispose helper "
+        "invocation and byref keep/destroy helpers, guest `copy` IMPs under "
+        "COPY policy (retain fallback), `protocol_getMethodDescription` types "
+        "word (single-x0 shim return), non-geometry HFA and >16-byte/array/"
+        "vector `@property` synthesis, arena-bounded buffers (bump arena "
+        "slots not reclaimed until process exit; `shim_free` skips them), "
+        "`@throw` unwinding (DC-E1 c) |\n",
+        "COMPATIBILITY.md generic gaps row update",
+    )
+    wave4_compat_rows = """| HFA geometry `@property` synthesis | CI-tested | CGPoint/CGSize (d0..d1) and CGRect (d0..d3) getter trampoline + host setter reading the guest FP snapshot; other HFA structs remain unsynthesized; `agent-c-hfa-property.m` |
+| Collection KVO (count) | CI-tested | observing `count` on NSMutableArray/NSMutableDictionary emits Prior and did-change notifications (Old/New counts) from addObject:/removeLastObject/setObject:forKey: (new key)/removeObjectForKey:; insertion/removal/replacement kinds and index sets deferred; `agent-c-kvo-collection.m` |
+| NSInvocation FP / struct / HFA | CI-tested | double/float and geometry HFA arguments/returns, <=16-byte struct arguments/returns, object return retention, object-argument retention with retainArguments; host targets take FP args through the guest FP snapshot and do not capture HFA returns; `agent-c-invocation-fp.m`, `agent-c-invocation-struct.m` |
+| NSMutableData / NSSet / NSMutableSet / NSOrderedSet / NSIndexPath | CI-tested | mutable data append/grow/setLength; linear-array sets with membership equality and fast enumeration; ordered set order-sensitive equality; index paths; NSNumber `+numberWithUnsignedLongLong:`/`-unsignedLongLongValue`; `agent-c-nsmutabledata.m`, `agent-c-nsset.m` |
+| Bridging Wave 4 (CFBoolean/CFURL/CFDate/CFNumber/CFDictionary) | CI-tested | bool NSNumber <-> immortal CFBoolean, integer/double NSNumber <-> CFNumber (type-preserving), file NSURL <-> CFURL, NSDate <-> CFDate (978307200 s offset), CFDictionary -> NS by cache identity or with a caller key list, NS-object CF type-ID map; `agent-c-bridging2.m` |
+| Notification queue / coalescing | CI-tested | PostNow synchronous, PostASAP/PostWhenIdle pending flushed on E's main queue through a synthetic guest trampoline (`mb_dispatch_main_queue_pump`), coalescing OnName/OnSender, dequeueNotificationsMatching:coalesceMask:, queued block observers; `agent-c-notification-queue.m` |
+| Constant-string isa symbol | CI-tested | `___CFConstantStringClassReference` / `__CFConstantStringClassReference` resolve to the NSConstantString class object; 32-byte Apple `__CFConstantString` literal layout read by `mb_nsstring_cstr`; `agent-c-constant-string.m` |
+| Documented gaps (Wave 4) | explicit | non-geometry HFA structs and >16-byte/array/vector properties; collection KVO limited to `count` (no insertion/removal/replacement kinds or index sets, other keys need manual will/did) and dotted key paths; host-target NSInvocation HFA returns uncaptured; NSInvocation >4 user arguments and non-HFA structs >16 bytes; direct `CFGetTypeID` on an NS object is 0 (use `mb_objc_bridge_get_type_id`); CFDictionary -> NS without a key list only by cache identity (D's public CF API has no key enumeration; request `CFDictionaryGetKeysAndValues`); non-file NSURL bridging; NSNumber `numberWithChar:` bridges to CFBoolean; NSSet has no hashing (linear search), no NSMutableOrderedSet and no set operators; enumeration mutation not detected; notification `forModes:` ignored; direct ivar KVO needs manual will/did |
+"""
+    compat_wave3_gaps_old = (
+        "| Documented gaps (Wave 3) | explicit | collection KVO "
+        "(Insertion/Removal/Replacement, indexes key) and dotted KVO key "
+        "paths not observed; observers not retained; direct ivar KVO needs "
+        "manual will/did; NSInvocation struct/float/double args, struct "
+        "returns, >4 user arguments and object return retention; direct "
+        "`CFGetTypeID` on an NS object, CFDictionary -> NS, "
+        "CFBoolean/CFURL/CFDate; HFA structs (CGPoint/CGRect) are not "
+        "synthesized as properties, nor are FP/HFA or >16-byte structs and "
+        "array/vector properties; swizzling classifies IMPs outside the main "
+        "image segments as host; notification queue/coalescing is "
+        "synchronous; enumeration mutation not detected; NSProxy default "
+        "`methodSignatureForSelector:` is nil |\n"
+    )
+    compat_wave3_gaps_new = (
+        "| Documented gaps (Wave 3, superseded in part by Wave 4) | explicit | "
+        "dotted KVO key paths not observed; observers not retained; direct "
+        "ivar KVO needs manual will/did; NSInvocation >4 user arguments and "
+        "non-HFA structs >16 bytes; swizzling classifies IMPs outside the "
+        "main image segments as host; enumeration mutation not detected; "
+        "NSProxy default `methodSignatureForSelector:` is nil; see "
+        "Documented gaps (Wave 4) for the current residual |\n"
+    )
+    replace_once_marker(
+        p("COMPATIBILITY.md"),
+        "| Documented gaps (Wave 3, superseded in part by Wave 4) | explicit |",
+        compat_wave3_gaps_old,
+        compat_wave3_gaps_new + wave4_compat_rows,
+        "COMPATIBILITY.md Wave 4 rows",
+    )
+    wave4_arch = """## Wave 4 Objective-C runtime breadth (agent C)
+
+`src/objc_properties.c` synthesizes `@property` accessors for the geometry
+HFA structs CGPoint/CGSize (two doubles) and CGRect (four doubles): the
+getter is a guest trampoline in `src/objc_guest_call.c` that loads d0..d3
+from a guest-arena slot filled by the host helper, and the setter is a host
+IMP reading the caller's doubles from the guest FP snapshot saved by the
+dispatch stub.  `src/objc_guest_call.c` also extends the guest-call
+trampoline to pass d0..d3 and capture v0..v3 (used by NSInvocation) and
+adds a generic host-call trampoline page so E's dispatch queues can reach
+host flush functions.  `src/objc_proxy_collection.c` plus mutation hooks in
+`src/foundation/nscollections.c` emit manual KVO will/did-change
+notifications for the `count` key of NSMutableArray and
+NSMutableDictionary.  `src/objc_invocation.c` supports float/double and
+geometry HFA arguments and returns, 16-byte structs, and retains object
+returns until the invocation is destroyed.  `src/foundation/ns_mutable_data.c`,
+`ns_set.c` and `ns_indexpath.c` add NSMutableData, NSSet/NSMutableSet,
+NSOrderedSet and NSIndexPath; `nsnumber.c` adds
+`+numberWithUnsignedLongLong:`/`-unsignedLongLongValue`.  `src/objc_cluster.c`
+bridges CFBoolean/CFURL/CFDate/CFNumber/CFDictionary (CFDictionary -> NS
+needs a caller key list because agent D's public CF API has no key
+enumeration; coordination request `CFDictionaryGetKeysAndValues`), and
+`ns_notification_center.c` implements the NSNotificationQueue pending
+list, coalescing, dequeue and dispatch-scheduled flush plus queued block
+observers guarded by `__has_include("../mb_dispatch.h")` (synchronous
+fallback).  `objc_runtime_dylib_bootstrap.c` maps
+`___CFConstantStringClassReference` to the NSConstantString class object
+for Apple `-fconstant-cfstrings` literals and `nsstring.c` reads the
+32-byte `__CFConstantString` layout.  Known gaps are listed in
+COMPATIBILITY.md (Documented gaps (Wave 4)).
+
+"""
+    replace_once_marker(
+        p("ARCHITECTURE.md"),
+        "## Wave 4 Objective-C runtime breadth (agent C)",
+        "## Objective-C Cocoa classes, IMP returns and ObjCApp (agent D)\n",
+        wave4_arch
+        + "## Objective-C Cocoa classes, IMP returns and ObjCApp (agent D)\n",
+        "ARCHITECTURE.md Wave 4 section",
+    )
+    wave4_roadmap = """## Objective-C runtime breadth (agent C, Wave 4)
+
+Landed: HFA geometry `@property` synthesis (CGPoint/CGSize/CGRect),
+collection KVO for `count` on mutable arrays/dictionaries, NSInvocation
+float/double and geometry HFA arguments/returns, 16-byte structs and object
+return retention, NSMutableData / NSSet / NSMutableSet / NSOrderedSet /
+NSIndexPath, NSNumber unsigned long long, CFBoolean/CFURL/CFDate/CFNumber/
+CFDictionary bridging and the NS-object CF type-ID map, NSNotificationQueue
+pending/coalescing/dequeue with dispatch-scheduled flush, and the Apple
+`___CFConstantStringClassReference` symbol mapping.  Remaining gaps:
+non-geometry HFA and >16-byte struct properties, collection KVO kinds other
+than count (insertion/removal/replacement, index sets) and dotted key
+paths, host-target NSInvocation HFA returns, direct CFGetTypeID on NS
+objects, CFDictionary -> NS key enumeration (`CFDictionaryGetKeysAndValues`
+request to agent D), enumeration mutation detection, NSSet hashing/mutable
+ordered set/set operators.  Tests: 9 new guest tests in
+`tests/programs/agent-c/` (`agent-c-constant-string`, `agent-c-hfa-property`,
+`agent-c-kvo-collection`, `agent-c-invocation-fp`,
+`agent-c-invocation-struct`, `agent-c-nsmutabledata`, `agent-c-nsset`,
+`agent-c-bridging2`, `agent-c-notification-queue`).
+
+"""
+    replace_once_marker(
+        p("ROADMAP.md"),
+        "## Objective-C runtime breadth (agent C, Wave 4)",
+        "## Next work items\n",
+        wave4_roadmap + "## Next work items\n",
+        "ROADMAP.md Wave 4 section",
+    )
+    wave4_changelog = """- objc: Wave 4 runtime breadth (agent C): HFA geometry `@property`
+  synthesis (CGPoint/CGSize/CGRect; other HFA structs still unsynthesized),
+  collection KVO count notifications for NSMutableArray/NSMutableDictionary,
+  NSInvocation float/double and geometry HFA arguments/returns, <=16-byte
+  struct arguments/returns and object return retention, NSMutableData,
+  NSSet/NSMutableSet, NSOrderedSet, NSIndexPath and NSNumber
+  `+numberWithUnsignedLongLong:`/`-unsignedLongLongValue`, CFBoolean/CFURL/
+  CFDate/CFNumber/CFDictionary bridging and the NS-object CF type-ID map,
+  NSNotificationQueue pending/coalescing/dequeue with dispatch-scheduled
+  flush and queued block observers, and the
+  `___CFConstantStringClassReference` constant-string isa symbol mapping
+  with the 32-byte `__CFConstantString` layout; 9 new guest tests
+  (`agent-c-constant-string`, `agent-c-hfa-property`,
+  `agent-c-kvo-collection`, `agent-c-invocation-fp`,
+  `agent-c-invocation-struct`, `agent-c-nsmutabledata`, `agent-c-nsset`,
+  `agent-c-bridging2`, `agent-c-notification-queue`).
+- known gaps (explicit, not silent): non-geometry HFA and >16-byte/array/
+  vector struct properties; collection KVO only for `count` (no
+  insertion/removal/replacement kinds or index sets) and dotted KVO key
+  paths; host-target NSInvocation HFA returns and >4 user arguments;
+  direct `CFGetTypeID` on NS objects; CFDictionary -> NS without a caller
+  key list (no key enumeration in the public CF API); non-file NSURL
+  bridging; NSSet linear search and no NSMutableOrderedSet/set operators;
+  enumeration mutation not detected; notification forModes ignored.
+
+"""
+    replace_once_marker(
+        p("CHANGELOG.md"),
+        "- objc: Wave 4 runtime breadth (agent C):",
+        "## 0.3.6 (in development)\n\n",
+        "## 0.3.6 (in development)\n\n" + wave4_changelog,
+        "CHANGELOG.md Wave 4 entry",
     )
 
     print("registration check passed (dry run)" if CHECK

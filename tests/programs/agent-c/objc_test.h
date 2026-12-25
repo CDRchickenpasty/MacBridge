@@ -505,6 +505,7 @@ extern void *mb_objc_lookup_symbol(const char *name);
 extern int class_respondsToSelector(Class cls, SEL aSelector);
 extern int sel_isEqual(SEL a, SEL b);
 extern int strcmp(const char *a, const char *b);
+extern int strncmp(const char *a, const char *b, unsigned long n);
 
 /* @synchronized runtime entry points. */
 extern int objc_sync_enter(id obj);

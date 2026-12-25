@@ -150,4 +150,10 @@ jobs:
           echo "===== key summaries ====="
           grep -a -E "agent-c: Passed|RESULT digest" objc-tests.log 2>/dev/null | tail -4 || true
           grep -a -E "Passed: [0-9]+|JIT differential" loader-tests.log 2>/dev/null | tail -6 || true
+          echo "===== LAST: build failures ====="
+          grep -a -n -B2 -A12 "FAIL: build" objc-tests.log 2>/dev/null | head -n 150 || true
+          echo "===== LAST: engine errors ====="
+          grep -a -n -E "^(FAIL |FAIL:|mb-loader:|mb-objc:|branch to unmapped|load at 0x|store at 0x|pc 0x.* is not|unknown instruction|guest call)" objc-tests.log 2>/dev/null | tail -n 60 || true
+          echo "===== LAST: failure summary tail ====="
+          sed -n '/^===== agent-c failure summary =====$/,/^===== end summary =====$/p' objc-tests.log 2>/dev/null | tail -n 90 || true
           exit 0

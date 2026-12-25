@@ -52,7 +52,7 @@ int main(void) {
         cfobj[1] = 0x7C8UL;   /* flags in the low word, pad in the high */
         cfobj[2] = (unsigned long)(const void *)cf_text;
         cfobj[3] = 7UL;       /* length */
-        NSString *cfs = (__bridge NSString *)cfobj;
+        NSString *cfs = (__bridge NSString *)(void *)cfobj;
         if ([cfs length] != 7) FAIL(17);
         if (![cfs isEqualToString:@"cfconst"]) FAIL(18);
         if (![@"cfconst" isEqualToString:cfs]) FAIL(19);
