@@ -90,7 +90,7 @@ jobs:
           fi
       - name: Upload logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65e6b75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@v4
         with:
           name: agent-f-wave4-logs
           path: |
@@ -182,7 +182,7 @@ jobs:
           exit $rc
       - name: Upload fresh logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65e6b75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@v4
         with:
           name: agent-f-wave4-fresh-logs
           path: fresh-logs
