@@ -52,7 +52,7 @@ debug_dump() {
   local dbg="" out_tail=""
   if [[ $show_interp == 1 ]]; then
     dbg=$(MB_OBJC_DEBUG=1 MB_JIT=0 timeout "$RUN_TIMEOUT" "$LOADER" "$bin" 2>&1 |
-          grep -E 'objc: send|objc: super2|objc: methods|objc: load|objc: category|objcdbg|nslogdbg|nsstrdbg|nsfmtdbg|faulting|unimplemented|mb-loader: arm64' |
+          grep -E 'objc: send|objc: super2|objc: methods|objc: load|objc: category|objcdbg|nslogdbg|nsstrdbg|nsfmtdbg|nqdbg|faulting|unimplemented|mb-loader: arm64' |
           tail -n 30)
     out_tail=$(MB_JIT=0 timeout "$RUN_TIMEOUT" "$LOADER" "$bin" 2>&1 | tail -2)
   fi

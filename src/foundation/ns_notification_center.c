@@ -198,6 +198,9 @@ static int g_nc_nasync;
 static void mb_nc_dispatch_pending(void *ctx) {
 #if defined(MB_NC_HAVE_DISPATCH)
     void *queue = ctx;
+    if (getenv("MB_OBJC_DEBUG"))
+        fprintf(stderr, "nqdbg pending enter queue=%p n=%d\n", queue,
+                g_nc_nasync);
     for (;;) {
         mb_nc_async_t item;
         int found = 0;
@@ -236,6 +239,9 @@ static void mb_nc_deliver_one(const mb_nc_deliv_t *d, void *notif) {
     if (!d || !notif) return;
     if (d->is_block) {
         if (!d->block) return;
+        if (getenv("MB_OBJC_DEBUG"))
+            fprintf(stderr, "nqdbg deliver block=%p queue=%p\n", d->block,
+                    d->queue);
 #if defined(MB_NC_HAVE_DISPATCH)
         if (d->queue) {
             int sched = 0;
@@ -260,9 +266,14 @@ static void mb_nc_deliver_one(const mb_nc_deliv_t *d, void *notif) {
                 void *tramp =
                     mb_objc_host_trampoline((void *)&mb_nc_dispatch_pending);
                 if (tramp) {
+                    if (getenv("MB_OBJC_DEBUG"))
+                        fprintf(stderr, "nqdbg deliver async queue=%p tramp=%p\n",
+                                d->queue, tramp);
                     mb_dispatch_async_f((uint64_t)(uintptr_t)d->queue,
                                         (uint64_t)(uintptr_t)d->queue,
                                         (uint64_t)(uintptr_t)tramp);
+                    if (getenv("MB_OBJC_DEBUG"))
+                        fprintf(stderr, "nqdbg deliver async done\n");
                     return;
                 }
                 /* no trampoline page: fall through to synchronous */
@@ -287,8 +298,13 @@ static void mb_nc_deliver_one(const mb_nc_deliv_t *d, void *notif) {
         uint64_t invoke = 0;
         memcpy(&invoke, (const char *)d->block + 16, sizeof(invoke));
         if (!invoke) return;
+        if (getenv("MB_OBJC_DEBUG"))
+            fprintf(stderr, "nqdbg call block invoke=%llx\n",
+                    (unsigned long long)invoke);
         mb_objc_call_result_t r;
         mb_objc_guest_call(invoke, U(d->block), U(notif), 0, 0, 0, 0, 0, &r);
+        if (getenv("MB_OBJC_DEBUG"))
+            fprintf(stderr, "nqdbg block returned ok=%d\n", r.ok);
         return;
     }
     if (!d->observer || !d->sel) return;
