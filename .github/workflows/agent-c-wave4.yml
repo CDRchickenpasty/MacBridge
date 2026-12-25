@@ -162,4 +162,8 @@ jobs:
           grep -a "nqdbg" objc-tests.log 2>/dev/null | tail -n 16 || true
           echo "===== END: result lines ====="
           grep -a -E "^RESULT (agent-c-invocation-struct|agent-c-nsset|agent-c-bridging2|agent-c-notification-queue)" objc-tests.log 2>/dev/null | tail -n 8 || true
+          echo "===== END: loader suite failures ====="
+          grep -a -n "FAIL" loader-tests.log 2>/dev/null | head -n 50 || true
+          echo "===== END: loader summary ====="
+          grep -a "Passed:" loader-tests.log 2>/dev/null | tail -2 || true
           exit 0
