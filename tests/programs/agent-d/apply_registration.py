@@ -614,7 +614,7 @@ def main():
     )
 
     wave4_xml_block = r"""  # ---- agent D Wave 4 XML Info.plist app-bundle tests
-  if [[ ${MB_APPKIT_TESTS:-0} == 1 ]]; then
+  if [[ ${MB_APPKIT_TESTS:-0} == 1 ]] && { command -v openbox >/dev/null 2>&1 || [[ -x "$HERE/tests/programs/agent-d/SampleApp.app/Contents/MacOS/SampleApp" ]]; }; then
     if ! is_x86_64; then
       bad "agent-d Wave 4 XML Info.plist requires an x86_64 host"
     else
@@ -681,6 +681,8 @@ def main():
         wait "$W4_XML_XVFB_PID" 2>/dev/null || true
       fi
     fi
+  elif [[ ${MB_APPKIT_TESTS:-0} == 1 ]]; then
+    echo "agent-d Wave 4 XML: openbox/SampleApp prerequisites absent; block inactive"
   fi
 
 """
@@ -693,7 +695,7 @@ def main():
     )
 
     wave4_wm_block = r"""  # ---- agent D Wave 4 real WM + SampleApp tests
-  if [[ ${MB_APPKIT_TESTS:-0} == 1 && ${MB_OBJC_TESTS:-1} != 0 ]]; then
+  if [[ ${MB_APPKIT_TESTS:-0} == 1 && ${MB_OBJC_TESTS:-1} != 0 ]] && { command -v openbox >/dev/null 2>&1 || [[ -x "$HERE/tests/programs/agent-d/SampleApp.app/Contents/MacOS/SampleApp" ]]; }; then
     if ! is_x86_64; then
       bad "agent-d Wave 4 real WM/SampleApp tests require an x86_64 host"
     elif ! command -v clang >/dev/null 2>&1 || ! command -v ld64.lld >/dev/null 2>&1; then
@@ -862,6 +864,8 @@ def main():
         fi
       fi
     fi
+  elif [[ ${MB_APPKIT_TESTS:-0} == 1 && ${MB_OBJC_TESTS:-1} != 0 ]]; then
+    echo "agent-d Wave 4 real WM/SampleApp: prerequisites absent; block inactive"
   fi
 
 """

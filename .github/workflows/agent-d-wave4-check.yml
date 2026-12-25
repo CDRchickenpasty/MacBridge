@@ -97,6 +97,54 @@ jobs:
           tail -n 60 /tmp/registered-tests.log
           awk '/^Passed:/ { complete = ($2 == 439 && $4 == 0 && $6 == 0) } END { exit !complete }' /tmp/registered-tests.log
           test "$(grep -c 'PASS.*JIT differential' /tmp/registered-tests.log)" -eq 165
+      - name: Fresh-tree base 054dec2 integration simulation
+        run: |
+          set -euo pipefail
+          base=054dec2ee6c3481bc109e106cdce5344dc77dcd4
+          a_core=d7cbb2925eba0a63456e2db9930203b0fe639d0a
+          git fetch --no-tags --depth=1 origin "$base" "$a_core"
+          rm -rf /tmp/mb-fresh && mkdir -p /tmp/mb-fresh
+          git archive "$base" | tar -x -C /tmp/mb-fresh
+          git show "$a_core:src/shims.c" > /tmp/mb-fresh/src/shims.c
+          git show "$a_core:src/arm64.c" > /tmp/mb-fresh/src/arm64.c
+          git diff --name-only "$base" HEAD -- src | while read -r f; do
+            case "$f" in
+              src/shims.c|src/main.c|src/arm64.c|src/macho.c|src/darwin_syscall.c)
+                continue ;;
+            esac
+            mkdir -p "/tmp/mb-fresh/$(dirname "$f")"
+            cp "$f" "/tmp/mb-fresh/$f"
+          done
+          for a in a b c d f h; do
+            rm -rf "/tmp/mb-fresh/tests/programs/agent-$a"
+            git archive HEAD "tests/programs/agent-$a" | tar -x -C /tmp/mb-fresh
+          done
+          cd /tmp/mb-fresh
+          for a in a c b d f h; do
+            python3 "tests/programs/agent-$a/apply_registration.py" --check . > "/tmp/ft-check-$a.log"
+            python3 "tests/programs/agent-$a/apply_registration.py" . > "/tmp/ft-apply-$a.log"
+            python3 "tests/programs/agent-$a/apply_registration.py" --check . > "/tmp/ft-check2-$a.log"
+            if grep -q 'would patch' "/tmp/ft-check2-$a.log"; then
+              echo "registration agent $a not idempotent"
+              cat "/tmp/ft-check2-$a.log"
+              exit 1
+            fi
+            python3 "tests/programs/agent-$a/apply_registration.py" . > "/tmp/ft-apply2-$a.log"
+            if grep -q '^patched ' "/tmp/ft-apply2-$a.log"; then
+              echo "second registration apply changed files for agent $a"
+              cat "/tmp/ft-apply2-$a.log"
+              exit 1
+            fi
+          done
+          bash tests/programs/agent-d/build-objc-app.sh
+          bash tests/programs/agent-d/build-objc-tests.sh
+          bash tests/programs/agent-d/build-test-app.sh
+          bash tests/programs/agent-d/build-sample-app.sh
+          make -j4
+          bash tests/run.sh > /tmp/fresh-tests.log 2>&1 || true
+          tail -n 60 /tmp/fresh-tests.log
+          awk '/^Passed:/ { complete = ($2 == 439 && $4 == 0 && $6 == 0) } END { exit !complete }' /tmp/fresh-tests.log
+          test "$(grep -c 'PASS.*JIT differential' /tmp/fresh-tests.log)" -eq 165
       - name: Upload failure logs
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
