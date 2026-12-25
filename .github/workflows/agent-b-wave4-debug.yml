@@ -31,6 +31,12 @@ jobs:
           xdpyinfo -display :99 >/dev/null || { cat /tmp/xvfb.log; exit 1; }
       - name: Build loader
         run: make >/dev/null
+      - name: Generate replacement dylibs
+        run: |
+          mkdir -p /tmp/repl
+          python3 src/replacements/gen_replacements.py --root . /tmp/repl
+          echo "MB_REPLACE_PREFIX=/tmp/repl" >> "$GITHUB_ENV"
+          ls -l /tmp/repl/Foundation /tmp/repl/AppKit /tmp/repl/CoreServices
       - name: Run real Apple fixtures (details)
         run: |
           set +e
