@@ -9,48 +9,85 @@ permissions:
   contents: read
 
 jobs:
-  deps:
+  fixtures:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - name: Install llvm
+      - name: Install tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y llvm binutils >/dev/null
-      - name: Fixture dependencies and bind info
+          sudo apt-get install -y clang lld llvm libx11-dev python3 make gcc xvfb x11-utils >/dev/null
+      - name: Start Xvfb display :99
         run: |
-          python3 - <<'PY'
-          import struct
-          for path in ("tests/fixtures/apple/hello-apple",
-                       "tests/fixtures/apple/SampleAppleApp.app/Contents/MacOS/SampleAppleApp"):
-              with open(path, "rb") as f:
-                  data = f.read()
-              ncmds = struct.unpack_from("<I", data, 16)[0]
-              off = 32
-              print("===", path, "ncmds", ncmds)
-              ordn = 0
-              for _ in range(ncmds):
-                  cmd, cmdsize = struct.unpack_from("<II", data, off)
-                  if cmd in (0xC, 0x80000018, 0x8000001F, 0x19, 0x1F, 0x20, 0x23):
-                      nameoff = struct.unpack_from("<I", data, off + 8)[0]
-                      name = data[off + nameoff:data.find(b"\0", off + nameoff)].decode()
-                      if cmd in (0xC, 0x80000018, 0x8000001F):
-                          ordn += 1
-                          cv, compat = struct.unpack_from("<II", data, off + 16)
-                          print(f"  dep[{ordn}] cmd=0x{cmd:x} {name} cur=0x{cv:x} compat=0x{compat:x}")
-                      else:
-                          print(f"  rpath/rexp cmd=0x{cmd:x} {name}")
-                  off += cmdsize
-          PY
-          OD=$(command -v llvm-objdump || ls /usr/bin/llvm-objdump-* | head -1)
-          echo "=== dylibs hello ==="
-          "$OD" --macho --dylibs-used tests/fixtures/apple/hello-apple || true
-          echo "=== dylibs app ==="
-          "$OD" --macho --dylibs-used tests/fixtures/apple/SampleAppleApp.app/Contents/MacOS/SampleAppleApp || true
-          echo "=== bind hello grep CF ==="
-          "$OD" --macho --bind tests/fixtures/apple/hello-apple 2>&1 | grep -i -B2 -A2 'CFConstant' || true
-          echo "=== bind app grep CF ==="
-          "$OD" --macho --bind tests/fixtures/apple/SampleAppleApp.app/Contents/MacOS/SampleAppleApp 2>&1 | grep -i -B2 -A2 'CFConstant' || true
-          echo "=== all bind hello head ==="
-          "$OD" --macho --bind tests/fixtures/apple/hello-apple 2>&1 | head -30 || true
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+          echo $! > /tmp/xvfb.pid
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          echo "MB_APPKIT_TESTS=1" >> "$GITHUB_ENV"
+          for i in $(seq 1 50); do
+            xdpyinfo -display :99 >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          xdpyinfo -display :99 >/dev/null || { cat /tmp/xvfb.log; exit 1; }
+      - name: Build loader and replacements
+        run: |
+          make >/dev/null
+          mkdir -p /tmp/repl
+          python3 src/replacements/gen_replacements.py --root . /tmp/repl >/dev/null
+          echo "MB_REPLACE_PREFIX=/tmp/repl" >> "$GITHUB_ENV"
+      - name: Run real Apple fixtures (details)
+        run: |
+          set +e
+          export MB_APPKIT_AUTOTERMINATE_MS=2000
+          echo "=== hello-apple interpreter ==="
+          timeout 20 ./build/mb-loader tests/fixtures/apple/hello-apple \
+            > /tmp/h.out 2> /tmp/h.err
+          echo "rc=$?"
+          echo "stdout_lines=$(wc -l < /tmp/h.out)"
+          cat /tmp/h.out
+          echo "stderr_lines=$(wc -l < /tmp/h.err)"
+          grep -n -E 'missing symbol|unresolved|not provided|not found|mb-loader:|mb-objc:' /tmp/h.err | head -80
+          echo "stderr_tail:"; tail -20 /tmp/h.err
+          echo "=== hello-apple JIT ==="
+          timeout 20 env MB_JIT=1 ./build/mb-loader tests/fixtures/apple/hello-apple \
+            > /tmp/hj.out 2> /tmp/hj.err
+          echo "rc=$?"
+          cat /tmp/hj.out
+          grep -n -E 'missing symbol|unresolved|not provided|not found|mb-loader:|mb-objc:' /tmp/hj.err | head -80
+          tail -10 /tmp/hj.err
+          echo "=== SampleAppleApp.app interpreter ==="
+          timeout 20 ./build/mb-loader tests/fixtures/apple/SampleAppleApp.app \
+            > /tmp/a.out 2> /tmp/a.err &
+          apid=$!
+          sleep 1
+          xwininfo -root -tree > /tmp/window.txt 2>&1
+          wait $apid
+          echo "rc=$?"
+          echo "stdout_lines=$(wc -l < /tmp/a.out)"
+          cat /tmp/a.out
+          echo "stderr_lines=$(wc -l < /tmp/a.err)"
+          grep -n -E 'missing symbol|unresolved|not provided|not found|mb-loader:|mb-objc:' /tmp/a.err | head -120
+          echo "stderr_tail:"; tail -30 /tmp/a.err
+          echo "=== window tree (first 40) ==="
+          head -40 /tmp/window.txt
+          echo "=== SampleAppleApp.app JIT ==="
+          timeout 20 env MB_JIT=1 ./build/mb-loader tests/fixtures/apple/SampleAppleApp.app \
+            > /tmp/aj.out 2> /tmp/aj.err
+          echo "rc=$?"
+          cat /tmp/aj.out
+          grep -n -E 'missing symbol|unresolved|not provided|not found|mb-loader:|mb-objc:' /tmp/aj.err | head -80
+          tail -10 /tmp/aj.err
+          echo "=== done ==="
+          exit 0
+      - name: Run agent B suite
+        run: |
+          set +e
+          env -u MB_REPLACE_PREFIX bash tests/programs/agent-b/run-agent-b.sh > /tmp/ab.log 2>&1
+          rc=$?
+          echo "agent-b rc=$rc"
+          grep -n '^FAIL:' /tmp/ab.log | head -40
+          echo "--- real fixture lines ---"
+          grep -n -E '^(PASS|FAIL|SKIP|info|WARN):.*(Apple|fixture|hello|Sample)' /tmp/ab.log | tail -80
+          echo "--- summary ---"
+          tail -4 /tmp/ab.log
+          exit $rc
