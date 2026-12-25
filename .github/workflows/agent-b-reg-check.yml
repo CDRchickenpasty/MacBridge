@@ -19,7 +19,7 @@ jobs:
       - name: Check registration idempotence on main 4bae21b
         run: |
           set -euo pipefail
-          base=4bae21b
+          base=4bae21b2539693bcde61722a4143746165b46c36
           git fetch --no-tags --depth=1 origin "$base"
           head=$(git rev-parse origin/feat/agent-b-wave4-apple-fixture)
           echo "head=$head"
