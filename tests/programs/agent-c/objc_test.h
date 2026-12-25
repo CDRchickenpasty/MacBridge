@@ -521,6 +521,7 @@ extern void *mb_objc_bridge_cf_to_ns(const void *cf);
 extern void *mb_objc_bridge_cf_dictionary_to_ns(const void *cf,
                                                 const void *const *keys,
                                                 unsigned long nkeys);
+extern const void *mb_objc_bridge_cf_boolean(int value);
 extern CFTypeID CFGetTypeID(const void *cf);
 extern CFTypeID CFStringGetTypeID(void);
 extern CFTypeID CFArrayGetTypeID(void);
@@ -539,8 +540,6 @@ extern const void *CFNumberCreate(const void *alloc, long type,
 extern int CFNumberGetValue(const void *num, long type, void *out);
 extern long CFNumberGetType(const void *num);
 extern int CFBooleanGetValue(const void *b);
-extern const void *kCFBooleanTrue;
-extern const void *kCFBooleanFalse;
 extern const void *CFDateCreate(const void *alloc, double at);
 extern double CFDateGetAbsoluteTime(const void *date);
 extern const void *CFURLCreateWithFileSystemPath(const void *alloc,

@@ -164,15 +164,40 @@ static u64 ns_class_setWithObject(ARGS6) {
     void *o = set_alloc(cls, &one, 1, 1);
     return U(o ? objc_autorelease(o) : NULL);
 }
-static u64 ns_class_setWithObjects(ARGS6) {
-    (void)sel;
-    const void *vals[4];
+/* Collect the variadic object arguments of +setWithObjects: /
+ * +orderedSetWithObjects: (up to max).  The named `first` argument arrives
+ * in a2; Apple's ARM64 variadic ABI passes the remaining arguments on the
+ * guest stack at the caller's SP (8-byte slots), which the dispatch stub
+ * publishes through mb_objc_vararg_stack().  Without a captured SP the
+ * fallback reads a3..a5. */
+static uint64_t set_collect_varargs(uint64_t first, uint64_t a3, uint64_t a4,
+                                    uint64_t a5, const void **vals,
+                                    uint64_t max) {
     uint64_t n = 0;
-    uint64_t raw[4] = { a2, a3, a4, a5 };
-    for (int i = 0; i < 4; i++) {
+    if (!first || !vals || max == 0) return 0;
+    vals[n++] = P(first);
+    uint64_t sp = mb_objc_vararg_stack();
+    if (sp) {
+        const uint64_t *slots = (const uint64_t *)(uintptr_t)sp;
+        for (uint64_t i = 0; n < max; i++) {
+            uint64_t v = slots[i];
+            if (!v) break;
+            vals[n++] = P(v);
+        }
+        return n;
+    }
+    uint64_t raw[3] = { a3, a4, a5 };
+    for (int i = 0; i < 3 && n < max; i++) {
         if (!raw[i]) break;
         vals[n++] = P(raw[i]);
     }
+    return n;
+}
+
+static u64 ns_class_setWithObjects(ARGS6) {
+    (void)sel;
+    const void *vals[4];
+    uint64_t n = set_collect_varargs(a2, a3, a4, a5, vals, 4);
     mb_class_t *cls = set_class_from_self(self,
                                            mb_foundation_nsmutableset_class(),
                                            mb_foundation_nsset_class());
@@ -253,12 +278,7 @@ const mb_host_method_t *mb_nsmutableset_instance_methods(void) {
 static u64 nos_class_orderedSetWithObjects(ARGS6) {
     (void)sel;
     const void *vals[4];
-    uint64_t n = 0;
-    uint64_t raw[4] = { a2, a3, a4, a5 };
-    for (int i = 0; i < 4; i++) {
-        if (!raw[i]) break;
-        vals[n++] = P(raw[i]);
-    }
+    uint64_t n = set_collect_varargs(a2, a3, a4, a5, vals, 4);
     mb_class_t *cls = mb_foundation_nsorderedset_class();
     if (!cls) return 0;
     void *o = set_alloc(cls, vals, n, 1);

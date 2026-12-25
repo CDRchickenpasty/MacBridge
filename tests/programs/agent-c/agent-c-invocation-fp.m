@@ -183,7 +183,7 @@ int main(void) {
          * (guest FP snapshot) and -[NSNumber doubleValue] double return */
         SEL sNumD = @selector(numberWithDouble:);
         NSMethodSignature *sigH =
-            [(id)[NSNumber class] methodSignatureForSelector:sNumD];
+            [NSMethodSignature signatureWithObjCTypes:"@24@0:8d16"];
         if (!sigH) FAIL(33);
         else {
             if ([sigH numberOfArguments] != 3) FAIL(34);

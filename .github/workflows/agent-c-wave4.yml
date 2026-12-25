@@ -154,8 +154,10 @@ jobs:
           grep -a -E "Passed: [0-9]+|JIT differential" loader-tests.log 2>/dev/null | tail -6 || true
           echo "===== LAST: failure summary tail ====="
           sed -n '/^===== agent-c failure summary =====$/,/^===== end summary =====$/p' objc-tests.log 2>/dev/null | tail -n 50 || true
-          echo "===== FINAL: build failures ====="
-          grep -a -n -A22 "FAIL: build" objc-tests.log 2>/dev/null | head -n 120 || true
           echo "===== FINAL: engine errors ====="
           grep -a -n -E "^(FAIL |FAIL:|interp tail|jit tail|mb-loader:|mb-objc:|branch to unmapped|load at 0x|store at 0x|pc 0x.* is not|unknown instruction|guest call)" objc-tests.log 2>/dev/null | tail -n 40 || true
+          echo "===== FINAL: build failures ====="
+          grep -a -n -B1 -A12 "FAIL: build" objc-tests.log 2>/dev/null | head -n 120 || true
+          echo "===== FINAL: last lines ====="
+          tail -n 25 objc-tests.log 2>/dev/null || true
           exit 0

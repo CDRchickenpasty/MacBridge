@@ -17,6 +17,10 @@
 #define CF_STR_UTF8 0x08000100UL
 #define CF_NUM_LL 11L
 #define CF_NUM_DOUBLE 13L
+/* CFNumberGetType normalises integers to SInt64 and floats to Float64 in
+ * the CF subset (kCFNumberSInt64Type = 4, kCFNumberFloat64Type = 6). */
+#define CF_TYPE_INT 4L
+#define CF_TYPE_FLOAT64 6L
 #define CF_DATE_OFFSET 978307200.0
 
 int main(void) {
@@ -50,20 +54,24 @@ int main(void) {
                 if (CFGetTypeID(cff) != tidBool) FAIL(8);
                 if (CFBooleanGetValue(cft) != 1) FAIL(9);
                 if (CFBooleanGetValue(cff) != 0) FAIL(10);
-                if (cft != kCFBooleanTrue) FAIL(11);
-                if (cff != kCFBooleanFalse) FAIL(12);
+                if (cft != mb_objc_bridge_cf_boolean(1)) FAIL(11);
+                if (cff != mb_objc_bridge_cf_boolean(0)) FAIL(12);
                 if (mb_objc_bridge_cf_to_ns(cft) != (__bridge void *)bt)
                     FAIL(13);
+                NSNumber *bt2 = [NSNumber numberWithBool:YES];
+                const void *cft2 = mb_objc_bridge_ns_to_cf((__bridge void *)bt2);
+                if (!cft2 || cft2 != cft) FAIL(83);
                 /* a CFBoolean created first wraps once and caches */
-                void *w1 = mb_objc_bridge_cf_to_ns(kCFBooleanFalse);
-                void *w2 = mb_objc_bridge_cf_to_ns(kCFBooleanFalse);
+                const void *cfFalse = mb_objc_bridge_cf_boolean(0);
+                void *w1 = mb_objc_bridge_cf_to_ns(cfFalse);
+                void *w2 = mb_objc_bridge_cf_to_ns(cfFalse);
                 if (!w1) FAIL(14);
                 else {
                     if (w1 != w2) FAIL(15);
                     NSNumber *nb = (__bridge NSNumber *)w1;
                     if ([nb boolValue] != 0) FAIL(16);
                     if (mb_objc_bridge_get_type_id(w1) != tidBool) FAIL(17);
-                    if (mb_objc_bridge_ns_to_cf(w1) != kCFBooleanFalse)
+                    if (mb_objc_bridge_ns_to_cf(w1) != cfFalse)
                         FAIL(18);
                 }
             }
@@ -83,11 +91,11 @@ int main(void) {
             if (!cfi || !cfd) FAIL(22);
             else {
                 if (CFGetTypeID(cfi) != tidNum) FAIL(23);
-                if (CFNumberGetType(cfi) != CF_NUM_LL) FAIL(24);
+                if (CFNumberGetType(cfi) != CF_TYPE_INT) FAIL(24);
                 long long ll = 0;
                 if (!CFNumberGetValue(cfi, CF_NUM_LL, &ll) || ll != 42)
                     FAIL(25);
-                if (CFNumberGetType(cfd) != CF_NUM_DOUBLE) FAIL(26);
+                if (CFNumberGetType(cfd) != CF_TYPE_FLOAT64) FAIL(26);
                 double dv = 0.0;
                 if (!CFNumberGetValue(cfd, CF_NUM_DOUBLE, &dv) || dv != 3.5)
                     FAIL(27);

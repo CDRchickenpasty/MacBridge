@@ -518,6 +518,9 @@ static int g_nq_pending;
 
 static void mb_nq_flush(void *ctx) {
     void *queue_obj = ctx;
+    if (getenv("MB_OBJC_DEBUG"))
+        fprintf(stderr, "nqdbg flush enter queue=%p pending=%d\n", queue_obj,
+                g_nq_pending);
     for (;;) {
         mb_nq_pending_t item;
         int found = 0;
@@ -533,9 +536,17 @@ static void mb_nq_flush(void *ctx) {
             }
         }
         mb_objc_unlock();
-        if (!found) return;
+        if (!found) {
+            if (getenv("MB_OBJC_DEBUG"))
+                fprintf(stderr, "nqdbg flush done\n");
+            return;
+        }
         if (item.notif) {
+            if (getenv("MB_OBJC_DEBUG"))
+                fprintf(stderr, "nqdbg flush post %p\n", item.notif);
             mb_nc_post(item.notif);
+            if (getenv("MB_OBJC_DEBUG"))
+                fprintf(stderr, "nqdbg flush posted\n");
             objc_release(item.notif);
         }
     }
@@ -559,6 +570,9 @@ static int mb_nq_enqueue_style(void *queue_obj, void *notif,
                                unsigned long style, unsigned long mask) {
     if (!notif || !mb_objc_is_notification_object(notif)) return 0;
     if (style != MB_NQ_POST_ASAP && style != MB_NQ_POST_WHEN_IDLE) {
+        if (getenv("MB_OBJC_DEBUG"))
+            fprintf(stderr, "nqdbg style=%lu sync queue=%p\n", style,
+                    queue_obj);
         mb_nc_post(notif);
         return 1;
     }
@@ -589,9 +603,15 @@ static int mb_nq_enqueue_style(void *queue_obj, void *notif,
 #if defined(MB_NC_HAVE_DISPATCH)
     void *tramp = mb_objc_host_trampoline((void *)&mb_nq_flush);
     uint64_t mainq = mb_dispatch_get_main_queue();
+    if (getenv("MB_OBJC_DEBUG"))
+        fprintf(stderr, "nqdbg style=%lu queue=%p pending=%d tramp=%p mainq=%llx\n",
+                style, queue_obj, g_nq_pending, tramp,
+                (unsigned long long)mainq);
     if (tramp && mainq) {
         mb_dispatch_async_f(mainq, (uint64_t)(uintptr_t)queue_obj,
                             (uint64_t)(uintptr_t)tramp);
+        if (getenv("MB_OBJC_DEBUG"))
+            fprintf(stderr, "nqdbg async_f done\n");
         return 1;
     }
 #endif

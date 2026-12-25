@@ -400,8 +400,16 @@ void *mb_objc_bridge_cf_dictionary_to_ns(const void *cf, const void *const *keys
     return dict;
 }
 
-void mb_objc_bridge_object_cleanup(void *obj) {
-    if (!obj) return;
+/* Accessor for the immortal CFBoolean singletons.  Guest code cannot load
+ * D's host .data symbols (kCFBooleanTrue/kCFBooleanFalse) in interpreter
+ * mode because mem_ok rejects host data addresses, so the bridge exposes
+ * their values through this call instead. */
+const void *mb_objc_bridge_cf_boolean(int value) {
+    return value ? (const void *)kCFBooleanTrue
+                 : (const void *)kCFBooleanFalse;
+}
+
+void mb_objc_bridge_object_cleanup(void *obj) {    if (!obj) return;
     for (int i = 0; i < g_nbridge; i++) {
         if (g_bridge[i].ns == obj) {
             CFTypeRef cf = g_bridge[i].cf;

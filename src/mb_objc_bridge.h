@@ -62,6 +62,9 @@ void *mb_objc_bridge_cf_to_ns(CFTypeRef cf);
 void *mb_objc_bridge_cf_dictionary_to_ns(const void *cf,
                                          const void *const *keys,
                                          unsigned long nkeys);
+/* Value of the immortal CFBoolean singletons (kCFBooleanTrue/kCFBooleanFalse)
+ * without a guest load of D's host .data symbols. */
+const void *mb_objc_bridge_cf_boolean(int value);
 /* Called from the object destroy path: releases the cached CF object and
  * drops the reverse entry. */
 void mb_objc_bridge_object_cleanup(void *obj);
