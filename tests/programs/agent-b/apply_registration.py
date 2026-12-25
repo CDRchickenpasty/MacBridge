@@ -410,7 +410,8 @@ compiler identity; never claim a real Apple binary works without running it.
     # Wave 4 Agent B gate: +2 PASS (shell build + call-time comparison) and
     # +1 JIT comparison when no real Apple fixtures are present; >= keeps the
     # gate valid when the owner's fixtures are discovered as well. The Wave 3
-    # gate (307/109) is the state on the pinned 054dec2 registration tree.
+    # gate (307/109) is the state after the Wave 3 step above runs on the
+    # pinned 054dec2 tree; --check also sees the pre-Wave-3 302/107 state.
     replace_once(
         p(".github", "workflows", "ci.yml"),
         [
@@ -418,6 +419,8 @@ compiler identity; never claim a real Apple binary works without running it.
             "          test \"$(grep -c 'PASS.*JIT differential' clang-program-tests.log)\" -eq 159\n",
             "          awk '/^Passed:/ { complete = ($2 >= 307 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log\n"
             "          test \"$(grep -c 'PASS.*JIT differential' clang-program-tests.log)\" -ge 109\n",
+            "          awk '/^Passed:/ { complete = ($2 >= 302 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log\n"
+            "          test \"$(grep -c 'PASS.*JIT differential' clang-program-tests.log)\" -eq 107\n",
         ],
         "          awk '/^Passed:/ { complete = ($2 >= 423 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log\n"
         "          test \"$(grep -c 'PASS.*JIT differential' clang-program-tests.log)\" -ge 160\n",
