@@ -26,7 +26,9 @@ def replace_once(path, old, new, label, marker=None):
     # ``marker`` recognizes a block that is already present after later
     # agents appended their own sections between this block and the next
     # anchor (for example main 045fc0d has C/D sections after the B block).
-    if new in text or (marker is not None and marker in text):
+    markers = (marker if isinstance(marker, (list, tuple))
+               else ([marker] if marker is not None else []))
+    if new in text or any(m in text for m in markers):
         print(f"ok {path}: {label} (already applied)")
         return
     candidates = old if isinstance(old, (list, tuple)) else (old,)
@@ -327,7 +329,11 @@ clang/ld64.lld output; no real Apple-built binary is claimed.
         "          awk '/^Passed:/ { complete = ($2 >= 307 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log\n"
         "          test \"$(grep -c 'PASS.*JIT differential' clang-program-tests.log)\" -ge 109\n",
         "ci.yml Wave 3 Agent B gate",
-        marker="($2 >= 307 && $4 == 0 && $6 == 0)",
+        marker=[
+            "($2 >= 307 && $4 == 0 && $6 == 0)",
+            "($2 >= 421 && $4 == 0 && $6 == 0)",
+            "($2 >= 423 && $4 == 0 && $6 == 0)",
+        ],
     )
 
     # 7. Wave 4: real Apple fixture contract, framework shells and arm64e
