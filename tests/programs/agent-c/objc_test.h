@@ -611,16 +611,6 @@ extern void CFRelease(const void *cf);
 - (NSUInteger)length;
 @end
 
-@interface NSURL : NSObject
-+ (instancetype)fileURLWithPath:(NSString *)path;
-- (NSString *)path;
-@end
-
-@interface NSDate : NSObject
-+ (instancetype)dateWithTimeIntervalSince1970:(double)secs;
-- (double)timeIntervalSince1970;
-@end
-
 /* libdispatch main-queue pump for the notification queue tests (agent E). */
 extern void *dispatch_get_main_queue(void);
 extern int mb_dispatch_main_queue_pump(void);

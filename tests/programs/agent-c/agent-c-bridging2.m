@@ -1,6 +1,19 @@
 #import "objc_test.h"
 #include "../arm64_test.h"
 
+/* NSURL / NSDate declarations live here (not in objc_test.h) so agent H's
+ * foundation_io_test.h, which includes objc_test.h and declares its own
+ * NSURL/NSDate, does not see duplicate interfaces. */
+@interface NSURL : NSObject
++ (instancetype)fileURLWithPath:(NSString *)path;
+- (NSString *)path;
+@end
+
+@interface NSDate : NSObject
++ (instancetype)dateWithTimeIntervalSince1970:(double)secs;
+- (double)timeIntervalSince1970;
+@end
+
 /* Wave 4 bridging gaps (DC4.5): CFBoolean/CFURL/CFDate/CFNumber/
  * CFDictionary bridges plus the NS-object CF type-ID map.  Uses only D's
  * public mb_cf.h API:
