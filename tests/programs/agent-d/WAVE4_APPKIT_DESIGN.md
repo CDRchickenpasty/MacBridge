@@ -321,7 +321,12 @@ is created.
   The fresh-tree simulation yields `Passed: 439  Failed: 0  Skipped: 0`
   and the legacy tree without SampleApp yields `Passed: 421  Failed: 0
   Skipped: 0` with explicit `SampleApp.app not built; block inactive`
-  attribution.  `MB-STUB` grep in `src` and `tests/programs/agent-d`
-  produced no output (0 matches).  PR opened against main `4bae21b`; the
-  temporary validation workflow is removed from the final branch head so
-  the PR keeps the standard shared checks.
+  attribution.  Without openbox (openbox hidden, bare Xvfb `:99`) the
+  registered tree yields **Passed: 431  Failed: 0  Skipped: 3** and
+  **162 JIT differential lines** with explicit
+  `SKIP: agent-d Wave 4 real WM tests (openbox unavailable or WM not
+  running; bare-Xvfb fallback)` while both bare-Xvfb SampleApp variants
+  pass (job `159893533449`).  `MB-STUB` grep in `src` and
+  `tests/programs/agent-d` produced no output (0 matches).  PR opened
+  against main `4bae21b`; the temporary validation workflow is removed
+  from the final branch head so the PR keeps the standard shared checks.
