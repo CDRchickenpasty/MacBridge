@@ -40,6 +40,7 @@ static int g_draws;
 static int g_draws_before_resize;
 static int g_resize_redraw_ok;
 static int g_precheck_failures;
+static int g_failed;
 static int g_mode_close;
 static int g_will_finish;
 static int g_did_finish;
@@ -348,8 +349,10 @@ static void sample_dispatch_job(void *ctx) {
     mb_puts(g_mode_close ? "close" : "cmd-q");
     mb_puts("\n");
     if (!ok) {
+        g_failed = 1;
         mb_puts("FAIL agent-d-sample\n");
-        mb_fail("agent-d-sample", 1);
+        if (g_app) [g_app stop:nil];
+        return;
     }
     mb_puts("sample summary windows=2 menu=1 button=1 field=1 alert=1 "
             "dispatch=1 timer=1 source=1 resize=1 mode=");
@@ -361,5 +364,7 @@ static void sample_dispatch_job(void *ctx) {
 @end
 
 int main(int argc, const char **argv) {
-    return NSApplicationMain(argc, argv);
+    int rc = NSApplicationMain(argc, argv);
+    if (rc != 0) return rc;
+    return g_failed ? 1 : 0;
 }
