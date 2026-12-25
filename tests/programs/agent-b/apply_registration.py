@@ -29,17 +29,20 @@ def replace_once(path, old, new, label, marker=None):
     if new in text or (marker is not None and marker in text):
         print(f"ok {path}: {label} (already applied)")
         return
-    count = text.count(old)
-    if count != 1:
-        raise SystemExit(
-            f"{path}: anchor for {label} found {count} times "
-            "(neither old nor new state matches)"
-        )
-    if not CHECK:
-        text = text.replace(old, new, 1)
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(text)
-    print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+    candidates = old if isinstance(old, (list, tuple)) else (old,)
+    for candidate in candidates:
+        if text.count(candidate) == 1:
+            if not CHECK:
+                text = text.replace(candidate, new, 1)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+            print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+            return
+    count = sum(text.count(candidate) for candidate in candidates)
+    raise SystemExit(
+        f"{path}: anchor for {label} found {count} times "
+        "(neither old nor new state matches)"
+    )
 
 
 def main():
@@ -406,15 +409,40 @@ compiler identity; never claim a real Apple binary works without running it.
 
     # Wave 4 Agent B gate: +2 PASS (shell build + call-time comparison) and
     # +1 JIT comparison when no real Apple fixtures are present; >= keeps the
-    # gate valid when the owner's fixtures are discovered as well.
+    # gate valid when the owner's fixtures are discovered as well. The Wave 3
+    # gate (307/109) is the state on the pinned 054dec2 registration tree.
     replace_once(
         p(".github", "workflows", "ci.yml"),
-        "          awk '/^Passed:/ { complete = ($2 >= 421 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log\n"
-        "          test \"$(grep -c 'PASS.*JIT differential' clang-program-tests.log)\" -eq 159\n",
+        [
+            "          awk '/^Passed:/ { complete = ($2 >= 421 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log\n"
+            "          test \"$(grep -c 'PASS.*JIT differential' clang-program-tests.log)\" -eq 159\n",
+            "          awk '/^Passed:/ { complete = ($2 >= 307 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log\n"
+            "          test \"$(grep -c 'PASS.*JIT differential' clang-program-tests.log)\" -ge 109\n",
+        ],
         "          awk '/^Passed:/ { complete = ($2 >= 423 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log\n"
         "          test \"$(grep -c 'PASS.*JIT differential' clang-program-tests.log)\" -ge 160\n",
         "ci.yml Wave 4 Agent B gate",
-        marker="($2 >= 423 && $4 == 0 && $6 == 0)",
+        marker="($2 >= 423 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log",
+    )
+
+    # The pinned-base registration job asserts the same fresh-tree totals;
+    # update it from either the Wave 3 main (421/159) or the Wave 2 pinned
+    # tree (302/107) to the Wave 4 totals.
+    replace_once(
+        p(".github", "workflows", "ci.yml"),
+        [
+            "          awk '/^Passed:/ { complete = ($2 == 421 && $4 == 0 && $6 == 0) } END { exit !complete }' \"$GITHUB_WORKSPACE/fresh.log\"\n"
+            "          diff_count=$(grep -c 'PASS.*JIT differential' \"$GITHUB_WORKSPACE/fresh.log\")\n"
+            "          test \"$diff_count\" -eq 159\n",
+            "          awk '/^Passed:/ { complete = ($2 == 302 && $4 == 0 && $6 == 0) } END { exit !complete }' \"$GITHUB_WORKSPACE/fresh.log\"\n"
+            "          diff_count=$(grep -c 'PASS.*JIT differential' \"$GITHUB_WORKSPACE/fresh.log\")\n"
+            "          test \"$diff_count\" -eq 107\n",
+        ],
+        "          awk '/^Passed:/ { complete = ($2 >= 423 && $4 == 0 && $6 == 0) } END { exit !complete }' \"$GITHUB_WORKSPACE/fresh.log\"\n"
+        "          diff_count=$(grep -c 'PASS.*JIT differential' \"$GITHUB_WORKSPACE/fresh.log\")\n"
+        "          test \"$diff_count\" -ge 160\n",
+        "ci.yml Wave 4 pinned registration gate",
+        marker="($2 >= 423 && $4 == 0 && $6 == 0) } END { exit !complete }' \"$GITHUB_WORKSPACE/fresh.log\"",
     )
 
     # The optional separate-compilation block in REGISTRATION.md is left for
