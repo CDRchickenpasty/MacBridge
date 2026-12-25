@@ -35,27 +35,22 @@ jobs:
           mkdir -p /tmp/repl
           python3 src/replacements/gen_replacements.py --root . /tmp/repl >/dev/null
           echo "MB_REPLACE_PREFIX=/tmp/repl" >> "$GITHUB_ENV"
-      - name: Run real Apple fixtures (details)
+      - name: Run agent B suite and fixture details
         run: |
           set +e
           export MB_APPKIT_AUTOTERMINATE_MS=2000
-          echo "=== hello-apple interpreter ==="
+          env -u MB_REPLACE_PREFIX bash tests/programs/agent-b/run-agent-b.sh > /tmp/ab.log 2>&1
+          abrc=$?
+          echo "agent-b rc=$abrc"
+          grep -n '^FAIL:' /tmp/ab.log | head -40
+          tail -4 /tmp/ab.log
+          echo "=== direct hello-apple ==="
           timeout 20 ./build/mb-loader tests/fixtures/apple/hello-apple \
             > /tmp/h.out 2> /tmp/h.err
           echo "rc=$?"
-          echo "stdout_lines=$(wc -l < /tmp/h.out)"
-          cat /tmp/h.out
-          echo "stderr_lines=$(wc -l < /tmp/h.err)"
-          grep -n -E 'missing symbol|unresolved|not provided|not found|mb-loader:|mb-objc:' /tmp/h.err | head -80
-          echo "stderr_tail:"; tail -20 /tmp/h.err
-          echo "=== hello-apple JIT ==="
-          timeout 20 env MB_JIT=1 ./build/mb-loader tests/fixtures/apple/hello-apple \
-            > /tmp/hj.out 2> /tmp/hj.err
-          echo "rc=$?"
-          cat /tmp/hj.out
-          grep -n -E 'missing symbol|unresolved|not provided|not found|mb-loader:|mb-objc:' /tmp/hj.err | head -80
-          tail -10 /tmp/hj.err
-          echo "=== SampleAppleApp.app interpreter ==="
+          echo "stdout:"; cat /tmp/h.out
+          echo "stderr:"; cat /tmp/h.err
+          echo "=== direct SampleAppleApp.app ==="
           timeout 20 ./build/mb-loader tests/fixtures/apple/SampleAppleApp.app \
             > /tmp/a.out 2> /tmp/a.err &
           apid=$!
@@ -63,31 +58,10 @@ jobs:
           xwininfo -root -tree > /tmp/window.txt 2>&1
           wait $apid
           echo "rc=$?"
-          echo "stdout_lines=$(wc -l < /tmp/a.out)"
-          cat /tmp/a.out
-          echo "stderr_lines=$(wc -l < /tmp/a.err)"
-          grep -n -E 'missing symbol|unresolved|not provided|not found|mb-loader:|mb-objc:' /tmp/a.err | head -120
-          echo "stderr_tail:"; tail -30 /tmp/a.err
-          echo "=== window tree (first 40) ==="
-          head -40 /tmp/window.txt
-          echo "=== SampleAppleApp.app JIT ==="
-          timeout 20 env MB_JIT=1 ./build/mb-loader tests/fixtures/apple/SampleAppleApp.app \
-            > /tmp/aj.out 2> /tmp/aj.err
-          echo "rc=$?"
-          cat /tmp/aj.out
-          grep -n -E 'missing symbol|unresolved|not provided|not found|mb-loader:|mb-objc:' /tmp/aj.err | head -80
-          tail -10 /tmp/aj.err
+          echo "stdout:"; cat /tmp/a.out
+          echo "stderr:"; cat /tmp/a.err
+          echo "window tree:"; head -30 /tmp/window.txt
+          echo "=== agent B fixture log ==="
+          grep -n -E 'Apple fixture|hello-apple|SampleAppleApp|SKIP: real|missing symbol|unresolved' /tmp/ab.log | tail -60
           echo "=== done ==="
-          exit 0
-      - name: Run agent B suite
-        run: |
-          set +e
-          env -u MB_REPLACE_PREFIX bash tests/programs/agent-b/run-agent-b.sh > /tmp/ab.log 2>&1
-          rc=$?
-          echo "agent-b rc=$rc"
-          grep -n '^FAIL:' /tmp/ab.log | head -40
-          echo "--- real fixture lines ---"
-          grep -n -E '^(PASS|FAIL|SKIP|info|WARN):.*(Apple|fixture|hello|Sample)' /tmp/ab.log | tail -80
-          echo "--- summary ---"
-          tail -4 /tmp/ab.log
-          exit $rc
+          exit $abrc
