@@ -558,6 +558,13 @@ def extract(root):
     # CoreFoundation / CoreGraphics / CoreText.
     cf = macro_idents(read_text(root, "src/cf/cf_string.c"),
                       "g_cf_shims[]", ["CF_F", "CF_D"])
+    # Real Apple clang binaries import the constant-string literal isa data
+    # symbol ___CFConstantStringClassReference from CoreFoundation. It is
+    # not an ObjC class-prefixed import, so export it here; its re-export
+    # terminal reaches lookup_shim -> mb_objc_lookup_symbol (C Wave 4),
+    # which returns the NSConstantString class object.
+    cf = set(cf) | {"___CFConstantStringClassReference",
+                    "__CFConstantStringClassReference"}
     libs.append(("CoreFoundation",
                  "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
                  set(cf)))

@@ -12,7 +12,7 @@ BIN="$ROOT/build/mb-loader"
 path="${1:-${MB_APPLE_FIXTURE:-}}"
 
 if [[ -z $path ]]; then
-  echo "SKIP: real Apple fixture (MB_APPLE_FIXTURE unset; synthetic fixtures only; see tests/programs/agent-b/APPLE_FIXTURE.md)"
+  echo "SKIP: real Apple fixture (MB_APPLE_FIXTURE unset; synthetic fixtures only; see tests/programs/agent-b/APPLE_DESIGN.md)"
   exit 0
 fi
 if [[ ! -e $path && -e "$ROOT/$path" ]]; then

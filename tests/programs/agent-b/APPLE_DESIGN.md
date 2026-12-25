@@ -188,6 +188,9 @@ structured errors and do not crash.
   `MB_APPLE_FIXTURE=<path>` to run one explicit executable or `.app`.
   `MB_APPLE_FIXTURE_EXPECT=<substring>` is optional. `.app` runs under
   Xvfb with `MB_APPKIT_AUTOTERMINATE_MS` (default 2000) and a 20 s timeout.
+  Default discovery prints an attributed SKIP when the tree lacks the A/C
+  Wave 4 runtime shims (`___stack_chk_guard` / `___CFConstantStringClassReference`);
+  set `MB_APPLE_FIXTURE_STRICT=1` to force the run anyway.
 - Success: interpreter rc 0 and JIT rc 0, identical combined stdout/stderr,
   and the optional expected substring present. Any failure records rc and
   output; never claim success without running the real fixture.
@@ -208,3 +211,24 @@ structured errors and do not crash.
   Manual dispatch: `MB_APPLE_FIXTURE=tests/fixtures/apple/hello-apple bash
   tests/programs/agent-b/run-agent-b.sh` from the repo root; CI uses the
   existing `workflow_dispatch` trigger and default discovery.
+
+### Real fixture binding support (agent B, Wave 4)
+
+- CoreFoundation replacement whitelist includes the Apple clang
+  constant-string isa data symbols `___CFConstantStringClassReference` and
+  `__CFConstantStringClassReference`; the re-export terminal reaches
+  `lookup_shim` -> `mb_objc_lookup_symbol` (agent C Wave 4) which returns
+  the `NSConstantString` class object.
+- For reserved ObjC metadata names (`_OBJC_CLASS_$_*`,
+  `_OBJC_METACLASS_$_*`) imported from a dependency whose replacement trie
+  has no entry, `dyld_resolve_ordinal` falls back to `lookup_shim` before
+  treating the reserved name as an allowed NULL. Real Apple binaries bind
+  Foundation classes (for example `NSDictionary` and `NSConstantArray`)
+  through CoreFoundation's re-export surface.
+- Observed on a scratch overlay with the A/C Wave 4 commits:
+  `SampleAppleApp.app` runs to exit 0 in interpreter and JIT (auto-timer
+  terminate); `hello-apple` resolves all imports and reaches `NSLog`, then
+  crashes in `mb_format_build_core` because Apple's default
+  `-fconstant-cfstrings` 32-byte `__cfstring` layout (`isa`, flags,
+  `cString`, length) differs from Foundation's `{isa, utf8, length}`
+  `mb_string_t` — recorded as the next C gap, not fixed here (no C edits).
