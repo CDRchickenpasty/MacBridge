@@ -837,7 +837,7 @@ enumeration mutation detection, notification queue coalescing.  Tests:
 | Bridging Wave 4 (CFBoolean/CFURL/CFDate/CFNumber/CFDictionary) | CI-tested | bool NSNumber <-> immortal CFBoolean, integer/double NSNumber <-> CFNumber (type-preserving), file NSURL <-> CFURL, NSDate <-> CFDate (978307200 s offset), CFDictionary -> NS by cache identity or with a caller key list, NS-object CF type-ID map; `agent-c-bridging2.m` |
 | Notification queue / coalescing | CI-tested | PostNow synchronous, PostASAP/PostWhenIdle pending flushed on E's main queue through a synthetic guest trampoline (`mb_dispatch_main_queue_pump`), coalescing OnName/OnSender, dequeueNotificationsMatching:coalesceMask:, queued block observers; `agent-c-notification-queue.m` |
 | Constant-string isa symbol | CI-tested | `___CFConstantStringClassReference` / `__CFConstantStringClassReference` resolve to the NSConstantString class object; 32-byte Apple `__CFConstantString` literal layout read by `mb_nsstring_cstr`; `agent-c-constant-string.m` |
-| Documented gaps (Wave 4) | explicit | non-geometry HFA structs and >16-byte/array/vector properties; collection KVO limited to `count` (no insertion/removal/replacement kinds or index sets, other keys need manual will/did) and dotted key paths; host-target NSInvocation HFA returns uncaptured; NSInvocation >4 user arguments and non-HFA structs >16 bytes; direct `CFGetTypeID` on an NS object is 0 (use `mb_objc_bridge_get_type_id`); CFDictionary -> NS without a key list only by cache identity (D's public CF API has no key enumeration; request `CFDictionaryGetKeysAndValues`); non-file NSURL bridging; NSNumber `numberWithChar:` bridges to CFBoolean; NSSet has no hashing (linear search), no NSMutableOrderedSet and no set operators; enumeration mutation not detected; notification `forModes:` ignored; direct ivar KVO needs manual will/did |
+| Documented gaps (Wave 4) | explicit | non-geometry HFA structs and >16-byte/array/vector properties; collection KVO limited to `count` (no insertion/removal/replacement kinds or index sets, other keys need manual will/did) and dotted key paths; host-target NSInvocation HFA returns uncaptured; NSInvocation >4 user arguments and non-HFA structs >16 bytes; direct `CFGetTypeID` on an NS object is 0 (use `mb_objc_bridge_get_type_id`); CFDictionary -> NS without a key list only by cache identity (D's public CF API has no key enumeration; request `CFDictionaryGetKeysAndValues`); CFString content-coalescing by `CFStringCompare` is not added (identity stays per-object cache/conversion); non-file NSURL bridging; NSNumber `numberWithChar:` bridges to CFBoolean; NSSet has no hashing (linear search), no NSMutableOrderedSet and no set operators; enumeration mutation not detected; notification `forModes:` ignored; direct ivar KVO needs manual will/did |
 """
     compat_wave3_gaps_old = (
         "| Documented gaps (Wave 3) | explicit | collection KVO "
@@ -950,9 +950,11 @@ ordered set/set operators.  Tests: 9 new guest tests in
   insertion/removal/replacement kinds or index sets) and dotted KVO key
   paths; host-target NSInvocation HFA returns and >4 user arguments;
   direct `CFGetTypeID` on NS objects; CFDictionary -> NS without a caller
-  key list (no key enumeration in the public CF API); non-file NSURL
-  bridging; NSSet linear search and no NSMutableOrderedSet/set operators;
-  enumeration mutation not detected; notification forModes ignored.
+  key list (no key enumeration in the public CF API); CFString
+  content-coalescing by CFStringCompare (identity stays per-object
+  cache/conversion); non-file NSURL bridging; NSSet linear search and no
+  NSMutableOrderedSet/set operators; enumeration mutation not detected;
+  notification forModes ignored.
 
 """
     replace_once_marker(
