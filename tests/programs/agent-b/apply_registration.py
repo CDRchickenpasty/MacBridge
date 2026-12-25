@@ -429,6 +429,7 @@ compiler identity; never claim a real Apple binary works without running it.
             "          test \"$(grep -c 'PASS.*JIT differential' clang-program-tests.log)\" -eq 107\n",
         ],
         "          awk '/^Passed:/ { complete = ($2 >= 423 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log\n"
+        "          test \"$(grep -c 'PASS.*JIT differential' clang-program-tests.log)\" -ge 109\n"
         "          test \"$(grep -c 'PASS.*JIT differential' clang-program-tests.log)\" -ge 160\n",
         "ci.yml Wave 4 Agent B gate",
         marker="($2 >= 423 && $4 == 0 && $6 == 0) } END { exit !complete }' clang-program-tests.log",
