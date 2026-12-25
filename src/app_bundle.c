@@ -21,6 +21,7 @@
 
 #include "mb_appkit.h"
 #include "mb_cf.h"
+#include "mb_dispatch.h"
 #include "mb_objc.h"
 #include "macho.h"
 #include "dyld.h"
@@ -44,6 +45,23 @@
 #ifndef MB_HAVE_DYLD_API
 #define MB_HAVE_DYLD_API 0
 #endif
+
+/* XML Info.plist support (Wave 4): agent H's public
+ * NSPropertyListSerialization parse and Foundation tree accessors. A tree
+ * without H's header still builds and reports an explicit XML error. */
+#if defined(__has_include)
+#if __has_include("mb_foundation_io.h")
+#define MB_APP_BUNDLE_HAVE_H_PLIST 1
+#include "objc_internal.h"
+#define MB_FOUNDATION_IO_IMPL
+#include "mb_foundation_io.h"
+#endif
+#endif
+#ifndef MB_APP_BUNDLE_HAVE_H_PLIST
+#define MB_APP_BUNDLE_HAVE_H_PLIST 0
+#endif
+
+#define MB_APP_INFO_PLIST_MAX (16U * 1024U * 1024U)
 
 static char g_err[1024];
 
@@ -227,6 +245,371 @@ static int resolve_dylib(const char *app_dir, const char *name,
     return 1;
 }
 
+#if MB_APP_BUNDLE_HAVE_H_PLIST
+static int h_plist_error_text(void *herr, char *out, size_t outlen) {
+    if (out && outlen) out[0] = '\0';
+    if (!herr || !out || outlen == 0) return 0;
+    void *ui = (void *)(uintptr_t)mb_h_io_call_instance(herr, "userInfo",
+                                                        0, 0, 0, 0);
+    if (!ui || !mb_nsdictionary_is_obj(ui)) return 0;
+    void *key = mb_h_io_string("NSLocalizedDescription");
+    if (!key) return 0;
+    void *val = mb_h_io_dict_lookup(ui, key);
+    if (!val || !mb_nsstring_is_obj(val)) return 0;
+    size_t len = 0;
+    const char *s = mb_h_io_nsstring_cstr(val, &len);
+    if (!s) return 0;
+    if (len >= outlen) len = outlen - 1;
+    memcpy(out, s, len);
+    out[len] = '\0';
+    return 1;
+}
+
+typedef struct {
+    char *err;
+    size_t errlen;
+} h_plist_conv_t;
+
+static void h_plist_conv_fail(h_plist_conv_t *c, const char *fmt, ...) {
+    if (!c || !c->err || c->errlen == 0 || c->err[0]) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(c->err, c->errlen, fmt, ap);
+    va_end(ap);
+}
+
+static CFTypeRef h_plist_convert(void *obj, int depth, h_plist_conv_t *c) {
+    if (!obj) {
+        h_plist_conv_fail(c, "Info.plist contains a null object");
+        return NULL;
+    }
+    if (depth > 128) {
+        h_plist_conv_fail(c, "Info.plist nesting exceeds 128");
+        return NULL;
+    }
+    if (mb_h_io_is_nsnull(obj)) {
+        h_plist_conv_fail(c, "Info.plist contains an unsupported NSNull value");
+        return NULL;
+    }
+    if (mb_nsstring_is_obj(obj)) {
+        size_t len = 0;
+        const char *s = mb_h_io_nsstring_cstr(obj, &len);
+        if (!s) {
+            h_plist_conv_fail(c, "Info.plist contains an invalid string");
+            return NULL;
+        }
+        if (len > (size_t)INT32_MAX) {
+            h_plist_conv_fail(c, "Info.plist string is too long");
+            return NULL;
+        }
+        CFStringRef str = CFStringCreateWithBytes(
+            NULL, (const UInt8 *)(s ? s : ""), (CFIndex)len,
+            kCFStringEncodingUTF8, 0);
+        if (!str) {
+            h_plist_conv_fail(c, "cannot create CFString from Info.plist "
+                                 "string");
+            return NULL;
+        }
+        return (CFTypeRef)str;
+    }
+    if (mb_nsnumber_is_obj(obj)) {
+        const char *enc = (const char *)(uintptr_t)mb_h_io_call_instance(
+            obj, "objCType", 0, 0, 0, 0);
+        char t = enc ? enc[0] : 'q';
+        if (t == 'B' || t == 'c') {
+            int b = (int)(mb_h_io_call_instance(obj, "boolValue",
+                                                0, 0, 0, 0) & 0xff);
+            return CFRetain(b ? kCFBooleanTrue : kCFBooleanFalse);
+        }
+        if (t == 'd' || t == 'f') {
+            uint64_t bits = mb_h_io_call_instance(obj, "doubleValue",
+                                                   0, 0, 0, 0);
+            double d = 0.0;
+            memcpy(&d, &bits, sizeof(d));
+            CFNumberRef n = CFNumberCreate(NULL, kCFNumberFloat64Type, &d);
+            if (!n) {
+                h_plist_conv_fail(c, "cannot create CFNumber from Info.plist "
+                                     "real");
+                return NULL;
+            }
+            return (CFTypeRef)n;
+        }
+        int64_t v = (int64_t)mb_h_io_call_instance(obj, "longLongValue",
+                                                    0, 0, 0, 0);
+        CFNumberRef n = CFNumberCreate(NULL, kCFNumberSInt64Type, &v);
+        if (!n) {
+            h_plist_conv_fail(c, "cannot create CFNumber from Info.plist "
+                                 "integer");
+            return NULL;
+        }
+        return (CFTypeRef)n;
+    }
+    if (mb_nsdata_is_obj(obj)) {
+        const uint8_t *bytes = NULL;
+        size_t len = 0;
+        if (!mb_h_io_data_get(obj, &bytes, &len)) {
+            h_plist_conv_fail(c, "Info.plist contains invalid data");
+            return NULL;
+        }
+        if (len > (size_t)INT32_MAX) {
+            h_plist_conv_fail(c, "Info.plist data is too long");
+            return NULL;
+        }
+        CFDataRef d = CFDataCreate(NULL, bytes, (CFIndex)len);
+        if (!d) {
+            h_plist_conv_fail(c, "cannot create CFData from Info.plist data");
+            return NULL;
+        }
+        return (CFTypeRef)d;
+    }
+    if (mb_h_io_is_nsdate(obj)) {
+        double epoch = 0.0;
+        if (!mb_h_io_nsdate_get(obj, &epoch)) {
+            h_plist_conv_fail(c, "Info.plist contains an invalid date");
+            return NULL;
+        }
+        CFDateRef d = CFDateCreate(NULL, epoch - 978307200.0);
+        if (!d) {
+            h_plist_conv_fail(c, "cannot create CFDate from Info.plist date");
+            return NULL;
+        }
+        return (CFTypeRef)d;
+    }
+    if (mb_nsarray_is_obj(obj)) {
+        void **items = NULL;
+        size_t count = 0;
+        if (!mb_h_io_array_get(obj, &items, &count)) {
+            h_plist_conv_fail(c, "Info.plist contains an invalid array");
+            return NULL;
+        }
+        if (count > 1000000) {
+            h_plist_conv_fail(c, "Info.plist array is too large");
+            return NULL;
+        }
+        const void **vals = count ? (const void **)calloc(
+            count, sizeof(void *)) : NULL;
+        if (count && !vals) {
+            h_plist_conv_fail(c, "out of memory");
+            return NULL;
+        }
+        size_t made = 0;
+        for (size_t i = 0; i < count; i++) {
+            CFTypeRef v = h_plist_convert(items ? items[i] : NULL,
+                                          depth + 1, c);
+            if (!v) break;
+            vals[i] = v;
+            made++;
+        }
+        if (made != count) {
+            for (size_t i = 0; i < made; i++) CFRelease(vals[i]);
+            free((void *)vals);
+            return NULL;
+        }
+        CFArrayRef arr = CFArrayCreate(NULL, vals, (CFIndex)count,
+                                       &kCFTypeArrayCallBacks);
+        for (size_t i = 0; i < count; i++) CFRelease(vals[i]);
+        free((void *)vals);
+        if (!arr) {
+            h_plist_conv_fail(c, "cannot create CFArray from Info.plist "
+                                 "array");
+            return NULL;
+        }
+        return (CFTypeRef)arr;
+    }
+    if (mb_nsdictionary_is_obj(obj)) {
+        void **keys = NULL, **items = NULL;
+        size_t count = 0;
+        if (!mb_h_io_dict_get(obj, &keys, &items, &count)) {
+            h_plist_conv_fail(c, "Info.plist contains an invalid dictionary");
+            return NULL;
+        }
+        if (count > 1000000) {
+            h_plist_conv_fail(c, "Info.plist dictionary is too large");
+            return NULL;
+        }
+        const void **ckeys = count ? (const void **)calloc(
+            count, sizeof(void *)) : NULL;
+        const void **cvals = count ? (const void **)calloc(
+            count, sizeof(void *)) : NULL;
+        if (count && (!ckeys || !cvals)) {
+            free((void *)ckeys);
+            free((void *)cvals);
+            h_plist_conv_fail(c, "out of memory");
+            return NULL;
+        }
+        size_t nk = 0, nv = 0;
+        for (size_t i = 0; i < count; i++) {
+            void *hk = keys ? keys[i] : NULL;
+            if (!hk || !mb_nsstring_is_obj(hk)) {
+                h_plist_conv_fail(c, "Info.plist dictionary key is not a "
+                                     "string");
+                break;
+            }
+            CFTypeRef k = h_plist_convert(hk, depth + 1, c);
+            if (!k) break;
+            ckeys[i] = k;
+            nk++;
+        }
+        if (nk == count) {
+            for (size_t i = 0; i < count; i++) {
+                void *hv = items ? items[i] : NULL;
+                CFTypeRef v = h_plist_convert(hv, depth + 1, c);
+                if (!v) break;
+                cvals[i] = v;
+                nv++;
+            }
+        }
+        if (nk != count || nv != count) {
+            for (size_t i = 0; i < nk; i++) CFRelease(ckeys[i]);
+            for (size_t i = 0; i < nv; i++) CFRelease(cvals[i]);
+            free((void *)ckeys);
+            free((void *)cvals);
+            return NULL;
+        }
+        CFDictionaryRef dict = CFDictionaryCreate(
+            NULL, ckeys, cvals, (CFIndex)count,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        for (size_t i = 0; i < count; i++) {
+            CFRelease(ckeys[i]);
+            CFRelease(cvals[i]);
+        }
+        free((void *)ckeys);
+        free((void *)cvals);
+        if (!dict) {
+            h_plist_conv_fail(c, "cannot create CFDictionary from "
+                                 "Info.plist dictionary");
+            return NULL;
+        }
+        return (CFTypeRef)dict;
+    }
+    h_plist_conv_fail(c, "Info.plist contains an unsupported object type");
+    return NULL;
+}
+
+static CFBundleRef xml_bundle_create(const char *app_dir,
+                                     const char *info_path,
+                                     const uint8_t *bytes, size_t size) {
+    mb_foundation_io_init();
+    uint64_t fmt = 0;
+    void *herr = NULL;
+    void *root = mb_h_io_plist_parse_bytes(bytes, size, &fmt, &herr);
+    if (!root) {
+        char desc[256] = {0};
+        if (!h_plist_error_text(herr, desc, sizeof(desc)))
+            snprintf(desc, sizeof(desc), "invalid XML Info.plist");
+        set_err("CFBundleCreate: %s: %s", info_path, desc);
+        return NULL;
+    }
+    if (fmt != NSPropertyListXMLFormat_v1_0) {
+        set_err("CFBundleCreate: %s: expected an XML property list", info_path);
+        return NULL;
+    }
+    char cerr[256] = {0};
+    h_plist_conv_t conv;
+    conv.err = cerr;
+    conv.errlen = sizeof(cerr);
+    CFTypeRef cfroot = h_plist_convert(root, 0, &conv);
+    if (!cfroot) {
+        set_err("CFBundleCreate: %s: %s", info_path,
+                cerr[0] ? cerr : "unsupported Info.plist content");
+        return NULL;
+    }
+    if (CFGetTypeID(cfroot) != CFDictionaryGetTypeID()) {
+        CFRelease(cfroot);
+        set_err("CFBundleCreate: %s root is not a dictionary", info_path);
+        return NULL;
+    }
+    UInt8 path_bytes[4096];
+    size_t app_dir_len = strlen(app_dir);
+    if (app_dir_len >= sizeof(path_bytes)) {
+        CFRelease(cfroot);
+        set_err("app path too long");
+        return NULL;
+    }
+    memcpy(path_bytes, app_dir, app_dir_len + 1);
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+        NULL, path_bytes, (CFIndex)app_dir_len, 1);
+    if (!url) {
+        CFRelease(cfroot);
+        set_err("cannot create bundle URL for %s: %s", app_dir,
+                mb_cf_last_error());
+        return NULL;
+    }
+    CFBundleRef bundle = mb_cf_bundle_create_with_info(
+        NULL, url, (CFDictionaryRef)cfroot);
+    CFRelease(url);
+    CFRelease(cfroot);
+    if (!bundle) set_err("%s", mb_cf_last_error());
+    return bundle;
+}
+#endif /* MB_APP_BUNDLE_HAVE_H_PLIST */
+
+static CFBundleRef binary_bundle_create(const char *app_dir) {
+    UInt8 path_bytes[4096];
+    size_t app_dir_len = strlen(app_dir);
+    if (app_dir_len >= sizeof(path_bytes)) {
+        set_err("app path too long");
+        return NULL;
+    }
+    memcpy(path_bytes, app_dir, app_dir_len + 1);
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+        NULL, path_bytes, (CFIndex)app_dir_len, 1);
+    if (!url) {
+        set_err("cannot create bundle URL for %s: %s", app_dir,
+                mb_cf_last_error());
+        return NULL;
+    }
+    CFBundleRef bundle = CFBundleCreate(NULL, url);
+    CFRelease(url);
+    if (!bundle) set_err("%s", mb_cf_last_error());
+    return bundle;
+}
+
+static CFBundleRef bundle_create_for_app(const char *app_dir) {
+    char info_path[4200];
+    int n = snprintf(info_path, sizeof(info_path), "%s/Contents/Info.plist",
+                     app_dir);
+    if (n < 0 || (size_t)n >= sizeof(info_path)) {
+        set_err("CFBundleCreate: bundle path too long");
+        return NULL;
+    }
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+    int read_ok = 0;
+    FILE *f = fopen(info_path, "rb");
+    if (f) {
+        long sz = -1;
+        if (fseek(f, 0, SEEK_END) == 0) sz = ftell(f);
+        if (sz >= 0 && (unsigned long)sz <= MB_APP_INFO_PLIST_MAX &&
+            fseek(f, 0, SEEK_SET) == 0) {
+            size = (size_t)sz;
+            bytes = (uint8_t *)malloc(size ? size : 1);
+            if (bytes && (!size || fread(bytes, 1, size, f) == size))
+                read_ok = 1;
+            else {
+                free(bytes);
+                bytes = NULL;
+            }
+        }
+        fclose(f);
+    }
+    if (!read_ok) return binary_bundle_create(app_dir);
+    int is_binary = size >= 8 && memcmp(bytes, "bplist00", 8) == 0;
+    if (is_binary) {
+        free(bytes);
+        return binary_bundle_create(app_dir);
+    }
+#if MB_APP_BUNDLE_HAVE_H_PLIST
+    CFBundleRef bundle = xml_bundle_create(app_dir, info_path, bytes, size);
+    free(bytes);
+    return bundle;
+#else
+    free(bytes);
+    set_err("XML Info.plist requires agent H NSPropertyListSerialization");
+    return NULL;
+#endif
+}
+
 int mb_app_bundle_launch_ex(const char *app_path, int argc, char **argv,
                             char **envp, int verbose) {
     g_err[0] = '\0';
@@ -236,23 +619,9 @@ int mb_app_bundle_launch_ex(const char *app_path, int argc, char **argv,
         return MB_ERR_FORMAT;
     }
 
-    UInt8 app_path_bytes[4096];
-    size_t app_dir_len = strlen(app_dir);
-    if (app_dir_len >= sizeof(app_path_bytes)) {
-        set_err("app path too long");
-        return MB_ERR_FORMAT;
-    }
-    memcpy(app_path_bytes, app_dir, app_dir_len + 1);
-    CFURLRef url = CFURLCreateFromFileSystemRepresentation(
-        NULL, app_path_bytes, (CFIndex)app_dir_len, 1);
-    if (!url) {
-        set_err("cannot create bundle URL for %s: %s", app_dir, mb_cf_last_error());
-        return MB_ERR_FORMAT;
-    }
-    CFBundleRef bundle = CFBundleCreate(NULL, url);
-    CFRelease(url);
+    CFBundleRef bundle = bundle_create_for_app(app_dir);
     if (!bundle) {
-        set_err("%s", mb_cf_last_error());
+        if (!g_err[0]) set_err("CFBundleCreate: invalid Info.plist");
         return MB_ERR_FORMAT;
     }
 
@@ -409,6 +778,10 @@ int mb_app_bundle_launch_ex(const char *app_path, int argc, char **argv,
     mb_shims_init();
     mb_shims_set_args(g_argc, g_argv);
     mb_appkit_set_link_ctx(&ctx);
+    mb_dispatch_set_link_ctx(&ctx);
+#if MB_APP_BUNDLE_HAVE_H_PLIST
+    mb_foundation_io_set_link_ctx(&ctx);
+#endif
 
     fflush(stdout);
     fflush(stderr);
@@ -416,6 +789,10 @@ int mb_app_bundle_launch_ex(const char *app_path, int argc, char **argv,
     rc = mb_a64_run(&ctx, g_argc, g_argv, g_envp, verbose, &exit_code,
                     err, sizeof(err));
     mb_appkit_set_link_ctx(NULL);
+#if MB_APP_BUNDLE_HAVE_H_PLIST
+    mb_foundation_io_set_link_ctx(NULL);
+#endif
+    mb_dispatch_set_link_ctx(NULL);
     mb_cf_bundle_set_main(NULL);
     mb_link_ctx_free(&ctx);
     mb_macho_close(&image);

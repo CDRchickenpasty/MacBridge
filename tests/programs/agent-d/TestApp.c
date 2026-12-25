@@ -11,8 +11,50 @@
  */
 #include "../../../src/mb_appkit.h"
 #include "../../../src/mb_cf.h"
+#include "../arm64_test.h"
 
 extern const char *mb_test_message(void);
+
+static void report_bundle_field(CFBundleRef bundle, const char *label,
+                                const char *key) {
+    char buf[160];
+    CFStringRef k = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
+    CFStringRef v = k ? CFBundleGetValueForInfoDictionaryKey(bundle, k) : NULL;
+    if (k) CFRelease(k);
+    mb_puts("bundle ");
+    mb_puts(label);
+    mb_puts("=");
+    if (v && CFGetTypeID(v) == CFStringGetTypeID() &&
+        CFStringGetCString(v, buf, (CFIndex)sizeof(buf),
+                           kCFStringEncodingUTF8)) {
+        mb_puts(buf);
+    } else {
+        mb_puts("(missing)");
+    }
+    mb_puts("\n");
+}
+
+static void report_bundle(void) {
+    CFBundleRef bundle = CFBundleGetMainBundle();
+    if (!bundle) {
+        mb_puts("bundle main=(missing)\n");
+        return;
+    }
+    char buf[160];
+    CFStringRef ident = CFBundleGetIdentifier(bundle);
+    mb_puts("bundle id=");
+    if (ident && CFGetTypeID(ident) == CFStringGetTypeID() &&
+        CFStringGetCString(ident, buf, (CFIndex)sizeof(buf),
+                           kCFStringEncodingUTF8)) {
+        mb_puts(buf);
+    } else {
+        mb_puts("(missing)");
+    }
+    mb_puts("\n");
+    report_bundle_field(bundle, "name", "CFBundleName");
+    report_bundle_field(bundle, "short", "CFBundleShortVersionString");
+    report_bundle_field(bundle, "exec", "CFBundleExecutable");
+}
 
 /* Unreferenced probe: keeps an undefined reference to the Contents/Frameworks
  * dylib export so ld64.lld emits LC_LOAD_DYLIB and the loader must resolve
@@ -27,6 +69,7 @@ const char *mb_probe_support_message(void) {
 static void did_finish_launching(void *delegate, void *notification) {
     (void)delegate;
     (void)notification;
+    report_bundle();
     NSRect frame = NSMakeRect(100, 100, 480, 320);
     void *window = NSWindow_alloc_init(&frame);
     if (!window) return;

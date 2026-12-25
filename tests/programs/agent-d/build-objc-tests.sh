@@ -2,9 +2,9 @@
 # build-objc-tests.sh — build the agent-d ObjC guest dispatch tests.
 #
 # Builds the agent-d Foundation/AppKit/ObjC dispatch tests (including the
-# Wave 3 controls, menus, run-loop, drawRect, nib-stub and delegate tests)
-# as ARM64 Mach-O executables with clang -fobjc-arc against
-# src/objc_headers.  No shared file is edited.
+# Wave 3 controls, menus, run-loop, drawRect, nib-stub and delegate tests,
+# and the Wave 4 real-WM test) as ARM64 Mach-O executables with clang
+# -fobjc-arc against src/objc_headers.  No shared file is edited.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -38,7 +38,8 @@ LDFLAGS=(-arch arm64 -platform_version macos 11.0 11.0 -e _main
 for t in agent-d-foundation-dispatch agent-d-appkit-dispatch \
          agent-d-super-init agent-d-controls agent-d-menu \
          agent-d-runloop agent-d-drawrect agent-d-nib \
-         agent-d-app-with-nib agent-d-delegate-full agent-d-wm; do
+         agent-d-app-with-nib agent-d-delegate-full agent-d-wm \
+         agent-d-wm-real; do
     "$CC" "${CFLAGS[@]}" -c "$SRC/$t.m" -o "$TMP/$t.o"
     "$LD" "${LDFLAGS[@]}" -o "$OUT/$t" "$TMP/$t.o" "$TMP/stub.o" \
         "$TMP/support.o"

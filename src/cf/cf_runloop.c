@@ -366,6 +366,35 @@ void CFRunLoopRun(void) {
     (void)CFRunLoopRunInMode(kCFRunLoopDefaultMode, -1.0, 0);
 }
 
+/* --------------------------------------------------- run-loop test probes */
+
+static int g_test_source_fires;
+static CFRunLoopSourceRef g_test_source;
+
+static void rl_test_source_perform(void *info) {
+    (void)info;
+    g_test_source_fires++;
+}
+
+int mb_cf_runloop_test_source_arm(void) {
+    CFRunLoopRef rl = CFRunLoopGetCurrent();
+    if (!rl) return 0;
+    if (!g_test_source) {
+        CFRunLoopSourceContext ctx;
+        memset(&ctx, 0, sizeof(ctx));
+        ctx.info = NULL;
+        ctx.perform = rl_test_source_perform;
+        g_test_source = CFRunLoopSourceCreate(NULL, 0, &ctx);
+        if (!g_test_source) return 0;
+        CFRunLoopAddSource(rl, g_test_source, kCFRunLoopDefaultMode);
+    }
+    CFRunLoopSourceSignal(g_test_source);
+    CFRunLoopWakeUp(rl);
+    return 1;
+}
+
+int mb_cf_runloop_test_source_fires(void) { return g_test_source_fires; }
+
 int mb_cf_runloop_add_fd(CFRunLoopRef rl, int fd, short events,
                          MBRunLoopFDCallBack callback, void *info) {
     if (!rl) rl = CFRunLoopGetCurrent();

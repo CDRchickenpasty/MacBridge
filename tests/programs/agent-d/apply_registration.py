@@ -613,6 +613,266 @@ def main():
         "tests/run.sh Wave 3 agent-d ObjC block",
     )
 
+    wave4_xml_block = r"""  # ---- agent D Wave 4 XML Info.plist app-bundle tests
+  if [[ ${MB_APPKIT_TESTS:-0} == 1 ]]; then
+    if ! is_x86_64; then
+      bad "agent-d Wave 4 XML Info.plist requires an x86_64 host"
+    else
+      W4_XML_APP="$HERE/tests/programs/agent-d/TestAppXML.app"
+      W4_XML_BIN="$W4_XML_APP/Contents/MacOS/TestApp"
+      W4_XML_XVFB_PID=
+      if [[ -z ${DISPLAY:-} ]] || ! xdpyinfo >/dev/null 2>&1; then
+        if command -v Xvfb >/dev/null 2>&1; then
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >"$BUILD/xvfb-wave4-xml.log" 2>&1 &
+          W4_XML_XVFB_PID=$!
+          export DISPLAY=:99
+          for _ in $(seq 1 50); do
+            xdpyinfo >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+        fi
+      fi
+      if [[ -z ${DISPLAY:-} ]] || ! xdpyinfo >/dev/null 2>&1; then
+        bad "agent-d Wave 4 XML Info.plist: X11 display unavailable (Xvfb guard)"
+      elif [[ ! -x "$W4_XML_BIN" ]]; then
+        bad "agent-d Wave 4 XML Info.plist: TestAppXML.app missing (run build-test-app.sh)"
+      elif [[ $(head -c 5 "$W4_XML_APP/Contents/Info.plist" 2>/dev/null) != '<?xml' ]]; then
+        bad "agent-d Wave 4 XML Info.plist: fixture does not start with <?xml"
+      else
+        ok "agent-d Wave 4 XML Info.plist fixture starts with <?xml"
+        out0=$(timeout 5 env MB_APPKIT_REQUIRE_X11=1 MB_APPKIT_AUTOTERMINATE_MS=500 MB_APPKIT_TRACE=1 "$BIN" "$W4_XML_APP" 2>&1); rc0=$?
+        out1=$(timeout 5 env MB_APPKIT_REQUIRE_X11=1 MB_APPKIT_AUTOTERMINATE_MS=500 MB_APPKIT_TRACE=1 MB_JIT=1 "$BIN" "$W4_XML_APP" 2>&1); rc1=$?
+        if [[ $rc0 == 0 && $out0 == *"bundle id=dev.macbridge.testapp.xml"* && $out0 == *"bundle name=TestAppXML"* && $out0 == *"bundle short=1.1"* && $out0 == *"mb-appkit:"* && $out0 == *"Hello"* ]]; then
+          ok "AppKit TestAppXML reads XML Info.plist metadata and shows Hello (interp)"
+        else
+          bad "AppKit TestAppXML interp (rc=$rc0): $out0"
+        fi
+        if [[ $rc1 == 0 && $out0 == "$out1" ]]; then
+          ok "JIT differential TestAppXML.app == interpreter"
+        else
+          bad "JIT differential TestAppXML.app: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
+        fi
+        W4_XML_NEG="$BUILD/agent-d/bundles"
+        if python3 "$HERE/tests/programs/agent-d/gen-bundle-negatives.py" "$W4_XML_NEG" >/dev/null 2>&1; then
+          out=$(timeout 5 "$BIN" "$W4_XML_NEG/BadXML.app" 2>&1); rc=$?
+          if [[ $rc == 126 && $out == *"CFBundleCreate:"* && $out == *"Info.plist"* ]]; then
+            ok "XML Info.plist malformed XML fails with quoted error (rc=126)"
+          else
+            bad "XML Info.plist malformed XML check (rc=$rc): $out"
+          fi
+          out=$(timeout 5 "$BIN" "$W4_XML_NEG/BadRoot.app" 2>&1); rc=$?
+          if [[ $rc == 126 && $out == *"root is not a dictionary"* ]]; then
+            ok "XML Info.plist non-dictionary root rejected"
+          else
+            bad "XML Info.plist non-dictionary root check (rc=$rc): $out"
+          fi
+          out=$(timeout 5 "$BIN" "$W4_XML_NEG/MissingExec.app" 2>&1); rc=$?
+          if [[ $rc == 126 && $out == *"CFBundleExecutable"* ]]; then
+            ok "XML Info.plist missing CFBundleExecutable rejected"
+          else
+            bad "XML Info.plist missing CFBundleExecutable check (rc=$rc): $out"
+          fi
+        else
+          bad "generate XML Info.plist negative bundles"
+        fi
+      fi
+      if [[ -n $W4_XML_XVFB_PID ]]; then
+        kill "$W4_XML_XVFB_PID" 2>/dev/null || true
+        wait "$W4_XML_XVFB_PID" 2>/dev/null || true
+      fi
+    fi
+  fi
+
+"""
+    insert_once(
+        p("tests", "run.sh"),
+        "# ---- agent D Wave 4 XML Info.plist app-bundle tests",
+        run_summary_anchor,
+        wave4_xml_block,
+        "tests/run.sh Wave 4 XML Info.plist block",
+    )
+
+    wave4_wm_block = r"""  # ---- agent D Wave 4 real WM + SampleApp tests
+  if [[ ${MB_APPKIT_TESTS:-0} == 1 && ${MB_OBJC_TESTS:-1} != 0 ]]; then
+    if ! is_x86_64; then
+      bad "agent-d Wave 4 real WM/SampleApp tests require an x86_64 host"
+    elif ! command -v clang >/dev/null 2>&1 || ! command -v ld64.lld >/dev/null 2>&1; then
+      skip "agent-d Wave 4 real WM/SampleApp tests (clang/ld64.lld not installed)"
+    else
+      W4_BIN_T="$FIX/agent-d/objc/agent-d-wm-real"
+      W4_SAMPLE="$HERE/tests/programs/agent-d/SampleApp.app"
+      W4_SAMPLE_CLOSE="$HERE/tests/programs/agent-d/SampleAppClose.app"
+      if [[ ! -x "$W4_BIN_T" || ! -x "$W4_SAMPLE/Contents/MacOS/SampleApp" || ! -x "$W4_SAMPLE_CLOSE/Contents/MacOS/SampleApp" ]]; then
+        bad "agent-d Wave 4 artifacts missing (run build-objc-tests.sh and build-sample-app.sh)"
+      else
+        W4_XVFB_PID=
+        W4_OPENBOX_PID=
+        W4_BARE_XVFB_PID=
+        W4_HAVE_DISPLAY=0
+        W4_HAVE_WM=0
+        if [[ -n ${DISPLAY:-} ]] && xdpyinfo >/dev/null 2>&1; then
+          W4_HAVE_DISPLAY=1
+        fi
+        if [[ $W4_HAVE_DISPLAY == 0 ]]; then
+          if command -v Xvfb >/dev/null 2>&1; then
+            Xvfb :98 -screen 0 1024x768x24 -nolisten tcp >"$BUILD/xvfb-wave4-wm.log" 2>&1 &
+            W4_XVFB_PID=$!
+            export DISPLAY=:98
+            for _ in $(seq 1 50); do
+              xdpyinfo >/dev/null 2>&1 && break
+              sleep 0.1
+            done
+            if xdpyinfo >/dev/null 2>&1; then W4_HAVE_DISPLAY=1; fi
+          fi
+        fi
+        if [[ $W4_HAVE_DISPLAY == 1 && $(xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null) == *"window id #"* ]]; then
+          W4_HAVE_WM=1
+        fi
+        if [[ $W4_HAVE_DISPLAY == 1 && $W4_HAVE_WM == 0 ]] && command -v openbox >/dev/null 2>&1; then
+          openbox --sm-disable >"$BUILD/openbox-wave4.log" 2>&1 &
+          W4_OPENBOX_PID=$!
+          for _ in $(seq 1 50); do
+            if [[ $(xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null) == *"window id #"* ]]; then
+              W4_HAVE_WM=1
+              break
+            fi
+            sleep 0.1
+          done
+          if [[ $W4_HAVE_WM == 0 ]]; then
+            echo "agent-d Wave 4: openbox did not start; bare-Xvfb fallback"
+          fi
+        fi
+        W4_BARE_DISPLAY=""
+        if [[ $W4_HAVE_DISPLAY == 1 && $W4_HAVE_WM == 0 ]]; then
+          W4_BARE_DISPLAY="${DISPLAY:-}"
+        elif command -v Xvfb >/dev/null 2>&1; then
+          Xvfb :97 -screen 0 1024x768x24 -nolisten tcp >"$BUILD/xvfb-wave4-bare.log" 2>&1 &
+          W4_BARE_XVFB_PID=$!
+          for _ in $(seq 1 50); do
+            DISPLAY=:97 xdpyinfo >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          if DISPLAY=:97 xdpyinfo >/dev/null 2>&1; then
+            W4_BARE_DISPLAY=":97"
+          fi
+        fi
+        if [[ $W4_HAVE_DISPLAY == 1 && $W4_HAVE_WM == 1 ]]; then
+          W4_EVIDENCE="$BUILD/agent-d-wm-real-evidence.log"
+          timeout 10 env MB_APPKIT_TRACE=1 "$BIN" "$W4_BIN_T" hold >"$W4_EVIDENCE" 2>&1 &
+          W4_HOLD_PID=$!
+          W4_XWIN=""
+          for _ in $(seq 1 60); do
+            W4_CLIENTS=$(xprop -root _NET_CLIENT_LIST 2>/dev/null || true)
+            w4_ids=()
+            if [[ $W4_CLIENTS == *"# "* ]]; then
+              read -r -a w4_ids <<< "${W4_CLIENTS#*# }"
+            fi
+            for w4_id in "${w4_ids[@]}"; do
+              w4_id=${w4_id//,/}
+              [[ -n $w4_id ]] || continue
+              if [[ $(xprop -id "$w4_id" WM_NAME 2>/dev/null || true) == *WMReal* ]]; then
+                W4_XWIN="$w4_id"
+                break
+              fi
+            done
+            [[ -n $W4_XWIN ]] && break
+            sleep 0.1
+          done
+          if [[ -n $W4_XWIN ]]; then
+            echo "--- agent-d Wave 4 xprop/xwininfo evidence ---"
+            xprop -root _NET_SUPPORTING_WM_CHECK 2>&1 || true
+            xprop -id "$W4_XWIN" WM_NAME _NET_WM_NAME WM_CLASS WM_NORMAL_HINTS WM_PROTOCOLS 2>&1 || true
+            if command -v xwininfo >/dev/null 2>&1; then
+              xwininfo -id "$W4_XWIN" 2>&1 | sed -n '1,40p' || true
+              xwininfo -root -tree 2>&1 | grep -F 'WMReal' | head -n 4 || true
+            fi
+            echo "--- end agent-d Wave 4 evidence ---"
+            ok "agent-d Wave 4 real WM xprop/xwininfo evidence captured"
+          else
+            bad "agent-d Wave 4 real WM: managed WMReal window not found for xprop/xwininfo"
+          fi
+          wait "$W4_HOLD_PID"; W4_HOLD_RC=$?
+          if [[ $W4_HOLD_RC == 0 ]] && grep -q 'OK agent-d-wm-real' "$W4_EVIDENCE"; then
+            ok "agent-d-wm-real hold pass (real WM window evidence run)"
+          else
+            bad "agent-d-wm-real hold (rc=$W4_HOLD_RC): $(tail -20 "$W4_EVIDENCE")"
+          fi
+          out0=$(timeout 10 env MB_APPKIT_TRACE=1 "$BIN" "$W4_BIN_T" 2>&1); rc0=$?
+          out1=$(timeout 10 env MB_APPKIT_TRACE=1 MB_JIT=1 "$BIN" "$W4_BIN_T" 2>&1); rc1=$?
+          if [[ $rc0 == 0 && $out0 == *"OK agent-d-wm-real"* && $out0 == *"reparented=1"* && $out0 == *"resize=300x200"* && $out0 == *"close=wm-delete"* && $out0 == *"terminate source=cmd-q"* ]]; then
+            ok "agent-d-wm-real real WM reparent/hints/resize/WM_DELETE/Cmd-Q (interp)"
+          else
+            bad "agent-d-wm-real interp (rc=$rc0): $out0"
+          fi
+          if [[ $rc1 == 0 && $out0 == "$out1" ]]; then
+            ok "JIT differential agent-d-wm-real == interpreter"
+          else
+            bad "JIT differential agent-d-wm-real: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
+          fi
+        else
+          skip "agent-d Wave 4 real WM tests (openbox unavailable or WM not running; bare-Xvfb fallback)"
+        fi
+        for w4_spec in "SampleApp.app cmd-q" "SampleAppClose.app close-button"; do
+          read -r w4_app_dir w4_source <<< "$w4_spec"
+          w4_app="$HERE/tests/programs/agent-d/$w4_app_dir"
+          if [[ -n $W4_BARE_DISPLAY ]]; then
+            out0=$(timeout 10 env DISPLAY="$W4_BARE_DISPLAY" MB_APPKIT_REQUIRE_X11=1 MB_APPKIT_AUTOTERMINATE_MS=3000 MB_APPKIT_TRACE=1 "$BIN" "$w4_app" 2>&1); rc0=$?
+            out1=$(timeout 10 env DISPLAY="$W4_BARE_DISPLAY" MB_APPKIT_REQUIRE_X11=1 MB_APPKIT_AUTOTERMINATE_MS=3000 MB_APPKIT_TRACE=1 MB_JIT=1 "$BIN" "$w4_app" 2>&1); rc1=$?
+            if [[ $rc0 == 0 && $out0 == *"sample summary"* && $out0 == *"OK agent-d-sample"* && $out0 == *"terminate source=$w4_source"* && $out0 == *"mapped title=SampleMain"* && $out0 == *"mapped title=SampleOther"* && $out0 == *'title="Choose"'* && $out0 == *'click title="Click"'* && $out0 == *'Sample edit'* && $out0 == *'runModal message="Sample Alert"'* ]]; then
+              ok "SampleApp $w4_source under bare Xvfb (interp)"
+            else
+              bad "SampleApp $w4_source bare Xvfb interp (rc=$rc0): $out0"
+            fi
+            if [[ $rc1 == 0 && $out0 == "$out1" ]]; then
+              ok "JIT differential SampleApp $w4_source bare Xvfb == interpreter"
+            else
+              bad "JIT differential SampleApp $w4_source bare Xvfb: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
+            fi
+          else
+            bad "SampleApp $w4_source bare Xvfb: no bare X11 display"
+          fi
+          if [[ $W4_HAVE_DISPLAY == 1 && $W4_HAVE_WM == 1 ]]; then
+            out0=$(timeout 10 env MB_APPKIT_REQUIRE_X11=1 MB_APPKIT_AUTOTERMINATE_MS=3000 MB_APPKIT_TRACE=1 "$BIN" "$w4_app" 2>&1); rc0=$?
+            out1=$(timeout 10 env MB_APPKIT_REQUIRE_X11=1 MB_APPKIT_AUTOTERMINATE_MS=3000 MB_APPKIT_TRACE=1 MB_JIT=1 "$BIN" "$w4_app" 2>&1); rc1=$?
+            if [[ $rc0 == 0 && $out0 == *"sample summary"* && $out0 == *"OK agent-d-sample"* && $out0 == *"terminate source=$w4_source"* && $out0 == *"mapped title=SampleMain"* && $out0 == *"mapped title=SampleOther"* && $out0 == *'title="Choose"'* && $out0 == *'click title="Click"'* && $out0 == *'Sample edit'* && $out0 == *'runModal message="Sample Alert"'* ]]; then
+              ok "SampleApp $w4_source under real WM (interp)"
+            else
+              bad "SampleApp $w4_source real WM interp (rc=$rc0): $out0"
+            fi
+            if [[ $rc1 == 0 && $out0 == "$out1" ]]; then
+              ok "JIT differential SampleApp $w4_source real WM == interpreter"
+            else
+              bad "JIT differential SampleApp $w4_source real WM: interp(rc=$rc0,out=$out0) jit(rc=$rc1,out=$out1)"
+            fi
+          else
+            skip "SampleApp $w4_source under real WM (openbox unavailable; bare-Xvfb covered above)"
+          fi
+        done
+        if [[ -n $W4_OPENBOX_PID ]]; then
+          kill "$W4_OPENBOX_PID" 2>/dev/null || true
+          wait "$W4_OPENBOX_PID" 2>/dev/null || true
+        fi
+        if [[ -n $W4_XVFB_PID ]]; then
+          kill "$W4_XVFB_PID" 2>/dev/null || true
+          wait "$W4_XVFB_PID" 2>/dev/null || true
+        fi
+        if [[ -n $W4_BARE_XVFB_PID ]]; then
+          kill "$W4_BARE_XVFB_PID" 2>/dev/null || true
+          wait "$W4_BARE_XVFB_PID" 2>/dev/null || true
+        fi
+      fi
+    fi
+  fi
+
+"""
+    insert_once(
+        p("tests", "run.sh"),
+        "# ---- agent D Wave 4 real WM + SampleApp tests",
+        run_summary_anchor,
+        wave4_wm_block,
+        "tests/run.sh Wave 4 real WM + SampleApp block",
+    )
+
     # 3. tests/programs.manifest: one deterministic O2 entry.
     ensure_manifest(
         p("tests", "programs.manifest"),
@@ -714,7 +974,7 @@ def main():
     )
     def fix_clang_packages(line):
         body = line.rstrip("\n")
-        for tok in ("libx11-dev", "xvfb", "x11-utils", "python3"):
+        for tok in ("libx11-dev", "xvfb", "x11-utils", "python3", "openbox"):
             if tok not in body:
                 body += " " + tok
         return body + "\n"
@@ -722,7 +982,7 @@ def main():
         ci,
         lambda l: l.startswith("          sudo apt-get install -y clang lld llvm"),
         fix_clang_packages,
-        "ci.yml clang-arm64 X11/Xvfb/python3 packages",
+        "ci.yml clang-arm64 X11/Xvfb/python3/openbox packages",
     )
     ci_steps = """      - name: Build AppKit TestApp.app bundle
         run: bash tests/programs/agent-d/build-test-app.sh
@@ -744,6 +1004,37 @@ def main():
         ci_steps + "      - name: Build loader and run compiled ARM64 tests\n",
         "ci.yml TestApp/Xvfb steps",
     )
+    openbox_anchor = (
+        "          xdpyinfo -display :99 >/dev/null || "
+        "{ echo \"error: Xvfb :99 unavailable\"; cat xvfb.log; exit 1; }\n"
+    )
+    openbox_block = (
+        "          if command -v openbox >/dev/null 2>&1; then\n"
+        "            DISPLAY=:99 openbox --sm-disable >openbox.log 2>&1 &\n"
+        "            echo $! > openbox.pid\n"
+        "            for i in $(seq 1 50); do\n"
+        "              xprop -display :99 -root _NET_SUPPORTING_WM_CHECK "
+        "2>/dev/null | grep -q 'window id #' && break\n"
+        "              sleep 0.1\n"
+        "            done\n"
+        "            if xprop -display :99 -root _NET_SUPPORTING_WM_CHECK "
+        "2>/dev/null | grep -q 'window id #'; then\n"
+        "              echo \"openbox WM running on :99\"\n"
+        "            else\n"
+        "              echo \"warning: openbox failed to start; continuing with "
+        "bare Xvfb (real-WM tests report explicit fallback)\"\n"
+        "            fi\n"
+        "          else\n"
+        "            echo \"warning: openbox not installed; continuing with "
+        "bare Xvfb (real-WM tests report explicit fallback)\"\n"
+        "          fi\n"
+    )
+    replace_once(
+        ci,
+        openbox_anchor,
+        openbox_anchor + openbox_block,
+        "ci.yml openbox WM start",
+    )
     replace_once(
         ci,
         "            disasm.log\n",
@@ -751,11 +1042,19 @@ def main():
         "            xvfb.log\n",
         "ci.yml failure log xvfb.log",
     )
+    replace_once(
+        ci,
+        "            xvfb.log\n",
+        "            xvfb.log\n"
+        "            openbox.log\n",
+        "ci.yml failure log openbox.log",
+    )
     def add_shellcheck(line):
         body = line.rstrip("\n")
         for extra in ("tests/programs/agent-d/build-test-app.sh",
                       "tests/programs/agent-d/build-objc-app.sh",
-                      "tests/programs/agent-d/build-objc-tests.sh"):
+                      "tests/programs/agent-d/build-objc-tests.sh",
+                      "tests/programs/agent-d/build-sample-app.sh"):
             if extra not in body:
                 body += " " + extra
         return body + "\n"
@@ -769,7 +1068,8 @@ def main():
         body = line
         for extra in ("tests/programs/agent-d/build-test-app.sh",
                       "tests/programs/agent-d/build-objc-app.sh",
-                      "tests/programs/agent-d/build-objc-tests.sh"):
+                      "tests/programs/agent-d/build-objc-tests.sh",
+                      "tests/programs/agent-d/build-sample-app.sh"):
             if extra not in body:
                 body = body.replace("; do", " " + extra + "; do", 1)
         return body
@@ -778,6 +1078,18 @@ def main():
         lambda l: l.startswith("        run: for f in "),
         add_shell_syntax,
         "ci.yml Shell syntax list",
+    )
+    def add_python_syntax(line):
+        body = line.rstrip("\n")
+        extra = "tests/programs/agent-d/gen-bundle-negatives.py"
+        if extra not in body:
+            body += " " + extra
+        return body + "\n"
+    edit_line_merge(
+        ci,
+        lambda l: l.startswith("        run: python3 -m py_compile "),
+        add_python_syntax,
+        "ci.yml Python syntax list",
     )
     replace_once(
         ci,
@@ -789,15 +1101,80 @@ def main():
         "      - name: Build AppKit TestApp.app bundle\n",
         "ci.yml ObjCApp/ObjC test build step",
     )
+    objc_step_old = (
+        "      - name: Build ObjCApp.app and agent-d ObjC tests\n"
+        "        run: |\n"
+        "          bash tests/programs/agent-d/build-objc-app.sh\n"
+        "          bash tests/programs/agent-d/build-objc-tests.sh\n"
+    )
+    objc_step_new = (
+        "      - name: Build ObjCApp.app and agent-d ObjC tests\n"
+        "        run: |\n"
+        "          bash tests/programs/agent-d/build-objc-app.sh\n"
+        "          bash tests/programs/agent-d/build-objc-tests.sh\n"
+        "          bash tests/programs/agent-d/build-sample-app.sh\n"
+    )
+    replace_once(
+        ci,
+        objc_step_old,
+        objc_step_new,
+        "ci.yml SampleApp build step",
+    )
+    def replace_optional(path, old, new, label):
+        text = read_text(path)
+        if new in text:
+            print(f"ok {path}: {label} (already applied)")
+            return
+        count = text.count(old)
+        if count == 0:
+            print(f"ok {path}: {label} (anchor absent)")
+            return
+        if count != 1:
+            raise SystemExit(
+                f"{path}: optional anchor for {label} found {count} times"
+            )
+        write_text(path, text.replace(old, new, 1))
+        print(f"{'would patch' if CHECK else 'patched'} {path}: {label}")
+    replace_optional(
+        ci,
+        "          bash tests/programs/agent-d/build-test-app.sh\n",
+        "          bash tests/programs/agent-d/build-test-app.sh\n"
+        "          bash tests/programs/agent-d/build-sample-app.sh\n",
+        "ci.yml fresh-tree SampleApp build",
+    )
     ci_text = read_text(ci)
     if ("-eq 115\n" in ci_text or "-ge 109\n" in ci_text or
-            "-eq 107\n" in ci_text):
+            "-eq 107\n" in ci_text or "-eq 159\n" in ci_text or
+            "-eq 165\n" in ci_text):
         print(f"ok {ci}: ci.yml clang-arm64 JIT differential count "
               "(coordinator gate)")
     else:
         raise SystemExit(
             f"{ci}: ci.yml clang-arm64 JIT differential gate anchor missing"
         )
+    if "-eq 159\n" in ci_text:
+        write_text(ci, ci_text.replace("-eq 159\n", "-eq 165\n"))
+        print(f"patched {ci}: Wave 4 JIT differential count 159 -> 165")
+    else:
+        print(f"ok {ci}: Wave 4 JIT differential count (already applied)")
+    replace_optional(
+        ci,
+        "complete = ($2 >= 421 &&",
+        "complete = ($2 >= 439 &&",
+        "ci.yml clang-arm64 Passed gate 439",
+    )
+    replace_optional(
+        ci,
+        "complete = ($2 == 421 &&",
+        "complete = ($2 == 439 &&",
+        "ci.yml fresh-tree Passed gate 439",
+    )
+    replace_optional(
+        ci,
+        "      - name: Wave 3 registrations on pinned base 054dec2 (folded 421/159)\n",
+        "      - name: Wave 4 registrations on pinned base 054dec2 (folded 439/165)\n",
+        "ci.yml fresh-tree step name",
+    )
 
     # 7. Package-build workflows need libX11 because the Makefile links -lX11.
     for wf in ("build.yml", "release.yml"):
@@ -934,7 +1311,7 @@ def main():
         "| CFString / CFArray / CFDictionary / CFNumber / CFBoolean | implemented | CFBasic opaque handles; CFType callbacks retain/release/compare |\n"
         "| CFData / CFURL / CFDate | implemented | binary plist support objects; URL from filesystem path |\n"
         "| CFRunLoop | implemented | single-threaded main loop; sources, timers, self-pipe, X11/fd polling |\n"
-        "| CFBundle + bplist00 | implemented | binary Info.plist only; CFBundleExecutable/identifier; XML plist returns NULL with error |\n"
+        "| CFBundle + bplist00/XML | implemented | D CFBinaryPList bplist00 fallback; XML Info.plist via .app loader + H NSPropertyListSerialization; CFBundleExecutable/identifier/name/short version |\n"
         "| CFBinaryPListCreate | implemented | returns CFTypeRef decoded root; truncated/XML/null rejected with error |\n"
         "| CFString/CFArray/CFRunLoop host shims | implemented | mb_cf_shim_lookup/mb_cf_shim_call wired by registration script |\n"
         "| Allocator/locales/formatters/mutable CF types/streams/XML plist | missing | deferred; not claimed |\n"
@@ -946,11 +1323,23 @@ def main():
         "| NSApplication / NSResponder / NSWindow / NSView / NSTextField | implemented | C-shim path; X11 under Xvfb; Cmd-Q, close button and timer terminate |\n"
         "| NSEvent / responder chain | implemented | key/flag/mouse events from X11; no text input/IME |\n"
         "| C-shim delegate + ObjC bridge hook | implemented | delegate guest re-entry via mb_a64_run; ObjC bridge post-merge |\n"
-        "| .app loader (binary Info.plist, Contents/Frameworks) | implemented | Contents/MacOS/<exec>; mb_dyld_dlopen when mb_dyld.h present; marked fallback; exit status propagated |\n"
+        "| .app loader (binary/XML Info.plist, Contents/Frameworks) | implemented | Contents/MacOS/<exec>; H XML parse + D bplist00 fallback; mb_dyld_dlopen when mb_dyld.h present; marked fallback; exit status propagated |\n"
         "| Window rendering | implemented | X11 pixels + built-in 5x7 ASCII bitmap font; no CoreGraphics/Quartz/CA/Metal |\n"
         "| NSMenu/NSButton/NSTextView/nib/Auto Layout/native menu bar | missing | deferred; not claimed |\n"
         "\n",
         "COMPATIBILITY.md agent D tables",
+    )
+    replace_once(
+        p("COMPATIBILITY.md"),
+        "| CFBundle + bplist00 | implemented | binary Info.plist only; CFBundleExecutable/identifier; XML plist returns NULL with error |\n",
+        "| CFBundle + bplist00/XML | implemented | D CFBinaryPList bplist00 fallback; XML Info.plist via .app loader + H NSPropertyListSerialization; CFBundleExecutable/identifier/name/short version |\n",
+        "COMPATIBILITY.md CFBundle row XML update",
+    )
+    replace_once(
+        p("COMPATIBILITY.md"),
+        "| .app loader (binary Info.plist, Contents/Frameworks) | implemented | Contents/MacOS/<exec>; mb_dyld_dlopen when mb_dyld.h present; marked fallback; exit status propagated |\n",
+        "| .app loader (binary/XML Info.plist, Contents/Frameworks) | implemented | Contents/MacOS/<exec>; H XML parse + D bplist00 fallback; mb_dyld_dlopen when mb_dyld.h present; marked fallback; exit status propagated |\n",
+        "COMPATIBILITY.md .app loader row XML update",
     )
     compat_objc_block = (
         "## Objective-C Cocoa classes and ObjCApp (agent D)\n"
@@ -1110,6 +1499,116 @@ def main():
         "## 0.3.5 (in development)\n",
         changelog_wave3_block,
         "CHANGELOG.md Wave 3 agent D entry",
+    )
+
+    # 8c. Wave 4 docs blocks (marker-checked; no duplicate on reruns).
+    arch_wave4_block = (
+        "## Wave 4 XML Info.plist, openbox real-WM CI and SampleApp (agent D)\n"
+        "\n"
+        "`src/app_bundle.c` reads `Contents/Info.plist`, keeps\n"
+        "`CFBundleCreate`/`CFBinaryPListCreate` for `bplist00` unchanged, and\n"
+        "parses XML through agent H's public `NSPropertyListSerialization` API\n"
+        "(`mb_h_io_plist_parse_bytes`, guarded by\n"
+        "`__has_include(\"mb_foundation_io.h\")`, `mb_foundation_io_init()`\n"
+        "before the parse and an explicit error when H is absent).  The H\n"
+        "Foundation tree is converted recursively (string, number bool/int/\n"
+        "real, data, date, array, dictionary; NSNull and unsupported objects\n"
+        "fail with a quoted `Info.plist` error) to a D CFDictionary and turned\n"
+        "into the same CFBundle object through `mb_cf_bundle_create_with_info`.\n"
+        "The app loader shares the dispatch and H link contexts with the guest\n"
+        "so SampleApp timer/dispatch callbacks re-enter the ARM64 engine.\n"
+        "CI installs `openbox` and starts `openbox --sm-disable` after Xvfb on\n"
+        "`:99` (an explicit warning and bare-Xvfb fallback if it cannot start).\n"
+        "Wave 4 tests run `agent-d-wm-real` under the WM (reparenting,\n"
+        "WM_NAME/_NET_WM_NAME/WM_CLASS/WM_NORMAL_HINTS/WM_PROTOCOLS,\n"
+        "ConfigureNotify resize 300x200, WM_DELETE_WINDOW close of a non-last\n"
+        "window and Cmd-Q keycode 12 with Mod4/Mod1), capture xprop/xwininfo\n"
+        "evidence from the managed window, and run SampleApp bare-Xvfb tests on\n"
+        "a separate display.  `SampleApp.app`/`SampleAppClose.app` (two\n"
+        "windows, in-app NSMenu action dispatch, NSButton target/action,\n"
+        "editable NSTextField delegate, NSAlert, NSTimer, dispatch main-queue\n"
+        "block, CFRunLoop source probe, resize redraw, Cmd-Q and close-button\n"
+        "termination) are validated in interpreter and JIT on both displays and\n"
+        "print deterministic summary/OK output.  `mb_appkit_runloop_pump`\n"
+        "drains E's main queue around one CFRunLoop turn and owns the X11 fd,\n"
+        "timers and sources on the single main thread; no worker thread is\n"
+        "created.  Tests and fixtures live under `tests/programs/agent-d/`; see\n"
+        "`tests/programs/agent-d/WAVE4_APPKIT_DESIGN.md`.\n"
+        "\n"
+    )
+    insert_once(
+        p("ARCHITECTURE.md"),
+        "## Wave 4 XML Info.plist, openbox real-WM CI and SampleApp (agent D)",
+        "## Design rules\n",
+        arch_wave4_block,
+        "ARCHITECTURE.md Wave 4 agent D section",
+    )
+    compat_wave4_block = (
+        "## Wave 4 app-bundle XML Info.plist, real window manager and SampleApp (agent D)\n"
+        "\n"
+        "| Feature | Status | Notes |\n"
+        "|---|---|---|\n"
+        "| XML Info.plist in `.app` bundles | implemented | H public NSPropertyListSerialization parse (`__has_include` guarded, explicit error without H) + D bplist00 fallback; CFBundleIdentifier/Name/ShortVersionString reads; malformed XML/non-dict/missing-executable errors |\n"
+        "| Real WM CI (openbox) | implemented | `openbox --sm-disable` after Xvfb :99 in CI; `agent-d-wm-real` checks reparent/hints/resize/ConfigureNotify/WM_DELETE/Cmd-Q and xprop/xwininfo evidence; explicit skip + bare-Xvfb fallback when openbox is unavailable |\n"
+        "| SampleApp.app / SampleAppClose.app | implemented | two windows, NSMenu action dispatch (`NSMenu_performActionForItemAtIndex`), NSButton target/action, editable NSTextField delegate, NSAlert, NSTimer, dispatch main-queue block, CFRunLoop source probe, resize redraw, Cmd-Q/close-button termination; interp/JIT deterministic trace |\n"
+        "| Run-loop pump composition | implemented | `mb_appkit_runloop_pump` drains E main queue + one CFRunLoop turn (H NSTimer timer, host CFRunLoop source probe, X11 fd/WM events) on the main thread; no worker thread |\n"
+        "| Cross-context app callbacks | implemented | app loader shares E dispatch and H Foundation I/O link contexts with the guest; SampleApp timer/dispatch guest callbacks run through the ARM64 engine |\n"
+        "\n"
+    )
+    append_once(
+        p("COMPATIBILITY.md"),
+        "## Wave 4 app-bundle XML Info.plist, real window manager and SampleApp (agent D)",
+        compat_wave4_block,
+        "COMPATIBILITY.md Wave 4 agent D table",
+    )
+    changelog_wave4_block = (
+        "- appkit-wave4 (agent D): XML Info.plist in `.app` bundles via agent\n"
+        "  H's public NSPropertyListSerialization API (`mb_h_io_plist_parse_bytes`,\n"
+        "  `__has_include` guard, `mb_foundation_io_init()`, explicit error without\n"
+        "  H) with the D CFBinaryPList bplist00 fallback and\n"
+        "  `mb_cf_bundle_create_with_info`; CFBundleIdentifier/Name/\n"
+        "  ShortVersionString reads and malformed/non-dict/missing-executable\n"
+        "  errors; openbox real-WM CI (`openbox --sm-disable` after Xvfb,\n"
+        "  explicit bare-Xvfb fallback) with `agent-d-wm-real` (reparent/hints/\n"
+        "  ConfigureNotify resize/WM_DELETE/Cmd-Q/xprop+xwininfo evidence);\n"
+        "  `SampleApp.app`/`SampleAppClose.app` (two windows, in-app NSMenu\n"
+        "  action dispatch, NSButton target/action, editable NSTextField\n"
+        "  delegate, NSAlert, NSTimer, dispatch main-queue block, CFRunLoop\n"
+        "  source probe, resize redraw, Cmd-Q and close-button termination,\n"
+        "  interp+JIT under openbox and bare Xvfb) and shared dispatch/H link\n"
+        "  contexts in the .app loader; run-loop pump composition verified\n"
+        "  without worker threads.  Details:\n"
+        "  `tests/programs/agent-d/WAVE4_APPKIT_DESIGN.md`.\n"
+        "\n"
+    )
+    insert_once(
+        p("CHANGELOG.md"),
+        "- appkit-wave4 (agent D):",
+        "## 0.3.5 (in development)\n",
+        changelog_wave4_block,
+        "CHANGELOG.md Wave 4 agent D entry",
+    )
+    roadmap_wave4_block = (
+        "## Wave 4 XML Info.plist, openbox real-WM CI and SampleApp (agent D)\n"
+        "\n"
+        "`tests/programs/agent-d/TestAppXML.app` exercises XML Info.plist\n"
+        "bundle loading and metadata reads alongside the binary TestApp.app\n"
+        "fallback.  CI installs and starts openbox under Xvfb; the Wave 4 test\n"
+        "block verifies real WM reparenting/hints/resize/close/Cmd-Q with\n"
+        "xprop/xwininfo evidence and keeps bare-Xvfb coverage.  SampleApp.app\n"
+        "and SampleAppClose.app compose two windows, menu action dispatch,\n"
+        "button/field/alert callbacks, NSTimer, dispatch main-queue and\n"
+        "CFRunLoop source work on the single main-thread run-loop pump, with\n"
+        "deterministic interpreter/JIT output.  Scope and gaps:\n"
+        "`tests/programs/agent-d/WAVE4_APPKIT_DESIGN.md`.\n"
+        "\n"
+    )
+    insert_once(
+        p("ROADMAP.md"),
+        "## Wave 4 XML Info.plist, openbox real-WM CI and SampleApp (agent D)",
+        "## Next work items\n",
+        roadmap_wave4_block,
+        "ROADMAP.md Wave 4 agent D section",
     )
 
     # No darwin_syscall.c edit: no g_sysmap keys added by agent D (disjoint

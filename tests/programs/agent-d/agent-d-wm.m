@@ -9,6 +9,7 @@
  * window by WM_CLASS/WM_NAME inside the WM frame; resize/decoration checks
  * are attributed when a WM is present. */
 
+extern int mb_x11_test_wm_present(void);
 extern int mb_x11_test_find_window(const char *title, unsigned long *xwin_out,
                                    int *reparented_out);
 extern int mb_x11_test_window_name(unsigned long xwin, char *buf,
@@ -154,7 +155,7 @@ static NSWindow *g_w1;
         return;
     }
     g_xwin = xwin;
-    g_wm_present = reparented;
+    g_wm_present = reparented || mb_x11_test_wm_present();
     g_hints_ok = check_hints(xwin);
     g_setup_ok = 1;
 
@@ -197,7 +198,7 @@ static NSWindow *g_w1;
     }
     if (ok) {
         if (g_wm_present)
-            mb_puts("OK agent-d-wm (real WM: client reparented, hints checked)\n");
+            mb_puts("OK agent-d-wm (real WM: hints checked)\n");
         else
             mb_puts("OK agent-d-wm (Xvfb: hints checked, no WM decorations)\n");
     } else {

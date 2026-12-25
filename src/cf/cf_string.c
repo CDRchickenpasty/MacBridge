@@ -887,6 +887,8 @@ static const cf_shim_entry_t g_cf_shims[] = {
     CF_F(CFRunLoopTimerIsValid), CF_F(CFAbsoluteTimeGetCurrent),
     CF_D(kCFRunLoopDefaultMode), CF_D(kCFRunLoopCommonModes),
     CF_F(mb_cf_runloop_add_fd), CF_F(mb_cf_runloop_remove_fd),
+    CF_F(mb_cf_runloop_test_source_arm),
+    CF_F(mb_cf_runloop_test_source_fires),
     CF_F(mb_cf_last_error)
 };
 

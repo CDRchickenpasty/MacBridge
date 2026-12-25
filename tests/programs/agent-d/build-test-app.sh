@@ -3,8 +3,9 @@
 #
 # Produces:
 #   TestApp.app/Contents/Info.plist                    (binary bplist00)
-#   TestApp.app/Contents/MacOS/TestApp                 (ARM64 MH_EXECUTE)
-#   TestApp.app/Contents/Frameworks/libTestSupport.dylib (ARM64 MH_DYLIB)
+#   TestAppXML.app/Contents/Info.plist                 (XML plist)
+#   TestApp.app + TestAppXML.app Contents/MacOS/TestApp (ARM64 MH_EXECUTE)
+#   Contents/Frameworks/libTestSupport.dylib            (ARM64 MH_DYLIB)
 #
 # The main executable imports the AppKit/CoreFoundation host shims through
 # -undefined dynamic_lookup (they are resolved by the loader's shim table) and
@@ -23,7 +24,7 @@ if ! command -v "$CC" >/dev/null 2>&1 || ! command -v "$LD" >/dev/null 2>&1; the
     exit 0
 fi
 if ! command -v python3 >/dev/null 2>&1; then
-    echo "error: python3 is required to write the binary Info.plist" >&2
+    echo "error: python3 is required to write the Info.plist fixtures" >&2
     exit 1
 fi
 
@@ -64,4 +65,31 @@ with open(sys.argv[1], "wb") as f:
     plistlib.dump(info, f, fmt=plistlib.FMT_BINARY)
 PY
 
+APP_XML="$SRC/TestAppXML.app"
+rm -rf "$APP_XML"
+mkdir -p "$APP_XML/Contents/MacOS" "$APP_XML/Contents/Frameworks"
+cp "$APP/Contents/MacOS/TestApp" "$APP_XML/Contents/MacOS/TestApp"
+cp "$APP/Contents/Frameworks/libTestSupport.dylib" \
+   "$APP_XML/Contents/Frameworks/libTestSupport.dylib"
+chmod +x "$APP_XML/Contents/MacOS/TestApp"
+
+python3 - "$APP_XML/Contents/Info.plist" <<'PY'
+import plistlib
+import sys
+
+info = {
+    "CFBundleExecutable": "TestApp",
+    "CFBundleIdentifier": "dev.macbridge.testapp.xml",
+    "CFBundleName": "TestAppXML",
+    "CFBundlePackageType": "APPL",
+    "CFBundleShortVersionString": "1.1",
+    "CFBundleVersion": "2",
+    "LSMinimumSystemVersion": "11.0",
+    "CFBundleSupportedPlatforms": ["MacOSX"],
+}
+with open(sys.argv[1], "wb") as f:
+    plistlib.dump(info, f, fmt=plistlib.FMT_XML)
+PY
+
 echo "built $APP"
+echo "built $APP_XML"

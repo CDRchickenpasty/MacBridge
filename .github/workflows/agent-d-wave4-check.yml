@@ -1,0 +1,115 @@
+name: Agent D Wave 4 validation (temporary)
+
+on:
+  push:
+    branches: [feat/agent-d-wave4-appkit]
+  workflow_dispatch:
+
+jobs:
+  wave4-check:
+    name: Wave 4 raw + registered checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Install build and test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang lld llvm libx11-dev xvfb x11-utils python3 openbox shellcheck
+          ls /usr/bin/llvm-mc* >/dev/null
+      - name: Build raw branch artifacts
+        run: |
+          set -euo pipefail
+          bash tests/programs/agent-d/build-objc-app.sh
+          bash tests/programs/agent-d/build-objc-tests.sh
+          bash tests/programs/agent-d/build-test-app.sh
+          bash tests/programs/agent-d/build-sample-app.sh
+          make -j4
+      - name: Start Xvfb and openbox on :99
+        run: |
+          set -euo pipefail
+          Xvfb :99 -screen 0 1024x768x24 -nolisten tcp >xvfb.log 2>&1 &
+          echo $! > xvfb.pid
+          export DISPLAY=:99
+          for i in $(seq 1 50); do
+            xdpyinfo -display :99 >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+          xdpyinfo -display :99 >/dev/null
+          if command -v openbox >/dev/null 2>&1; then
+            DISPLAY=:99 openbox --sm-disable >openbox.log 2>&1 &
+            echo $! > openbox.pid
+            for i in $(seq 1 50); do
+              xprop -display :99 -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id #' && break
+              sleep 0.1
+            done
+            xprop -display :99 -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id #'
+            echo "openbox WM running on :99"
+          fi
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          echo "MB_APPKIT_TESTS=1" >> "$GITHUB_ENV"
+      - name: Run raw branch tests (expect >=421 / 159)
+        run: |
+          set -o pipefail
+          bash tests/run.sh 2>&1 | tee raw.log
+          awk '/^Passed:/ { complete = ($2 >= 421 && $4 == 0 && $6 == 0) } END { exit !complete }' raw.log
+          test "$(grep -c 'PASS.*JIT differential' raw.log)" -eq 159
+      - name: Lint D scripts
+        run: |
+          set -euo pipefail
+          shellcheck -x tests/run.sh tests/programs/agent-d/build-test-app.sh tests/programs/agent-d/build-objc-app.sh tests/programs/agent-d/build-objc-tests.sh tests/programs/agent-d/build-sample-app.sh
+          python3 -m py_compile tests/programs/agent-d/apply_registration.py tests/programs/agent-d/gen-bundle-negatives.py tests/programs/agent-d/gen_nib_fixture.py
+      - name: Registration apply/idempotency + tests on main 4bae21b scratch
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/mb-reg && mkdir -p /tmp/mb-reg
+          git archive 4bae21b | tar -x -C /tmp/mb-reg
+          git diff --diff-filter=ACMR --name-only 4bae21b HEAD | while read -r f; do
+            mkdir -p "/tmp/mb-reg/$(dirname "$f")"
+            cp "$f" "/tmp/mb-reg/$f"
+          done
+          cd /tmp/mb-reg
+          python3 tests/programs/agent-d/apply_registration.py --check . > /tmp/reg-check0.log
+          python3 tests/programs/agent-d/apply_registration.py . > /tmp/reg-apply1.log
+          python3 tests/programs/agent-d/apply_registration.py --check . > /tmp/reg-check1.log
+          if grep -q 'would patch' /tmp/reg-check1.log; then
+            cat /tmp/reg-check1.log
+            exit 1
+          fi
+          python3 tests/programs/agent-d/apply_registration.py . > /tmp/reg-apply2.log
+          if grep -q '^patched ' /tmp/reg-apply2.log; then
+            cat /tmp/reg-apply2.log
+            exit 1
+          fi
+          echo "--- initial check ---"
+          cat /tmp/reg-check0.log
+          echo "--- apply 1 ---"
+          cat /tmp/reg-apply1.log
+          echo "--- post check ---"
+          cat /tmp/reg-check1.log
+          bash tests/programs/agent-d/build-objc-app.sh
+          bash tests/programs/agent-d/build-objc-tests.sh
+          bash tests/programs/agent-d/build-test-app.sh
+          bash tests/programs/agent-d/build-sample-app.sh
+          make -j4
+          bash tests/run.sh > /tmp/registered-tests.log 2>&1 || true
+          tail -n 60 /tmp/registered-tests.log
+          awk '/^Passed:/ { complete = ($2 == 439 && $4 == 0 && $6 == 0) } END { exit !complete }' /tmp/registered-tests.log
+          test "$(grep -c 'PASS.*JIT differential' /tmp/registered-tests.log)" -eq 165
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wave4-failure-logs
+          path: |
+            raw.log
+            xvfb.log
+            openbox.log
+            /tmp/registered-tests.log
+            /tmp/reg-check0.log
+            /tmp/reg-apply1.log
+            /tmp/reg-check1.log
+            /tmp/reg-apply2.log
+          if-no-files-found: ignore
+          retention-days: 7

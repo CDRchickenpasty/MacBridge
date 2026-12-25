@@ -21,6 +21,7 @@
 
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/Xatom.h>
 #include <X11/keysym.h>
 #include <X11/XKBlib.h>
 
@@ -446,6 +447,39 @@ static int test_find_client(Display *dpy, Window win, int depth,
     }
     if (kids) XFree(kids);
     return found;
+}
+
+int mb_x11_test_wm_present(void) {
+    if (!g_open || !g_dpy) return 0;
+    Atom net = XInternAtom(g_dpy, "_NET_SUPPORTING_WM_CHECK", False);
+    if (net == None) return 0;
+    Atom actual = None;
+    int format = 0;
+    unsigned long n = 0, after = 0;
+    unsigned char *data = NULL;
+    int ok = 0;
+    Window root = DefaultRootWindow(g_dpy);
+    if (XGetWindowProperty(g_dpy, root, net, 0, 1, False, XA_WINDOW,
+                           &actual, &format, &n, &after,
+                           &data) == Success && data) {
+        if (format == 32 && n >= 1) {
+            Window wm = *(Window *)data;
+            if (wm != 0) {
+                Atom actual2 = None;
+                int f2 = 0;
+                unsigned long n2 = 0, a2 = 0;
+                unsigned char *d2 = NULL;
+                if (XGetWindowProperty(g_dpy, wm, net, 0, 1, False, XA_WINDOW,
+                                       &actual2, &f2, &n2, &a2,
+                                       &d2) == Success && d2) {
+                    ok = (f2 == 32 && n2 >= 1 && *(Window *)d2 == wm);
+                    XFree(d2);
+                }
+            }
+        }
+        XFree(data);
+    }
+    return ok;
 }
 
 int mb_x11_test_find_window(const char *title, unsigned long *xwin_out,

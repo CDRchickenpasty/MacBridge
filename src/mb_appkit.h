@@ -497,6 +497,11 @@ void *NSMenuItem_submenu(void *item);
 void  NSMenuItem_setEnabled(void *item, int enabled);
 int   NSMenuItem_isEnabled(void *item);
 
+/* NSMenu action dispatch (Wave 4): send the item's action to its target
+ * through the ObjC bridge (disabled items and missing targets/actions are
+ * traced and skipped). */
+void  NSMenu_performActionForItemAtIndex(void *menu, long index);
+
 /* Nib loading (DD3.1 a; consumes agent H's NSKeyedUnarchiver when merged).
  * mb_appkit_nib_available() returns 0 on main 054dec2 (H's class is not in
  * main yet), and mb_nib_load_* return NULL + mb_appkit_last_error() until H
