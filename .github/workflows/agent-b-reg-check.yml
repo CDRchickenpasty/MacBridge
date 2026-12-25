@@ -1,0 +1,52 @@
+name: Agent B registration check
+
+on:
+  push:
+    branches:
+      - scratch/agent-b-reg-check
+
+permissions:
+  contents: read
+
+jobs:
+  reg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Check registration idempotence on main 4bae21b
+        run: |
+          set -euo pipefail
+          base=4bae21b
+          git fetch --no-tags --depth=1 origin "$base"
+          head=$(git rev-parse origin/feat/agent-b-wave4-apple-fixture)
+          echo "head=$head"
+          rm -rf /tmp/mb-main && mkdir -p /tmp/mb-main
+          git archive "$base" | tar -x -C /tmp/mb-main
+          for a in a b c d f h; do
+            rm -rf "/tmp/mb-main/tests/programs/agent-$a"
+            git archive "$head" "tests/programs/agent-$a" | tar -x -C /tmp/mb-main
+          done
+          cd /tmp/mb-main
+          for a in a c b d f h; do
+            script="tests/programs/agent-$a/apply_registration.py"
+            echo "=== agent $a --check before ==="
+            python3 "$script" --check . | tee /tmp/before.log
+            echo "=== agent $a apply ==="
+            python3 "$script" . | tee /tmp/apply.log
+            echo "=== agent $a --check after ==="
+            python3 "$script" --check . > /tmp/after.log
+            cat /tmp/after.log
+            if grep -q 'would patch' /tmp/after.log; then
+              echo "agent $a not idempotent after apply"; exit 1
+            fi
+            echo "=== agent $a apply twice ==="
+            python3 "$script" . > /tmp/apply2.log
+            cat /tmp/apply2.log
+            if grep -q '^patched ' /tmp/apply2.log; then
+              echo "agent $a second apply changed files"; exit 1
+            fi
+          done
+          echo "registration on main 4bae21b idempotent"
