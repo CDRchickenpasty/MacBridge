@@ -31,6 +31,22 @@ jobs:
           xdpyinfo -display :99 >/dev/null || { cat /tmp/xvfb.log; exit 1; }
       - name: Build loader
         run: make >/dev/null
+      - name: Inspect fixture load commands and bind targets
+        run: |
+          OD=$(command -v llvm-objdump || ls /usr/bin/llvm-objdump-* | head -1)
+          echo "objdump=$OD"
+          echo "=== hello dylibs ==="
+          "$OD" --macho --dylibs-used tests/fixtures/apple/hello-apple || true
+          echo "=== app dylibs ==="
+          "$OD" --macho --dylibs-used tests/fixtures/apple/SampleAppleApp.app/Contents/MacOS/SampleAppleApp || true
+          echo "=== hello CF/stack bind/import lines ==="
+          "$OD" --macho --bind tests/fixtures/apple/hello-apple 2>&1 | grep -E 'CFConstant|stack_chk|stack|CF' | head -40 || true
+          "$OD" --macho --exports-trie tests/fixtures/apple/hello-apple >/dev/null 2>&1 || true
+          NM=$(command -v llvm-nm || ls /usr/bin/llvm-nm-* | head -1)
+          echo "=== hello undefined ==="
+          "$NM" -u tests/fixtures/apple/hello-apple | head -100 || true
+          echo "=== app undefined ==="
+          "$NM" -u tests/fixtures/apple/SampleAppleApp.app/Contents/MacOS/SampleAppleApp | head -100 || true
       - name: Generate replacement dylibs
         run: |
           mkdir -p /tmp/repl
