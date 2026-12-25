@@ -9,32 +9,21 @@ permissions:
   contents: read
 
 jobs:
-  gdb:
+  literals:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - name: Install tools
+      - name: Install llvm
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y clang lld llvm binutils gdb libx11-dev python3 make gcc xvfb x11-utils >/dev/null
-      - name: Build
+          sudo apt-get install -y llvm >/dev/null
+      - name: Dump cfstring literals and constants
         run: |
-          make CFLAGS="-std=gnu11 -O0 -g -Wall -Wextra -Wno-unused-parameter" >/dev/null
-          mkdir -p /tmp/repl
-          python3 src/replacements/gen_replacements.py --root . /tmp/repl >/dev/null
-          echo "MB_REPLACE_PREFIX=/tmp/repl" >> "$GITHUB_ENV"
-      - name: Run hello with verbose and gdb backtrace
-        run: |
-          set +e
-          timeout 15 ./build/mb-loader -vv tests/fixtures/apple/hello-apple > /tmp/hello-vv.log 2>&1
-          echo "verbose rc=$?"
-          tail -60 /tmp/hello-vv.log
-          echo "=== gdb ==="
-          gdb -q -batch \
-            -ex 'set pagination off' \
-            -ex 'run' \
-            -ex 'bt 25' \
-            -ex 'info registers rip rsp rdi rsi rdx rcx' \
-            --args ./build/mb-loader tests/fixtures/apple/hello-apple 2>&1 | tail -100
-          exit 0
+          OD=$(command -v llvm-objdump || ls /usr/bin/llvm-objdump-* | head -1)
+          echo "=== cfstring section ==="
+          "$OD" --macho -s -j __DATA_CONST,__cfstring tests/fixtures/apple/hello-apple | head -30 || true
+          echo "=== cstring section grep prefix ==="
+          "$OD" --macho -s -j __TEXT,__cstring tests/fixtures/apple/hello-apple | head -60 || true
+          echo "=== rebase near cfstring ==="
+          "$OD" --macho --rebase tests/fixtures/apple/hello-apple 2>&1 | head -40 || true
