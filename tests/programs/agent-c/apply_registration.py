@@ -852,20 +852,11 @@ enumeration mutation detection, notification queue coalescing.  Tests:
         "synchronous; enumeration mutation not detected; NSProxy default "
         "`methodSignatureForSelector:` is nil |\n"
     )
-    compat_wave3_gaps_new = (
-        "| Documented gaps (Wave 3, superseded in part by Wave 4) | explicit | "
-        "dotted KVO key paths not observed; observers not retained; direct "
-        "ivar KVO needs manual will/did; NSInvocation >4 user arguments and "
-        "non-HFA structs >16 bytes; swizzling classifies IMPs outside the "
-        "main image segments as host; enumeration mutation not detected; "
-        "NSProxy default `methodSignatureForSelector:` is nil; see "
-        "Documented gaps (Wave 4) for the current residual |\n"
-    )
     replace_once_marker(
         p("COMPATIBILITY.md"),
-        "| Documented gaps (Wave 3, superseded in part by Wave 4) | explicit |",
+        "| Documented gaps (Wave 4) | explicit |",
         compat_wave3_gaps_old,
-        compat_wave3_gaps_new + wave4_compat_rows,
+        compat_wave3_gaps_old + wave4_compat_rows,
         "COMPATIBILITY.md Wave 4 rows",
     )
     wave4_arch = """## Wave 4 Objective-C runtime breadth (agent C)
