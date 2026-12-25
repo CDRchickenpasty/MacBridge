@@ -116,21 +116,25 @@ static u64 nma_addObject(ARGS6) {
     mb_array_t *a = (mb_array_t *)P(self);
     void *obj = P(a2);
     if (!a || !obj) return 0;
+    void *kvo_old = mb_objc_kvo_collection_will_change(P(self));
     void **n = (void **)realloc(a->items, (size_t)(a->count + 1) * sizeof(void *));
     if (!n) return 0;
     a->items = n;
     a->items[a->count] = obj;
     objc_retain(obj);
     a->count++;
+    mb_objc_kvo_collection_did_change(P(self), kvo_old);
     return 0;
 }
 static u64 nma_removeLastObject(ARGS6) {
     UNUSED6;
     mb_array_t *a = (mb_array_t *)P(self);
     if (!a || a->count == 0) return 0;
+    void *kvo_old = mb_objc_kvo_collection_will_change(P(self));
     void *last = a->items[a->count - 1];
     a->count--;
     if (last) objc_release(last);
+    mb_objc_kvo_collection_did_change(P(self), kvo_old);
     return 0;
 }
 
@@ -290,6 +294,8 @@ static u64 nmd_setObjectForKey(ARGS6) {
         }
     }
     if (!obj) return 0;
+    /* A new key changes count: wrap the append in collection KVO. */
+    void *kvo_old = mb_objc_kvo_collection_will_change(P(self));
     void **nk = (void **)realloc(d->keys, (size_t)(d->count + 1) * sizeof(void *));
     if (!nk) return 0;
     d->keys = nk;
@@ -301,6 +307,7 @@ static u64 nmd_setObjectForKey(ARGS6) {
     objc_retain(key);
     objc_retain(obj);
     d->count++;
+    mb_objc_kvo_collection_did_change(P(self), kvo_old);
     return 0;
 }
 static u64 nmd_removeObjectForKey(ARGS6) {
@@ -309,6 +316,7 @@ static u64 nmd_removeObjectForKey(ARGS6) {
     if (!d || !a2) return 0;
     for (uint64_t i = 0; i < d->count; i++) {
         if (mb_objc_eq(d->keys[i], P(a2))) {
+            void *kvo_old = mb_objc_kvo_collection_will_change(P(self));
             void *k = d->keys[i], *o = d->objects[i];
             d->count--;
             if (i < d->count) {
@@ -317,6 +325,7 @@ static u64 nmd_removeObjectForKey(ARGS6) {
             }
             if (k) objc_release(k);
             if (o) objc_release(o);
+            mb_objc_kvo_collection_did_change(P(self), kvo_old);
             return 0;
         }
     }

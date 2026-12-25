@@ -47,7 +47,10 @@ static u64 nd_class_withBytes(ARGS6) {
     (void)sel; (void)a4; (void)a5;
     void *src = P(a2);
     uint64_t len = a3;
-    mb_class_t *cls = mb_foundation_nscfdata_class();
+    mb_class_t *cls = NULL;
+    mb_class_t *md = mb_foundation_nsmutabledata_class();
+    if (md && (mb_class_t *)P(self) == md) cls = md;
+    if (!cls) cls = mb_foundation_nscfdata_class();
     if (!cls) cls = mb_foundation_nsdata_class();
     void *obj = mb_objc_alloc_raw(cls, 0);
     if (!obj) return 0;

@@ -240,6 +240,55 @@ static void *mb_kvo_make_change(void *obj, const char *key, unsigned long option
     return dict;
 }
 
+/* ------------------------------------------- manual change (collections) */
+
+/* DC4.2 (a): collection count observation goes through manual
+ * will/did-change notifications emitted by the collection mutation
+ * methods (objc_proxy_collection.c). */
+
+/* 1 when an observer is registered for obj/key on obj. */
+int mb_objc_kvo_has_observer(void *obj, const char *key) {
+    if (!obj || !key) return 0;
+    int have = 0;
+    mb_objc_lock();
+    for (int i = 0; i < g_nkvo; i++)
+        if (g_kvo[i].obj == obj && g_kvo[i].observer &&
+            strcmp(g_kvo[i].key, key) == 0) { have = 1; break; }
+    mb_objc_unlock();
+    return have;
+}
+
+/* Send the prior notifications (Prior option observers) for a manual
+ * change with the old value before the mutation.  Returns the number of
+ * prior notifications delivered. */
+int mb_objc_kvo_change_begin(void *obj, const char *key, void *oldv) {
+    if (!obj || !key) return 0;
+    mb_kvo_entry_t list[64];
+    int n = 0;
+    mb_kvo_copy_for(obj, key, 1, list, &n);
+    for (int i = 0; i < n; i++) {
+        void *c = mb_kvo_make_change(obj, key, list[i].options, 1, oldv, NULL);
+        mb_kvo_deliver(&list[i], obj, c);
+    }
+    return n;
+}
+
+/* Send the did-change notifications for every observer of obj/key after
+ * the mutation (old and new values in the change dictionary per the
+ * observer's New/Old options). */
+void mb_objc_kvo_change_end(void *obj, const char *key, void *oldv,
+                             void *newv) {
+    if (!obj || !key) return;
+    mb_kvo_entry_t list[64];
+    int n = 0;
+    mb_kvo_copy_for(obj, key, 0, list, &n);
+    for (int i = 0; i < n; i++) {
+        void *chg = mb_kvo_make_change(obj, key, list[i].options, 0, oldv,
+                                       newv);
+        mb_kvo_deliver(&list[i], obj, chg);
+    }
+}
+
 /* ---------------------------------------------------- NSKVONotifying class */
 
 static char mb_kvo_lower_first(char c) {

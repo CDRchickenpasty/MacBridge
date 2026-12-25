@@ -144,6 +144,12 @@ static u64 nn_unsignedIntegerValue(ARGS6) {
     mb_number_get(P(self), &d, &i, &k);
     return U((unsigned long)i);
 }
+static u64 nn_unsignedLongLongValue(ARGS6) {
+    UNUSED6;
+    double d = 0; long long i = 0; int k = 0;
+    mb_number_get(P(self), &d, &i, &k);
+    return U((unsigned long long)i);
+}
 static u64 nn_boolValue(ARGS6) {
     UNUSED6;
     double d = 0; long long i = 0; int k = 0;
@@ -231,6 +237,11 @@ static u64 nn_class_unsigned(ARGS6) {
     void *o = number_new("Q", (uint64_t)a2);
     return U(o ? objc_autorelease(o) : NULL);
 }
+static u64 nn_class_unsignedLongLong(ARGS6) {
+    (void)sel; (void)a3; (void)a4; (void)a5;
+    void *o = number_new("Q", (uint64_t)a2);
+    return U(o ? objc_autorelease(o) : NULL);
+}
 static u64 nn_class_bool(ARGS6) {
     (void)sel; (void)a3; (void)a4; (void)a5;
     void *o = number_new("B", a2 ? 1 : 0);
@@ -265,6 +276,8 @@ const mb_host_method_t *mb_nsnumber_instance_methods(void) {
         {"longValue", "q16@0:8", (void *)nn_longValue},
         {"longLongValue", "q16@0:8", (void *)nn_longLongValue},
         {"unsignedIntegerValue", "Q16@0:8", (void *)nn_unsignedIntegerValue},
+        {"unsignedLongLongValue", "Q16@0:8",
+         (void *)nn_unsignedLongLongValue},
         {"boolValue", "c16@0:8", (void *)nn_boolValue},
         {"floatValue", "f16@0:8", (void *)nn_floatValue},
         {"doubleValue", "d16@0:8", (void *)nn_doubleValue},
@@ -284,6 +297,8 @@ const mb_host_method_t *mb_nsnumber_class_methods(void) {
         {"numberWithLong:", "@24@0:8q16", (void *)nn_class_long},
         {"numberWithLongLong:", "@24@0:8q16", (void *)nn_class_longlong},
         {"numberWithUnsignedInteger:", "@24@0:8Q16", (void *)nn_class_unsigned},
+        {"numberWithUnsignedLongLong:", "@24@0:8Q16",
+         (void *)nn_class_unsignedLongLong},
         {"numberWithBool:", "@20@0:8B16", (void *)nn_class_bool},
         {"numberWithFloat:", "@20@0:8f16", (void *)nn_class_float},
         {"numberWithDouble:", "@24@0:8d16", (void *)nn_class_double},

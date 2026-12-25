@@ -50,20 +50,25 @@ static mb_image_t *g_active[MB_GCALL_MAX_DEPTH];
 static int g_nactive;
 static int g_outer_primed;
 
-/* Guest ARM64 trampoline:
+/* Guest ARM64 trampoline (Wave 4: d0..d3 in, v0..v3 out):
  *   stp x29,x30,[sp,#-16]!; sub sp,sp,#16; str x17,[sp]; mov x29,sp
- *   ldr d0,[x17,#24]; blr x16
+ *   ldr d0,[x17,#48]; ldr d1,[x17,#56]; ldr d2,[x17,#64]; ldr d3,[x17,#72]
+ *   blr x16
  *   ldr x17,[sp]; add sp,sp,#16; ldp x29,x30,[sp],#16
- *   str x0,[x17]; str x1,[x17,#8]; str d0,[x17,#16]
+ *   str x0,[x17]; str x1,[x17,#8]
+ *   str d0,[x17,#16]; str d1,[x17,#24]; str d2,[x17,#32]; str d3,[x17,#40]
  *   ret
- * x16 = guest IMP, x17 = result slot (+0 x0, +8 x1, +16 d0 result,
- * +24 d0 argument); x0..x5 pass through. */
+ * x16 = guest IMP, x17 = result slot (+0 x0, +8 x1, +16 d0..+40 d3 result,
+ * +48 d0..+72 d3 argument); x0..x5 pass through. */
 static const uint32_t g_call_stub_code[] = {
     0xA9BF7BFDu, /* stp x29, x30, [sp, #-16]! */
     0xD10043FFu, /* sub sp, sp, #16 */
     0xF90003F1u, /* str x17, [sp] */
     0x910003FDu, /* mov x29, sp */
-    0xFD400E20u, /* ldr d0, [x17, #24] */
+    0xFD401A20u, /* ldr d0, [x17, #48] */
+    0xFD401E21u, /* ldr d1, [x17, #56] */
+    0xFD402222u, /* ldr d2, [x17, #64] */
+    0xFD402623u, /* ldr d3, [x17, #72] */
     0xD63F0200u, /* blr x16 */
     0xF94003F1u, /* ldr x17, [sp] */
     0x910043FFu, /* add sp, sp, #16 */
@@ -71,6 +76,9 @@ static const uint32_t g_call_stub_code[] = {
     0xF9000220u, /* str x0, [x17] */
     0xF9000621u, /* str x1, [x17, #8] */
     0xFD000A20u, /* str d0, [x17, #16] */
+    0xFD000E21u, /* str d1, [x17, #24] */
+    0xFD001222u, /* str d2, [x17, #32] */
+    0xFD001623u, /* str d3, [x17, #40] */
     0xD65F03C0u  /* ret */
 };
 
@@ -164,11 +172,10 @@ static void mb_gcall_cover_stacks(mb_link_ctx_t *ctx) {
     }
 }
 
-int mb_objc_guest_call(uint64_t fn, uint64_t x0, uint64_t x1, uint64_t x2,
-                       uint64_t x3, uint64_t x4, uint64_t x5, uint64_t d0,
-                       mb_objc_call_result_t *out) {
+int mb_objc_guest_call_v(uint64_t fn, const uint64_t gp[6],
+                         const uint64_t fp[4], mb_objc_call_result_t *out) {
     if (out) memset(out, 0, sizeof(*out));
-    if (!fn || !out) return 0;
+    if (!fn || !out || !gp) return 0;
     void *lctx_v = mb_appkit_get_link_ctx();
     if (!lctx_v) return 0;
     mb_link_ctx_t *ctx = (mb_link_ctx_t *)lctx_v;
@@ -237,12 +244,7 @@ int mb_objc_guest_call(uint64_t fn, uint64_t x0, uint64_t x1, uint64_t x2,
     fake.entry_kind = MB_ENTRY_UNIXTHREAD;
     fake.entry = (uint64_t)(uintptr_t)stub_page;
     memset(&fake.thread, 0, sizeof(fake.thread));
-    fake.thread.x[0] = x0;
-    fake.thread.x[1] = x1;
-    fake.thread.x[2] = x2;
-    fake.thread.x[3] = x3;
-    fake.thread.x[4] = x4;
-    fake.thread.x[5] = x5;
+    for (int i = 0; i < 6; i++) fake.thread.x[i] = gp[i];
     fake.thread.x[16] = fn;
     fake.thread.x[17] = (uint64_t)(uintptr_t)ret_page;
     fake.thread.x[30] = MB_SHIM_RETURN_PC;
@@ -250,8 +252,11 @@ int mb_objc_guest_call(uint64_t fn, uint64_t x0, uint64_t x1, uint64_t x2,
     fake.thread.pc = (uint64_t)(uintptr_t)stub_page;
     fake.thread.cpsr = 0;
 
-    /* d0 argument for the guest callee (double setter value). */
-    memcpy(ret_page + 24, &d0, sizeof(d0));
+    /* d0..d3 arguments for the guest callee (double/HFA setter values). */
+    for (int i = 0; i < 4; i++) {
+        uint64_t bits = fp ? fp[i] : 0;
+        memcpy(ret_page + 48 + (size_t)i * 8, &bits, sizeof(bits));
+    }
 
     mb_objc_lock();
     if (g_nactive < MB_GCALL_MAX_DEPTH) g_active[g_nactive++] = &fake;
@@ -278,9 +283,12 @@ int mb_objc_guest_call(uint64_t fn, uint64_t x0, uint64_t x1, uint64_t x2,
         volatile uint64_t *slot = (volatile uint64_t *)(uintptr_t)ret_page;
         out->x0 = slot[0];
         out->x1 = slot[1];
-        double v = 0.0;
-        memcpy(&v, ret_page + 16, sizeof(v));
-        out->v0 = v;
+        for (int i = 0; i < 4; i++) {
+            double v = 0.0;
+            memcpy(&v, ret_page + 16 + (size_t)i * 8, sizeof(v));
+            out->v[i] = v;
+        }
+        out->v0 = out->v[0];
         out->ok = 1;
     } else {
         fprintf(stderr, "mb-objc: guest call 0x%llx failed: %s\n",
@@ -294,6 +302,14 @@ int mb_objc_guest_call(uint64_t fn, uint64_t x0, uint64_t x1, uint64_t x2,
     munmap(stub_page, MB_GCALL_PAGE);
     munmap(ret_page, MB_GCALL_PAGE);
     return rc == MB_OK;
+}
+
+int mb_objc_guest_call(uint64_t fn, uint64_t x0, uint64_t x1, uint64_t x2,
+                       uint64_t x3, uint64_t x4, uint64_t x5, uint64_t d0,
+                       mb_objc_call_result_t *out) {
+    uint64_t gp[6] = { x0, x1, x2, x3, x4, x5 };
+    uint64_t fp[4] = { d0, 0, 0, 0 };
+    return mb_objc_guest_call_v(fn, gp, fp, out);
 }
 
 int mb_objc_call_entry(void *imp, int imp_kind, uint64_t self, uint64_t sel,
@@ -320,11 +336,13 @@ int mb_objc_call_entry(void *imp, int imp_kind, uint64_t self, uint64_t sel,
             double d = 0.0;
             memcpy(&d, &r.x0, sizeof(d));
             r.v0 = d;
+            r.v[0] = d;
         } else if (imp_kind == MB_IMP_HOST_FLOAT) {
             uint32_t bits = (uint32_t)r.x0;
             float f = 0.0f;
             memcpy(&f, &bits, sizeof(f));
             r.v0 = (double)f;
+            r.v[0] = r.v0;
         }
         r.ok = 1;
     }
@@ -449,4 +467,121 @@ void *mb_objc_struct_get_trampoline(void) {
     }
     page = p;
     return page;
+}
+
+/* ------------------------------------------------------ HFA getter trampoline */
+
+/* DC4.1 (a): the geometry HFA property getter is a guest IMP that loads
+ * d0..d3 from a 32-byte guest-arena slot filled by the host helper
+ * mb_objc_prop_hfa_get (objc_properties.c).  The caller reads the HFA
+ * result from v0..v3 (CGPoint/CGSize d0..d1, CGRect d0..d3). */
+extern void *mb_objc_prop_hfa_get(void *self, void *sel);
+
+static uint64_t mb_objc_hfa_get_slot(uint64_t self, uint64_t sel,
+                                      uint64_t a2, uint64_t a3,
+                                      uint64_t a4, uint64_t a5) {
+    (void)a2; (void)a3; (void)a4; (void)a5;
+    return (uint64_t)(uintptr_t)mb_objc_prop_hfa_get((void *)(uintptr_t)self,
+                                                      (void *)(uintptr_t)sel);
+}
+
+/* Guest trampoline returning an HFA geometry struct in d0..d3:
+ *   stp x29,x30,[sp,#-16]!
+ *   ldr x16, [pc, #0xfc]    ; host helper address stored at page+0x100
+ *   blr x16                 ; x0 = result slot pointer (guest arena)
+ *   mov x9, x0
+ *   ldr d0, [x9]
+ *   ldr d1, [x9, #8]
+ *   ldr d2, [x9, #16]
+ *   ldr d3, [x9, #24]
+ *   ldp x29,x30,[sp],#16
+ *   ret
+ */
+static const uint32_t g_hfa_get_code[] = {
+    0xA9BF7BFDu, /* stp x29, x30, [sp, #-16]! */
+    0x580007F0u, /* ldr x16, [pc, #0xfc] -> literal at page+0x100 */
+    0xD63F0200u, /* blr x16 */
+    0xAA0003E9u, /* mov x9, x0 */
+    0xFD400120u, /* ldr d0, [x9] */
+    0xFD400521u, /* ldr d1, [x9, #8] */
+    0xFD400922u, /* ldr d2, [x9, #16] */
+    0xFD400D23u, /* ldr d3, [x9, #24] */
+    0xA8C17BFDu, /* ldp x29, x30, [sp], #16 */
+    0xD65F03C0u  /* ret */
+};
+
+void *mb_objc_hfa_get_trampoline(void) {
+    static uint8_t *page;
+    if (page) return page;
+    uint8_t *p = (uint8_t *)mmap(NULL, MB_GCALL_PAGE,
+                                  PROT_READ | PROT_WRITE,
+                                  MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) return NULL;
+    memset(p, 0, MB_GCALL_PAGE);
+    memcpy(p, g_hfa_get_code, sizeof(g_hfa_get_code));
+    uint64_t helper = (uint64_t)(uintptr_t)&mb_objc_hfa_get_slot;
+    memcpy(p + 0x100, &helper, sizeof(helper));
+    if (mprotect(p, MB_GCALL_PAGE, PROT_READ | PROT_EXEC) != 0) {
+        if (getenv("MB_OBJC_DEBUG"))
+            fprintf(stderr, "objcdbg hfa-get trampoline: mprotect failed\n");
+        munmap(p, MB_GCALL_PAGE);
+        return NULL;
+    }
+    int arc = mb_objc_add_image_segment(p, MB_GCALL_PAGE, 5, "__MB_OBJC_TRAMP");
+    if (arc != 0) {
+        if (getenv("MB_OBJC_DEBUG"))
+            fprintf(stderr, "objcdbg hfa-get trampoline: add segment rc=%d\n",
+                    arc);
+        munmap(p, MB_GCALL_PAGE);
+        return NULL;
+    }
+    page = p;
+    return page;
+}
+
+/* ------------------------------------------------ generic host-call trampoline */
+
+/* A guest stub page that calls one host function with x0 and returns.
+ * Used to schedule host work on E's dispatch queues through
+ * mb_dispatch_async_f (notification queue flush / queued block delivery):
+ * dispatch runs the page as guest code, the page calls the host function
+ * (x0 = the dispatch context) and returns.  One page per distinct
+ * host_fn (up to 4). */
+static void *g_htramp_fn[4];
+static uint8_t *g_htramp_page[4];
+static int g_nhtramp;
+
+static const uint32_t g_host_call_code[] = {
+    0xA9BF7BFDu, /* stp x29, x30, [sp, #-16]! */
+    0x580007F0u, /* ldr x16, [pc, #0xfc] -> literal at page+0x100 */
+    0xD63F0200u, /* blr x16 */
+    0xA8C17BFDu, /* ldp x29, x30, [sp], #16 */
+    0xD65F03C0u  /* ret */
+};
+
+void *mb_objc_host_trampoline(void *host_fn) {
+    if (!host_fn) return NULL;
+    for (int i = 0; i < g_nhtramp; i++)
+        if (g_htramp_fn[i] == host_fn) return g_htramp_page[i];
+    if (g_nhtramp >= 4) return NULL;
+    uint8_t *p = (uint8_t *)mmap(NULL, MB_GCALL_PAGE,
+                                  PROT_READ | PROT_WRITE,
+                                  MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) return NULL;
+    memset(p, 0, MB_GCALL_PAGE);
+    memcpy(p, g_host_call_code, sizeof(g_host_call_code));
+    uint64_t fn = (uint64_t)(uintptr_t)host_fn;
+    memcpy(p + 0x100, &fn, sizeof(fn));
+    if (mprotect(p, MB_GCALL_PAGE, PROT_READ | PROT_EXEC) != 0) {
+        munmap(p, MB_GCALL_PAGE);
+        return NULL;
+    }
+    if (mb_objc_add_image_segment(p, MB_GCALL_PAGE, 5, "__MB_OBJC_TRAMP") != 0) {
+        munmap(p, MB_GCALL_PAGE);
+        return NULL;
+    }
+    g_htramp_fn[g_nhtramp] = host_fn;
+    g_htramp_page[g_nhtramp] = p;
+    g_nhtramp++;
+    return p;
 }

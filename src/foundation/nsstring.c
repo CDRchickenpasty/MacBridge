@@ -27,9 +27,33 @@ typedef struct {
     uint32_t pad;
 } mb_string_t;
 
+/* Apple clang's -fconstant-cfstrings literals use the 32-byte
+ * __CFConstantString layout {isa; uint32_t flags; pad; const char *str;
+ * long length} whose isa is bound to the NSConstantString class object,
+ * while -fno-constant-cfstrings literals and the runtime's dynamic
+ * strings use the 24-byte NSConstantString layout {isa; char *utf8;
+ * uint32_t length}.  The field at +8 is a pointer (>= 0x10000) in the
+ * NSConstantString layout and a small flags word in the CF layout. */
+static int mb_string_is_cf_layout(const void *str) {
+    uint64_t w = 0;
+    memcpy(&w, (const char *)str + 8, sizeof(w));
+    return w != 0 && w < 0x10000;
+}
+
 const char *mb_nsstring_cstr(void *str, size_t *len_out) {
     if (!str) { if (len_out) *len_out = 0; return "(null)"; }
     mb_string_t *s = (mb_string_t *)str;
+    if (mb_string_is_cf_layout(str)) {
+        const char *cstr = NULL;
+        uint64_t clen = 0;
+        memcpy(&cstr, (const char *)str + 16, sizeof(cstr));
+        memcpy(&clen, (const char *)str + 24, sizeof(clen));
+        if (getenv("MB_OBJC_DEBUG"))
+            fprintf(stderr, "nsstrdbg obj=%p cfstr=%p len=%llu\n", str,
+                    (const void *)cstr, (unsigned long long)clen);
+        if (len_out) *len_out = (size_t)clen;
+        return cstr ? cstr : "";
+    }
     if (getenv("MB_OBJC_DEBUG"))
         fprintf(stderr, "nsstrdbg obj=%p utf8=%p len=%u\n", str,
                 (void *)s->utf8, s->length);

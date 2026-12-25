@@ -54,6 +54,14 @@ CFTypeID mb_objc_bridge_get_type_id(const void *obj);
 int mb_objc_bridge_is_cf(const void *obj);
 CFTypeRef mb_objc_bridge_ns_to_cf(void *obj);
 void *mb_objc_bridge_cf_to_ns(CFTypeRef cf);
+/* CFDictionary -> NSDictionary with a caller key list (D's public
+ * CFDictionary API has no key enumeration): looks up each key with
+ * CFDictionaryGetValueIfPresent and converts the key and value through
+ * the bridge cache.  Returns the same NS object when the dictionary came
+ * from mb_objc_bridge_ns_to_cf (cache identity). */
+void *mb_objc_bridge_cf_dictionary_to_ns(const void *cf,
+                                         const void *const *keys,
+                                         unsigned long nkeys);
 /* Called from the object destroy path: releases the cached CF object and
  * drops the reverse entry. */
 void mb_objc_bridge_object_cleanup(void *obj);

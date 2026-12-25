@@ -27,6 +27,9 @@ static mb_class_t *g_NSException, *g_NSError;
 static mb_class_t *g_NSThread, *g_NSRunLoop;
 static mb_class_t *g___NSCFString, *g___NSCFArray, *g___NSCFDictionary;
 static mb_class_t *g___NSCFNumber, *g___NSCFData;
+static mb_class_t *g_NSMutableData;
+static mb_class_t *g_NSSet, *g_NSMutableSet, *g_NSOrderedSet;
+static mb_class_t *g_NSIndexPath;
 
 static int mb_is_kind_of_class(void *obj, mb_class_t *want) {
     if (!obj || !want) return 0;
@@ -254,6 +257,14 @@ void mb_objc_object_cleanup(void *obj) {
     if (mb_nsarray_is_obj(obj)) { mb_nsarray_cleanup(obj); return; }
     if (mb_nsdictionary_is_obj(obj)) { mb_nsdictionary_cleanup(obj); return; }
     if (mb_nsdata_is_obj(obj)) { mb_nsdata_cleanup(obj); return; }
+    if (g_NSSet && mb_is_kind_of_class(obj, g_NSSet)) {
+        mb_nsset_cleanup(obj);
+        return;
+    }
+    if (g_NSOrderedSet && mb_is_kind_of_class(obj, g_NSOrderedSet)) {
+        mb_nsset_cleanup(obj);
+        return;
+    }
     if (mb_nsexception_is_obj(obj) || mb_nserror_is_obj(obj)) {
         mb_nsexception_cleanup(obj);
         return;
@@ -333,6 +344,30 @@ void mb_foundation_init(void) {
     g___NSCFData = mb_objc_host_class_create("__NSCFData", g_NSData, 24, NULL);
     if (!g___NSCFData) g___NSCFData = g_NSData;
 
+    /* Wave 4: NSMutableData, NSSet/NSMutableSet, NSOrderedSet,
+     * NSIndexPath. */
+    g_NSMutableData = mb_objc_host_class_create(
+        "NSMutableData", g_NSData, 32, mb_nsmutabledata_instance_methods());
+    if (g_NSMutableData)
+        mb_objc_host_add_methods(g_NSMutableData, 1,
+                                 mb_nsmutabledata_class_methods());
+    g_NSSet = mb_objc_host_class_create("NSSet", g_NSObject, 24,
+                                        mb_nsset_instance_methods());
+    if (g_NSSet)
+        mb_objc_host_add_methods(g_NSSet, 1, mb_nsset_class_methods());
+    g_NSMutableSet = mb_objc_host_class_create(
+        "NSMutableSet", g_NSSet, 24, mb_nsmutableset_instance_methods());
+    g_NSOrderedSet = mb_objc_host_class_create(
+        "NSOrderedSet", g_NSObject, 24, mb_nsorderedset_instance_methods());
+    if (g_NSOrderedSet)
+        mb_objc_host_add_methods(g_NSOrderedSet, 1,
+                                 mb_nsorderedset_class_methods());
+    g_NSIndexPath = mb_objc_host_class_create(
+        "NSIndexPath", g_NSObject, 24, mb_nsindexpath_instance_methods());
+    if (g_NSIndexPath)
+        mb_objc_host_add_methods(g_NSIndexPath, 1,
+                                 mb_nsindexpath_class_methods());
+
     g_NSException = mb_objc_host_class_create(
         "NSException", g_NSObject, 32, mb_nsexception_instance_methods());
     if (g_NSException)
@@ -372,6 +407,12 @@ void mb_foundation_init(void) {
     if (g_NSDictionary)
         mb_objc_host_add_methods(g_NSDictionary, 0,
                                  mb_objc_fastenum_dict_methods());
+    if (g_NSSet)
+        mb_objc_host_add_methods(g_NSSet, 0,
+                                 mb_objc_fastenum_array_methods());
+    if (g_NSOrderedSet)
+        mb_objc_host_add_methods(g_NSOrderedSet, 0,
+                                 mb_objc_fastenum_array_methods());
     mb_objc_invocation_init();
     mb_objc_notification_center_init();
 }
@@ -397,6 +438,11 @@ void *mb_foundation_class_named(const char *name) {
     if (strcmp(name, "NSConstantDoubleNumber") == 0)
         return g_NSConstantDoubleNumber;
     if (strcmp(name, "NSData") == 0) return g_NSData;
+    if (strcmp(name, "NSMutableData") == 0) return g_NSMutableData;
+    if (strcmp(name, "NSSet") == 0) return g_NSSet;
+    if (strcmp(name, "NSMutableSet") == 0) return g_NSMutableSet;
+    if (strcmp(name, "NSOrderedSet") == 0) return g_NSOrderedSet;
+    if (strcmp(name, "NSIndexPath") == 0) return g_NSIndexPath;
     if (strcmp(name, "NSException") == 0) return g_NSException;
     if (strcmp(name, "NSError") == 0) return g_NSError;
     if (strcmp(name, "NSThread") == 0) return g_NSThread;
@@ -462,6 +508,26 @@ mb_class_t *mb_foundation_nscfdata_class(void) {
 mb_class_t *mb_foundation_nsproxy_class(void) {
     mb_foundation_init();
     return (mb_class_t *)mb_objc_proxy_class();
+}
+mb_class_t *mb_foundation_nsmutabledata_class(void) {
+    mb_foundation_init();
+    return g_NSMutableData;
+}
+mb_class_t *mb_foundation_nsset_class(void) {
+    mb_foundation_init();
+    return g_NSSet;
+}
+mb_class_t *mb_foundation_nsmutableset_class(void) {
+    mb_foundation_init();
+    return g_NSMutableSet;
+}
+mb_class_t *mb_foundation_nsorderedset_class(void) {
+    mb_foundation_init();
+    return g_NSOrderedSet;
+}
+mb_class_t *mb_foundation_nsindexpath_class(void) {
+    mb_foundation_init();
+    return g_NSIndexPath;
 }
 
 void *NSObject_class(void) { return mb_foundation_nsobject_class(); }

@@ -175,6 +175,8 @@ static void *mb_lookup_core(const char *name) {
         S("_mb_objc_bridge_is_cf", mb_objc_bridge_is_cf),
         S("_mb_objc_bridge_ns_to_cf", mb_objc_bridge_ns_to_cf),
         S("_mb_objc_bridge_cf_to_ns", mb_objc_bridge_cf_to_ns),
+        S("_mb_objc_bridge_cf_dictionary_to_ns",
+          mb_objc_bridge_cf_dictionary_to_ns),
         /* Foundation C entry points */
         S("_NSLog", mb_nslog_shim),
         S("_mb_nslog_va_shim", mb_nslog_va_shim),

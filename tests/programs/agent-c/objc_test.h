@@ -132,6 +132,7 @@ typedef struct {
 + (instancetype)numberWithLong:(long)value;
 + (instancetype)numberWithLongLong:(long long)value;
 + (instancetype)numberWithUnsignedInteger:(NSUInteger)value;
++ (instancetype)numberWithUnsignedLongLong:(unsigned long long)value;
 + (instancetype)numberWithBool:(BOOL)value;
 + (instancetype)numberWithFloat:(float)value;
 + (instancetype)numberWithDouble:(double)value;
@@ -139,6 +140,7 @@ typedef struct {
 - (long)longValue;
 - (long long)longLongValue;
 - (NSUInteger)unsignedIntegerValue;
+- (unsigned long long)unsignedLongLongValue;
 - (BOOL)boolValue;
 - (float)floatValue;
 - (double)doubleValue;
@@ -412,10 +414,13 @@ extern NSString * const NSKeyValueChangeNotificationIsPriorKey;
 
 @interface NSNotificationQueue : NSObject
 + (NSNotificationQueue *)defaultQueue;
+- (void)enqueueNotification:(NSNotification *)notification;
 - (void)enqueueNotification:(NSNotification *)notification
                 postingStyle:(unsigned long)postingStyle
                 coalesceMask:(unsigned long)coalesceMask
                     forModes:(NSArray *)modes;
+- (void)dequeueNotificationsMatching:(NSNotification *)notification
+                          coalesceMask:(NSUInteger)coalesceMask;
 @end
 
 /* NSMethodSignature / NSInvocation (subset b: integer/pointer args). */
@@ -512,14 +517,110 @@ extern CFTypeID mb_objc_bridge_get_type_id(const void *obj);
 extern int mb_objc_bridge_is_cf(const void *obj);
 extern const void *mb_objc_bridge_ns_to_cf(void *obj);
 extern void *mb_objc_bridge_cf_to_ns(const void *cf);
+extern void *mb_objc_bridge_cf_dictionary_to_ns(const void *cf,
+                                                const void *const *keys,
+                                                unsigned long nkeys);
 extern CFTypeID CFGetTypeID(const void *cf);
 extern CFTypeID CFStringGetTypeID(void);
 extern CFTypeID CFArrayGetTypeID(void);
 extern CFTypeID CFNumberGetTypeID(void);
 extern CFTypeID CFDataGetTypeID(void);
+extern CFTypeID CFBooleanGetTypeID(void);
+extern CFTypeID CFURLGetTypeID(void);
+extern CFTypeID CFDateGetTypeID(void);
+extern CFTypeID CFDictionaryGetTypeID(void);
 extern long CFStringGetLength(const void *s);
 extern const void *CFStringCreateWithCString(const void *alloc, const char *s,
                                               unsigned enc);
+extern int CFStringGetCString(const void *s, char *buf, long cap, unsigned enc);
+extern const void *CFNumberCreate(const void *alloc, long type,
+                                   const void *valuePtr);
+extern int CFNumberGetValue(const void *num, long type, void *out);
+extern long CFNumberGetType(const void *num);
+extern int CFBooleanGetValue(const void *b);
+extern const void *kCFBooleanTrue;
+extern const void *kCFBooleanFalse;
+extern const void *CFDateCreate(const void *alloc, double at);
+extern double CFDateGetAbsoluteTime(const void *date);
+extern const void *CFURLCreateWithFileSystemPath(const void *alloc,
+                                                 const void *path, long style,
+                                                 unsigned char isDir);
+extern const void *CFURLCopyPath(const void *url);
+extern const void *CFDictionaryCreate(const void *alloc, const void **keys,
+                                      const void **values, long n,
+                                      const void *kcb, const void *vcb);
+extern long CFDictionaryGetCount(const void *d);
+extern int CFDictionaryGetValueIfPresent(const void *d, const void *key,
+                                         const void **val);
 extern void CFRelease(const void *cf);
+
+/* ---------------------------------------------------- Wave 4 declarations */
+
+@interface NSMutableData : NSData
++ (instancetype)dataWithCapacity:(NSUInteger)capacity;
++ (instancetype)dataWithLength:(NSUInteger)length;
+- (void *)mutableBytes;
+- (void)appendBytes:(const void *)bytes length:(NSUInteger)length;
+- (void)appendData:(NSData *)other;
+- (void)setLength:(NSUInteger)length;
+@end
+
+@interface NSSet : NSObject <NSFastEnumeration>
++ (instancetype)set;
++ (instancetype)setWithObject:(id)obj;
++ (instancetype)setWithObjects:(id)first, ...;
+- (NSUInteger)count;
+- (BOOL)containsObject:(id)obj;
+- (id)anyObject;
+- (NSArray *)allObjects;
+- (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state
+                                  objects:(id __unsafe_unretained [])buffer
+                                    count:(NSUInteger)len;
+@end
+
+@interface NSMutableSet : NSSet
+- (void)addObject:(id)obj;
+- (void)removeObject:(id)obj;
+- (void)removeAllObjects;
+@end
+
+@interface NSOrderedSet : NSObject <NSFastEnumeration>
++ (instancetype)orderedSetWithObjects:(id)first, ...;
+- (NSUInteger)count;
+- (id)objectAtIndex:(NSUInteger)index;
+- (NSUInteger)indexOfObject:(id)obj;
+- (BOOL)containsObject:(id)obj;
+- (id)firstObject;
+- (id)lastObject;
+- (NSArray *)array;
+- (BOOL)isEqual:(id)object;
+- (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state
+                                  objects:(id __unsafe_unretained [])buffer
+                                    count:(NSUInteger)len;
+@end
+
+@interface NSIndexPath : NSObject
++ (instancetype)indexPathWithIndex:(NSUInteger)index;
++ (instancetype)indexPathWithIndexes:(const NSUInteger [])indexes
+                              length:(NSUInteger)length;
+- (NSIndexPath *)indexPathByAddingIndex:(NSUInteger)index;
+- (NSIndexPath *)indexPathByRemovingLastIndex;
+- (NSUInteger)indexAtPosition:(NSUInteger)position;
+- (NSUInteger)length;
+@end
+
+@interface NSURL : NSObject
++ (instancetype)fileURLWithPath:(NSString *)path;
+- (NSString *)path;
+@end
+
+@interface NSDate : NSObject
++ (instancetype)dateWithTimeIntervalSince1970:(double)secs;
+- (double)timeIntervalSince1970;
+@end
+
+/* libdispatch main-queue pump for the notification queue tests (agent E). */
+extern void *dispatch_get_main_queue(void);
+extern int mb_dispatch_main_queue_pump(void);
 
 #endif

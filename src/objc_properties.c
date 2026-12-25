@@ -323,6 +323,7 @@ typedef struct {
     char type;             /* type encoding first char */
     int flags;
     int size;              /* ivar size in bytes (composite return slot) */
+    int hfa;               /* HFA doubles (2 CGPoint/CGSize, 4 CGRect, 0) */
     char *enc;             /* composite type encoding, NULL for basics */
 } mb_prop_synth_t;
 
@@ -447,6 +448,58 @@ static int mb_prop_composite_layout(const char *p, int *size, int *align,
     *align = maxal;
     *fp = hasfp;
     return 1;
+}
+
+/* DC4.1 (a): the geometry HFA struct encodings clang emits for
+ * CGPoint/CGSize (two doubles, returned in d0/d1) and CGRect (four
+ * doubles, returned in d0..d3).  Other HFA structs are not synthesized.
+ * The body is scanned for doubles only (quoted field names and nested
+ * {Name=...} composites are accepted); any other field rejects the
+ * struct. */
+static int mb_prop_hfa_count(const char *p) {
+    int n = 0;
+    while (*p && *p != '}') {
+        char c = *p;
+        if (c == '"') {
+            p++;
+            while (*p && *p != '"') p++;
+            if (*p) p++;
+            continue;
+        }
+        if (c == 'd') { n++; p++; continue; }
+        if (c == '{') {
+            p++;
+            while (*p && *p != '=' && *p != '}') p++;
+            if (*p == '=') p++;
+            int sub = mb_prop_hfa_count(p);
+            if (sub < 0) return -1;
+            n += sub;
+            while (*p && *p != '}') p++;
+            if (*p) p++;
+            continue;
+        }
+        if (c == 'r' || c == 'n' || c == 'N' || c == 'o' || c == 'O' ||
+            c == 'R' || c == 'V') { p++; continue; }
+        if (c >= '0' && c <= '9') { p++; continue; }
+        return -1;
+    }
+    return n;
+}
+
+static int mb_prop_hfa_doubles(const char *enc) {
+    if (!enc || *enc != '{') return 0;
+    const char *p = enc + 1;
+    const char *start = p;
+    while (*p && *p != '=' && *p != '}') p++;
+    size_t n = (size_t)(p - start);
+    int want = 0;
+    if (n == 7 && strncmp(start, "CGPoint", 7) == 0) want = 2;
+    else if (n == 6 && strncmp(start, "CGSize", 6) == 0) want = 2;
+    else if (n == 6 && strncmp(start, "CGRect", 6) == 0) want = 4;
+    else return 0;
+    if (*p != '=') return 0;
+    if (mb_prop_hfa_count(p + 1) != want) return 0;
+    return want;
 }
 
 static const char *mb_prop_getter_types(char t) {
@@ -616,6 +669,19 @@ static uint64_t mb_prop_set_dispatch(uint64_t self_u, uint64_t sel_u,
         return 0;
     }
     case '{': case '(': {
+        if (e->hfa) {
+            /* HFA geometry setter (DC4.1 a): the objc_msgSend stub stored
+             * the caller's d0..d7 into the guest FP snapshot before the
+             * host IMP, so the doubles arrive in fp->d[0..e->hfa-1]. */
+            const mb_fp_snapshot_t *fp = mb_objc_fp_snapshot();
+            int n = e->hfa;
+            if (n > 4) n = 4;
+            for (int i = 0; i < n; i++) {
+                double dv = fp ? fp->d[i] : 0.0;
+                memcpy(p + (size_t)i * 8, &dv, 8);
+            }
+            return 0;
+        }
         uint64_t words[2] = { value, a3 };
         size_t n = (size_t)e->size;
         if (n > 16) n = 16;
@@ -678,20 +744,29 @@ void mb_objc_property_synthesize(mb_class_info_t *info) {
         int is_obj = 0;
         int size = 0;
         int composite = 0;
+        int hfa = 0;
         const char *cenc = NULL;
         size_t cenc_len = 0;
         if (tch == '{' || tch == '(') {
-            int sz = 0, al = 1, fp = 0;
-            int lok = mb_prop_composite_layout(attr + 1, &sz, &al, &fp);
-            if (getenv("MB_OBJC_DEBUG"))
-                fprintf(stderr, "objcdbg prop %s attr=%s layout=%d sz=%d al=%d fp=%d\n",
-                        pname, attr, lok, sz, al, fp);
-            if (!lok) continue;
-            if (sz <= 0 || sz > 16 || fp) continue; /* HFA / >16 bytes: gap */
-            size = sz;
-            composite = 1;
-            cenc = attr + 1;
-            cenc_len = (size_t)(mb_prop_skip_enc(attr + 1) - (attr + 1));
+            hfa = mb_prop_hfa_doubles(attr + 1);
+            if (hfa) {
+                size = hfa * 8;
+                composite = 1;
+                cenc = attr + 1;
+                cenc_len = (size_t)(mb_prop_skip_enc(attr + 1) - (attr + 1));
+            } else {
+                int sz = 0, al = 1, fp = 0;
+                int lok = mb_prop_composite_layout(attr + 1, &sz, &al, &fp);
+                if (getenv("MB_OBJC_DEBUG"))
+                    fprintf(stderr, "objcdbg prop %s attr=%s layout=%d sz=%d al=%d fp=%d\n",
+                            pname, attr, lok, sz, al, fp);
+                if (!lok) continue;
+                if (sz <= 0 || sz > 16 || fp) continue; /* other HFA / >16 bytes: gap */
+                size = sz;
+                composite = 1;
+                cenc = attr + 1;
+                cenc_len = (size_t)(mb_prop_skip_enc(attr + 1) - (attr + 1));
+            }
         } else {
             size = mb_prop_type_size(tch, &is_obj);
             if (size <= 0) continue;
@@ -780,6 +855,7 @@ void mb_objc_property_synthesize(mb_class_info_t *info) {
         e->type = tch;
         e->flags = pflags;
         e->size = size;
+        e->hfa = hfa;
         e->enc = NULL;
         if (composite && cenc && cenc_len) {
             e->enc = (char *)malloc(cenc_len + 1);
@@ -792,11 +868,12 @@ void mb_objc_property_synthesize(mb_class_info_t *info) {
 
         if (!have_getter) {
             if (composite) {
-                void *tramp = mb_objc_struct_get_trampoline();
+                void *tramp = hfa ? mb_objc_hfa_get_trampoline()
+                                  : mb_objc_struct_get_trampoline();
                 if (getenv("MB_OBJC_DEBUG"))
-                    fprintf(stderr, "objcdbg prop %s getter=%s enc=%s tramp=%p have=%d/%d\n",
+                    fprintf(stderr, "objcdbg prop %s getter=%s enc=%s tramp=%p hfa=%d have=%d/%d\n",
                             pname, getter, e->enc ? e->enc : "(null)", tramp,
-                            have_getter, have_setter);
+                            hfa, have_getter, have_setter);
                 if (tramp && e->enc) {
                     size_t n = strlen(e->enc) + 32;
                     char *gt = (char *)malloc(n);
@@ -858,6 +935,22 @@ void *mb_objc_prop_struct_get(void *self, void *sel) {
     memset(slot, 0, 16);
     size_t n = (size_t)e->size;
     if (n > 16) n = 16;
+    memcpy(slot, (const unsigned char *)self + e->offset, n);
+    return slot;
+}
+
+/* Host helper called by the HFA getter trampoline (objc_guest_call.c):
+ * copy the HFA geometry ivar (up to 4 doubles) into a 32-byte guest-arena
+ * slot whose address is returned; the trampoline loads d0..d3 from it. */
+void *mb_objc_prop_hfa_get(void *self, void *sel) {
+    mb_prop_synth_t *e = mb_prop_synth_find(
+        self, sel ? (const char *)sel : NULL, 0);
+    if (!e || !e->hfa) return NULL;
+    unsigned char *slot = (unsigned char *)mb_objc_guest_alloc(32);
+    if (!slot) return NULL;
+    memset(slot, 0, 32);
+    size_t n = (size_t)e->hfa * 8;
+    if (n > 32) n = 32;
     memcpy(slot, (const unsigned char *)self + e->offset, n);
     return slot;
 }

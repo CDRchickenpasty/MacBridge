@@ -41,6 +41,22 @@ int main(void) {
         if (fromCFc != fromClass) FAIL(15);
         if (mb_objc_lookup_symbol("___CFConstantStringClassReference_x") != 0)
             FAIL(16);
+
+        /* Apple -fconstant-cfstrings literal layout: 32-byte
+         * __CFConstantString {isa; uint32_t flags; pad; const char *str;
+         * long length} whose isa is bound to the NSConstantString class
+         * object (the ___CFConstantStringClassReference target). */
+        static const char cf_text[] = "cfconst";
+        unsigned long cfobj[4];
+        cfobj[0] = (unsigned long)(void *)cls;
+        cfobj[1] = 0x7C8UL;   /* flags in the low word, pad in the high */
+        cfobj[2] = (unsigned long)(const void *)cf_text;
+        cfobj[3] = 7UL;       /* length */
+        NSString *cfs = (__bridge NSString *)cfobj;
+        if ([cfs length] != 7) FAIL(17);
+        if (![cfs isEqualToString:@"cfconst"]) FAIL(18);
+        if (![@"cfconst" isEqualToString:cfs]) FAIL(19);
+        if ([cfs UTF8String] == 0) FAIL(20);
     }
     [NSObject class];
     if (ok)

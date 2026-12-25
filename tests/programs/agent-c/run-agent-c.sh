@@ -196,6 +196,14 @@ check_test agent-c-weak-stress "OK objc-weak-stress"
 check_test agent-c-fastenum "OK objc-fastenum"
 check_test agent-c-proxy "OK objc-proxy"
 check_test agent-c-constant-string "OK objc-constant-string"
+check_test agent-c-hfa-property "OK objc-hfa-property"
+check_test agent-c-kvo-collection "OK objc-kvo-collection"
+check_test agent-c-invocation-fp "OK objc-invocation-fp"
+check_test agent-c-invocation-struct "OK objc-invocation-struct"
+check_test agent-c-nsmutabledata "OK objc-nsmutabledata"
+check_test agent-c-nsset "OK objc-nsset"
+check_test agent-c-bridging2 "OK objc-bridging2"
+check_test agent-c-notification-queue "OK objc-notification-queue"
 
 if [[ -x "$OUT/agent-c-foundation-nslog" ]]; then
   d1=$(MB_JIT=0 "$LOADER" "$OUT/agent-c-foundation-nslog" 2>&1 | sha256sum | cut -d' ' -f1)
