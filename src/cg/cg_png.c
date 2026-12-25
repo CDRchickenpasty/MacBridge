@@ -391,7 +391,7 @@ static int z_inflate(const uint8_t *in, size_t in_len, png_out_t *out) {
                 mb_cg_set_error("PNG inflate: truncated stored header");
                 return 0;
             }
-            if (((len ^ nlen) & 0xFFFFu) != 0u) {
+            if (((len ^ nlen) & 0xFFFFu) != 0xFFFFu) {
                 mb_cg_set_error("PNG inflate: stored length check failed");
                 return 0;
             }

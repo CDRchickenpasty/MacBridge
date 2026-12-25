@@ -101,10 +101,12 @@ static mb_size build_cff(unsigned char *out, mb_size cap, int variant) {
     tl += 4;
     top[tl++] = 18;
     {
-        static const unsigned char fm[10] = { 0x0A, 0x00, 0x1F, 139, 139,
-                                              0x0A, 0x00, 0x1F, 139, 139 };
-        for (mb_size i = 0; i < 10; i++) top[tl + i] = fm[i];
-        tl += 10;
+        static const unsigned char fm[12] = {
+            30, 0x0A, 0x00, 0x1F, 139, 139,
+            30, 0x0A, 0x00, 0x1F, 139, 139
+        };
+        for (mb_size i = 0; i < 12; i++) top[tl + i] = fm[i];
+        tl += 12;
     }
     top[tl++] = 12;
     top[tl++] = 7;

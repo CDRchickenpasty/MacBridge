@@ -1408,8 +1408,10 @@ static size_t build_cff_w4(unsigned char *out, size_t cap, int variant) {
     tl += 4;
     top[tl++] = 18;
     {
-        static const unsigned char fm[10] = { 0x0A, 0x00, 0x1F, 139, 139,
-                                              0x0A, 0x00, 0x1F, 139, 139 };
+        static const unsigned char fm[12] = {
+            30, 0x0A, 0x00, 0x1F, 139, 139,
+            30, 0x0A, 0x00, 0x1F, 139, 139
+        };
         memcpy(top + tl, fm, sizeof(fm));
         tl += sizeof(fm);
     }
@@ -1774,21 +1776,24 @@ static size_t w4_zlib_dynamic(unsigned char *out, size_t cap,
     };
     for (int i = 0; i < 19; i++) {
         unsigned sym = order[i];
-        unsigned len = (sym == 0 || sym == 2 || sym == 18) ? 2 : 0;
+        unsigned len = (sym == 0 || sym == 2 || sym == 3 || sym == 18) ? 2 : 0;
         w4_bw_bits(&b, len, 3);
     }
-    /* CL codes: symbol 0 -> 00, symbol 2 -> 01, symbol 18 -> 10. */
+    /* CL codes: symbol 0 -> 00, symbol 2 -> 01, symbol 3 -> 10,
+     * symbol 18 -> 11.
+     * Literal/length lengths (code length value): index 0 = 2; 0 at 1..64;
+     * 2 at 65..66; 3 at 67; 0 at 68..255; 3 at 256; 0 at 257 (distance). */
     w4_bw_code(&b, 1, 2);                        /* length 2 at index 0 */
-    w4_bw_code(&b, 2, 2);
+    w4_bw_code(&b, 3, 2);
     w4_bw_bits(&b, 53, 7);                       /* 64 zeros (1..64) */
     w4_bw_code(&b, 1, 2);
-    w4_bw_code(&b, 1, 2);
-    w4_bw_code(&b, 1, 2);                        /* 2 at 65..67 */
-    w4_bw_code(&b, 2, 2);
+    w4_bw_code(&b, 1, 2);                        /* 2 at 65..66 */
+    w4_bw_code(&b, 2, 2);                        /* 3 at 67 */
+    w4_bw_code(&b, 3, 2);
     w4_bw_bits(&b, 127, 7);                      /* 138 zeros (68..205) */
-    w4_bw_code(&b, 2, 2);
+    w4_bw_code(&b, 3, 2);
     w4_bw_bits(&b, 39, 7);                       /* 50 zeros (206..255) */
-    w4_bw_code(&b, 1, 2);                        /* 2 at 256 (EOB) */
+    w4_bw_code(&b, 2, 2);                        /* 3 at 256 (EOB) */
     w4_bw_code(&b, 0, 2);                        /* 0 at 257 (distance) */
     /* Literal codes: 0->00, 65->01, 66->10, 67->110, 256->111. */
     for (size_t i = 0; i < rawlen; i++) {

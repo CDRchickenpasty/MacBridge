@@ -170,15 +170,15 @@ int main(void) {
     CGColorComponents blue = { 0.0, 0.0, 1.0, 1.0 };
     CGContextSetRGBFillColor(c1, &blue);
     CGContextSetRGBFillColor(c2, &blue);
-    CGPoint o = { 2.0, 2.0 };
+    CGPoint o = { 2.25, 2.25 };
     CTLineDraw(c1, line, &o);
     CTLineRelease(line);
 
     CTLineRef la = CTLineCreateWithString(font, "A");
     CTLineRef lb = CTLineCreateWithString(font, "B");
     if (!la || !lb) mb_fail("agent-f-ct-kerning", 10);
-    CGPoint oa = { 2.0, 2.0 };
-    CGPoint ob = { 12.0, 2.0 };
+    CGPoint oa = { 2.25, 2.25 };
+    CGPoint ob = { 12.25, 2.25 };
     CTLineDraw(c2, la, &oa);
     CTLineDraw(c2, lb, &ob);
     CTLineRelease(la);
