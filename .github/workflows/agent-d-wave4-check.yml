@@ -55,6 +55,13 @@ jobs:
           bash tests/run.sh 2>&1 | tee raw.log
           awk '/^Passed:/ { complete = ($2 >= 421 && $4 == 0 && $6 == 0) } END { exit !complete }' raw.log
           test "$(grep -c 'PASS.*JIT differential' raw.log)" -eq 159
+      - name: Compile with -Werror (gcc and clang)
+        run: |
+          set -euo pipefail
+          make clean >/dev/null 2>&1 || true
+          make -j4 CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"
+          make clean >/dev/null 2>&1 || true
+          make -j4 CC=clang CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"
       - name: Lint D scripts
         run: |
           set -euo pipefail
@@ -145,6 +152,33 @@ jobs:
           tail -n 60 /tmp/fresh-tests.log
           awk '/^Passed:/ { complete = ($2 == 439 && $4 == 0 && $6 == 0) } END { exit !complete }' /tmp/fresh-tests.log
           test "$(grep -c 'PASS.*JIT differential' /tmp/fresh-tests.log)" -eq 165
+          mv tests/programs/agent-d/SampleApp.app /tmp/SampleApp.app.away
+          bash tests/run.sh > /tmp/fresh-inactive.log 2>&1 || true
+          tail -n 30 /tmp/fresh-inactive.log
+          awk '/^Passed:/ { complete = ($2 == 421 && $4 == 0 && $6 == 0) } END { exit !complete }' /tmp/fresh-inactive.log
+          test "$(grep -c 'PASS.*JIT differential' /tmp/fresh-inactive.log)" -eq 159
+      - name: Report evidence
+        run: |
+          set -euo pipefail
+          cd /tmp/mb-reg
+          echo "=== registered summary ==="
+          grep '^Passed:' /tmp/registered-tests.log
+          echo "=== XML quote ==="
+          grep -E 'TestAppXML|XML Info.plist' /tmp/registered-tests.log | head -20 || true
+          out=$(timeout 5 env MB_APPKIT_REQUIRE_X11=1 MB_APPKIT_AUTOTERMINATE_MS=500 MB_APPKIT_TRACE=1 ./build/mb-loader tests/programs/agent-d/TestAppXML.app 2>&1 || true)
+          printf '%s\n' "$out" | grep -E 'bundle |window .*mapped|text .*Hello' | head -12 || true
+          echo "=== WM evidence ==="
+          sed -n '/--- agent-d Wave 4 xprop\/xwininfo evidence ---/,/--- end agent-d Wave 4 evidence ---/p' /tmp/registered-tests.log | head -40 || true
+          grep -E 'agent-d-wm-real|real WM|reparented=1' /tmp/registered-tests.log | head -12 || true
+          echo "=== SampleApp trace ==="
+          timeout 10 env MB_APPKIT_REQUIRE_X11=1 MB_APPKIT_AUTOTERMINATE_MS=3000 MB_APPKIT_TRACE=1 ./build/mb-loader tests/programs/agent-d/SampleApp.app 2>&1 | tail -45 || true
+          echo "=== runloop pump quote ==="
+          sed -n '/int mb_appkit_runloop_pump/,/^}/p' src/cf/cf_runloop_dispatch.c
+          echo "=== fresh / inactive summaries ==="
+          grep '^Passed:' /tmp/fresh-tests.log || true
+          grep '^Passed:' /tmp/fresh-inactive.log || true
+          echo "=== MB-STUB grep ==="
+          grep -rn 'MB-STUB' src tests/programs/agent-d | head -10 || true
       - name: Upload failure logs
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -159,5 +193,7 @@ jobs:
             /tmp/reg-apply1.log
             /tmp/reg-check1.log
             /tmp/reg-apply2.log
+            /tmp/fresh-tests.log
+            /tmp/fresh-inactive.log
           if-no-files-found: ignore
           retention-days: 7
