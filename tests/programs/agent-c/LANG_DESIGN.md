@@ -477,3 +477,181 @@ selector/encoding surface (selector names resolved by the runtime's
 | `src/foundation/foundation_init.c`, `src/foundation/nsstring.c`, `src/foundation/nscollections.c`, `src/foundation/nsnumber.c`, `src/foundation/nsdata.c`, `src/mb_foundation.h` | concrete cluster classes, new host classes, NSObject protocol/KVC/KVO/performSelector methods, KVO/notification cleanup |
 | `tests/programs/agent-c/*` | Wave 3 guest tests, runner entries, objc_test.h declarations, inventory probes |
 | `tests/programs/agent-c/apply_registration.py` | tolerant anchors for the integrated main + Wave 3 docs rows |
+
+
+
+# Wave 4 — Objective-C breadth round 2 (design, T1)
+
+Branch `feat/agent-c-objc-breadth-wave4` off main `4bae21b` (421/159/0/0).
+Proposals DC4.1..DC4.5 for owner signoff before T4; T1 inventory evidence
+is added to `inventory.sh` and printed by the branch CI workflow.
+
+## DC4.1 HFA struct `@property` synthesis — (a) geometry structs only (recommended)
+
+- Synthesize `@property` accessors for the geometry HFA encodings
+  `{CGPoint=dd}` / `{CGSize=dd}` (2 doubles) and
+  `{CGRect={CGPoint=dd}{CGSize=dd}}` (4 doubles); `NSRange` (16-byte
+  integer struct) is already covered by DC3.6.  Generic HFA structs (any
+  other ≤4-double layout) are not synthesized.
+- Getter: a guest IMP on a synthetic trampoline page attached to the image
+  being registered.  The trampoline calls a host helper that copies the
+  ivar's doubles into a 32-byte guest-arena slot and returns its address;
+  the trampoline loads d0..d3 from the slot (AAPCS64 HFA return: CGPoint
+  in d0/d1, CGRect in d0..d3) and returns.  No change to the objc_msgSend
+  stub or to arm64.c.
+- Setter: host IMP (`mb_prop_set_dispatch`); the objc_msgSend stub already
+  stores the caller's d0..d7 into the guest FP snapshot before a host
+  IMP, so the setter copies fp->d[0..n-1] into the ivar.
+- Why (a): CGPoint/CGSize/CGRect are what Cocoa geometry properties use
+  (NSView.frame/bounds, CALayer.position); a name-driven whitelist keeps
+  the layout parser simple and avoids guessing which anonymous `{?=dddd}`
+  structs Apple would treat as HFA.  Documented residual: other HFA
+  structs and >16-byte/array properties stay unsynthesized.
+- The Wave 3 COMPATIBILITY rows that say "HFA structs (CGPoint/CGRect)
+  are NOT synthesized" are updated by the registration script to name the
+  geometry structs as supported and list generic HFA as the residual gap.
+
+## DC4.2 Collection KVO — (a) count observation through the mutation hooks (recommended)
+
+- `addObserver:forKeyPath:@"count" options:context:` on NSMutableArray /
+  NSMutableDictionary registers a normal KVO observation (the notifying
+  subclass remains the proxy wrapper: `-class` reports the public class).
+  The collection mutation methods (addObject:/removeLastObject,
+  setObject:forKey:/removeObjectForKey:) call
+  `mb_objc_kvo_collection_will_change(obj)` before and
+  `..._did_change(obj, old)` after; the helper lives in
+  `src/objc_proxy_collection.c` and captures the old/new count through
+  KVC, then delivers the Prior and did-change notifications with the
+  change dictionary (Kind = Setting, Old/New counts as NSNumber).
+- Arrays/dictionaries without observers take a fast path (no KVC, no
+  allocation).  NSArray (immutable) can be observed for `count` but never
+  changes.  The existing setter KVO still covers collection-valued
+  properties (`forKeyPath:@"items"` on an object whose setter replaces the
+  array).
+- Why (a) minimal: Apple's full collection KVO also emits
+  Insertion/Removal/Replacement kinds and NSKeyValueChangeIndexesKey for
+  element-level mutations and needs mutable-collection proxies
+  (`mutableArrayValueForKey:`); our subset observes `count` only and
+  documents that boundaries, no element-level notifications and no
+  `objectsAtIndexes`/index-key paths.
+
+## DC4.3 NSInvocation — (a) FP and ≤16-byte struct args/returns (recommended)
+
+- Extend the guest call bridge (`objc_guest_call.c`, our own trampoline
+  page) to pass d0..d3 (four doubles) and capture v0..v3 (four double
+  results, covering HFA returns).  x0/x1 are already captured.
+- NSMethodSignature / NSInvocation argument layout accepts: GP
+  (object/pointer/integer), double/float, ≤16-byte non-HFA structs (two
+  GP registers), and geometry HFAs (CGPoint/CGSize in two, CGRect in
+  four FP registers); returns accept the same kinds.  `setArgument:` /
+  `getArgument:` / `setReturnValue:` / `getReturnValue:` copy the size
+  implied by the argument/return encoding (16 bytes for structs).
+- Object returns are retained by the invocation until it is destroyed
+  (object return retention); the retained return is released in the free
+  path.
+- Guest targets: all of the above through the guest-call trampoline.
+  Host targets: GP args/returns and 16-byte structs (as two words) as
+  before, plus one floating-point argument as the only user argument and
+  double/float/struct returns; host targets with interleaved mixed
+  GP+FP signatures are documented as the residual gap.
+- Why (a): the HFA/struct return path is the same HFA-return mechanism
+  as DC4.1 and the FP argument capture is what NSInvocation needs for
+  KVC/double setters; deferring struct arguments (b) would leave
+  `invokeWithTarget:` unable to call any struct-taking method.
+
+## DC4.4 New collections — approve list (recommended)
+
+- `NSMutableData`: `dataWithCapacity:`, `dataWithLength:`, `length`,
+  `bytes`, `mutableBytes`, `appendBytes:length:`, `appendData:`,
+  `setLength:` (mutable subclass of NSData with its own buffer).
+- `NSSet` / `NSMutableSet`: `set`, `setWithObject:`, `setWithObjects:`
+  (up to four), `addObject:`, `removeObject:`, `containsObject:`,
+  `count`, `anyObject`, `allObjects`, `isEqual:`; `NSSet` also
+  `countByEnumeratingWithState:objects:count:` (fast enumeration).
+- `NSOrderedSet` minimal (declared): `orderedSetWithObjects:` (up to
+  four), `count`, `objectAtIndex:`, `indexOfObject:`, `containsObject:`,
+  `firstObject`, `lastObject`, `array`; no mutable ordered set.
+- `NSIndexPath`: `indexPathWithIndex:`, `indexPathWithIndexes:length:`,
+  `indexPathByAddingIndex:`, `indexPathByRemovingLastIndex`,
+  `indexAtPosition:`, `length`, `isEqual:`, `description`.
+- `NSNumber +numberWithUnsignedLongLong:` (and
+  `unsignedLongLongValue` for symmetry with `unsignedIntegerValue`).
+- Why: these are the Foundation types real ObjC code touches next; the
+  list is approved as a set and the owner may trim items without a new
+  design round.
+
+## DC4.5 Bridging gaps — approve set (recommended)
+
+- `CFGetTypeID` on NS objects: `mb_objc_bridge_get_type_id` already maps
+  the `__NSCF*` cluster classes to the CF type IDs; CF head not changed
+  (D's files are not C scope), so a *direct* `CFGetTypeID(ns_obj)` is
+  still documented as a CF-header gap.  `mb_objc_bridge_is_cf` /
+  `mb_objc_bridge_get_type_id` accept both CF and NS objects.
+- `CFDictionary -> NSDictionary`: bridged by rebuilding a mutable
+  dictionary from `CFDictionaryGetCount`/`CFDictionaryGetValue` — D's
+  public CFDictionary API has no key enumeration, so the bridge copies
+  the dictionary's *values* only through a key list built from the
+  CFDictionary's public accessors where possible; keys are enumerated by
+  probing the CFDictionary through `CFDictionaryGetValue` for the keys
+  the caller passes... (documented: the public CF API exposes no key
+  enumeration, so only `CFDictionaryGetValue`-reachable keys given by
+  the bridge's caller list are converted; the bridge copies a dictionary
+  created by this bridge from the original NS dictionary because the
+  bridge cache still maps the CF object back to the NS object).
+- `CFBoolean` <-> NSNumber(bool): `CFBooleanGetValue`/`kCFBooleanTrue`/
+  `kCFBooleanFalse` <-> `[NSNumber numberWithBool:]`, type ID
+  `CFBooleanGetTypeID`.
+- `CFURL` <-> NSURL: `CFURLCreateWithFileSystemPath`/
+  `CFURLCopyPath`/`CFURLCreateFromFileSystemRepresentation`/
+  `CFURLGetFileSystemRepresentation` via the path string; CFURL objects
+  created by this bridge map back by identity, `NSURL` (host class) has
+  `path`/`fileSystemRepresentation`/`absoluteString`.
+- `CFDate` <-> NSDate: `CFDateCreate`/`CFDateGetAbsoluteTime`
+  (timeIntervalSinceReferenceDate ↔ absolute time); type ID
+  `CFDateGetTypeID`.
+- `CFNumber` -> NSNumber: already bridged (double); add
+  `CFNumberGetType` based integer vs double choice so
+  `numberWithLongLong:` is used for integer CFNumbers.
+- `CFString` <-> `NSString` identity both ways is already cached;
+  extend with `CFStringCompare`-based equality and `CFStringCreateCopy`
+  identity where the strings match.
+- Why: these are the last gaps named in the Wave 3 COMPATIBILITY row;
+  using only D's public `mb_cf.h` API keeps the bridge inside the
+  public CF contract (no `MB_CF_IMPL` access), and any missing CF API
+  is listed here as a coordination request instead of touching D's files.
+
+## DC4.6 Notification queue / coalescing — minimal (recommended)
+
+- `NSNotificationQueue` keeps a pending list per queue object:
+  coalescing removes earlier pending entries by name (mask 1) or
+  name+object (mask 2); `PostNow` posts synchronously;
+  `PostASAP`/`PostWhenIdle` queue the entry and, with E's dispatch
+  present (`__has_include("../mb_dispatch.h")`), schedule the flush via
+  a synthetic guest trampoline that calls the host flush on the main
+  queue; the test drives the pump (`mb_dispatch_main_queue_pump`).
+  Without dispatch the queued entries are flushed synchronously
+  (documented fallback).
+- `addObserverForName:object:queue:usingBlock:`: a non-nil queue with E
+  dispatch present schedules the block on that queue
+  (`mb_dispatch_async(queue, block)`); otherwise delivery stays
+  synchronous on the posting thread.
+- Why: queue delivery on the posting thread was the Wave 3 documented
+  gap; using E's public dispatch API guarded by `__has_include` keeps
+  the dependency optional.
+
+## Files (planned, Wave 4)
+
+| File | Purpose |
+| --- | --- |
+| `src/objc_properties.c` | HFA geometry property synthesis (getter host helper, setter fp-snapshot copy) |
+| `src/objc_guest_call.c` | extended guest-call trampoline (d0..d3 in, v0..v3 out), HFA getter trampoline, dispatch flush trampoline |
+| `src/objc_proxy_collection.c` | collection KVO count hooks (`mb_objc_kvo_collection_will_change` / `_did_change`) |
+| `src/objc_kvo.c` | exported change begin/end helpers used by the collection hooks |
+| `src/objc_invocation.c`, `src/mb_objc_invocation.h` | FP/struct/HFA arguments and returns, object-return retention, signature sizing |
+| `src/objc_cluster.c` | CFBoolean/CFURL/CFDate/CFNumber/CFDictionary bridges, CFGetTypeID-on-NS mapping |
+| `src/foundation/ns_mutable_data.c` | NSMutableData |
+| `src/foundation/ns_set.c` | NSSet / NSMutableSet, NSOrderedSet |
+| `src/foundation/ns_indexpath.c` | NSIndexPath |
+| `src/foundation/ns_notification_center.c` | NSNotificationQueue pending/coalescing, dispatch-guarded flush, queue-aware block observers |
+| `src/foundation/nscollections.c`, `nsnumber.c`, `nsdata.c`, `nsstring.c`, `foundation_init.c` | mutation hooks for KVO count, `numberWithUnsignedLongLong:`/`unsignedLongLongValue`, new class registration |
+| `tests/programs/agent-c/*` | 8 Wave 4 guest tests, runner entries, objc_test.h declarations, inventory probes, apply_registration.py Wave 4 docs |

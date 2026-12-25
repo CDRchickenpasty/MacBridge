@@ -364,16 +364,20 @@ typedef struct {
     uint64_t x0;   /* integer/pointer/object result */
     uint64_t x1;   /* second 8-byte word for 16-byte composite results */
     double v0;     /* floating-point result (d0) */
+    double v[4];   /* v0..v3 floating-point results (HFA/double) */
     int ok;        /* 1 when the call ran */
 } mb_objc_call_result_t;
 
 /* Guest call bridge (objc_guest_call.c): enter a guest ARM64 IMP from host
- * C through a synthetic trampoline page, capturing x0/x1/v0; d0 is passed
- * to the callee.  Nested calls keep every caller's stack acceptable to
- * mem_ok(). */
+ * C through a synthetic trampoline page, capturing x0/x1 and v0..v3; d0 is
+ * passed to the callee (mb_objc_guest_call) or d0..d3 (mb_objc_guest_call_v,
+ * gp = x0..x5 and fp = d0..d3 bit patterns).  Nested calls keep every
+ * caller's stack acceptable to mem_ok(). */
 int mb_objc_guest_call(uint64_t fn, uint64_t x0, uint64_t x1, uint64_t x2,
                        uint64_t x3, uint64_t x4, uint64_t x5, uint64_t d0,
                        mb_objc_call_result_t *out);
+int mb_objc_guest_call_v(uint64_t fn, const uint64_t gp[6],
+                         const uint64_t fp[4], mb_objc_call_result_t *out);
 int mb_objc_call_entry(void *imp, int imp_kind, uint64_t self, uint64_t sel,
                        uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5,
                        uint64_t d0, mb_objc_call_result_t *out);
@@ -384,6 +388,8 @@ int mb_objc_add_image_segment(void *addr, size_t size, int prot,
 int mb_objc_imp_is_guest_code(const void *imp);
 int mb_objc_imp_kind_for(const void *imp, const char *types);
 void *mb_objc_struct_get_trampoline(void);
+void *mb_objc_hfa_get_trampoline(void);
+void *mb_objc_host_trampoline(void *host_fn);
 
 /* KVC / KVO / invocation / fastenum method tables for Foundation setup. */
 const mb_host_method_t *mb_objc_kvc_instance_methods(void);
@@ -405,6 +411,12 @@ int mb_objc_is_invocation_object(void *obj);
 int mb_objc_is_notification_object(void *obj);
 void mb_notification_cleanup(void *obj);
 void mb_objc_kvo_object_cleanup(void *obj);
+int mb_objc_kvo_has_observer(void *obj, const char *key);
+int mb_objc_kvo_change_begin(void *obj, const char *key, void *oldv);
+void mb_objc_kvo_change_end(void *obj, const char *key, void *oldv,
+                            void *newv);
+void *mb_objc_kvo_collection_will_change(void *obj);
+void mb_objc_kvo_collection_did_change(void *obj, void *oldv);
 void mb_objc_bridge_object_cleanup(void *obj);
 void *mb_objc_proxy_forward_imp(void);
 int mb_objc_proxy_forward(void *self, void *sel, uint64_t a2, uint64_t a3,
@@ -414,6 +426,7 @@ void *mb_objc_proxy_class(void);
 void *mb_objc_kvo_lookup_symbol(const char *name);
 void mb_objc_kvo_attach_slots(void *img);
 void *mb_objc_prop_struct_get(void *self, void *sel);
+void *mb_objc_prop_hfa_get(void *self, void *sel);
 const char *mb_objc_ivar_type_encoding(void *ivar);
 
 /* Concrete class-cluster getters (foundation_init.c). */
@@ -428,5 +441,26 @@ mb_class_t *mb_foundation_nsproxy_class(void);
 mb_class_t *mb_foundation_nsnotification_class(void);
 mb_class_t *mb_foundation_nsnotificationcenter_class(void);
 mb_class_t *mb_foundation_nsnotificationqueue_class(void);
+mb_class_t *mb_foundation_nsmutabledata_class(void);
+mb_class_t *mb_foundation_nsset_class(void);
+mb_class_t *mb_foundation_nsmutableset_class(void);
+mb_class_t *mb_foundation_nsorderedset_class(void);
+mb_class_t *mb_foundation_nsindexpath_class(void);
+
+/* Wave 4 collections / bridging (ns_mutable_data.c, ns_set.c,
+ * ns_indexpath.c, objc_cluster.c). */
+const mb_host_method_t *mb_nsmutabledata_instance_methods(void);
+const mb_host_method_t *mb_nsmutabledata_class_methods(void);
+const mb_host_method_t *mb_nsset_instance_methods(void);
+const mb_host_method_t *mb_nsset_class_methods(void);
+const mb_host_method_t *mb_nsmutableset_instance_methods(void);
+const mb_host_method_t *mb_nsorderedset_instance_methods(void);
+const mb_host_method_t *mb_nsorderedset_class_methods(void);
+const mb_host_method_t *mb_nsindexpath_instance_methods(void);
+const mb_host_method_t *mb_nsindexpath_class_methods(void);
+void mb_nsset_cleanup(void *obj);
+/* CFDictionary -> NSDictionary conversion with a caller-supplied key list
+ * (D's public CFDictionary API has no key enumeration); implemented in
+ * objc_cluster.c, declared in mb_objc_bridge.h. */
 
 #endif

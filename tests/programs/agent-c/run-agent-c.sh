@@ -52,7 +52,7 @@ debug_dump() {
   local dbg="" out_tail=""
   if [[ $show_interp == 1 ]]; then
     dbg=$(MB_OBJC_DEBUG=1 MB_JIT=0 timeout "$RUN_TIMEOUT" "$LOADER" "$bin" 2>&1 |
-          grep -E 'objc: send|objc: super2|objc: methods|objc: load|objc: category|objcdbg|nslogdbg|nsstrdbg|nsfmtdbg|faulting|unimplemented|mb-loader: arm64' |
+          grep -E 'objc: send|objc: super2|objc: methods|objc: load|objc: category|objcdbg|nslogdbg|nsstrdbg|nsfmtdbg|nqdbg|faulting|unimplemented|mb-loader: arm64' |
           tail -n 30)
     out_tail=$(MB_JIT=0 timeout "$RUN_TIMEOUT" "$LOADER" "$bin" 2>&1 | tail -2)
   fi
@@ -195,6 +195,15 @@ check_test agent-c-initialize-thread "OK objc-initialize-thread"
 check_test agent-c-weak-stress "OK objc-weak-stress"
 check_test agent-c-fastenum "OK objc-fastenum"
 check_test agent-c-proxy "OK objc-proxy"
+check_test agent-c-constant-string "OK objc-constant-string"
+check_test agent-c-hfa-property "OK objc-hfa-property"
+check_test agent-c-kvo-collection "OK objc-kvo-collection"
+check_test agent-c-invocation-fp "OK objc-invocation-fp"
+check_test agent-c-invocation-struct "OK objc-invocation-struct"
+check_test agent-c-nsmutabledata "OK objc-nsmutabledata"
+check_test agent-c-nsset "OK objc-nsset"
+check_test agent-c-bridging2 "OK objc-bridging2"
+check_test agent-c-notification-queue "OK objc-notification-queue"
 
 if [[ -x "$OUT/agent-c-foundation-nslog" ]]; then
   d1=$(MB_JIT=0 "$LOADER" "$OUT/agent-c-foundation-nslog" 2>&1 | sha256sum | cut -d' ' -f1)

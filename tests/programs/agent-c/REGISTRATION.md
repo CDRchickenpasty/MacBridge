@@ -37,11 +37,24 @@ Agent A's add-block anchors on the `darwin_syscall` build line and the
 syscall-translation comment; agent B's suite hook anchors on the hello_bind
 `fi` tail. All three anchors are disjoint and order-independent.
 
-Counts contributed by the hook: 17 guest tests + the NSLog deterministic
-digest = 18 checks (`ok "agent C: ..."`) and 17 interp/JIT comparisons
-(`ok "JIT differential <name> == interpreter"`), i.e. +35 to `Passed` and
-+17 comparisons in the standard `tests/run.sh` summary (the same way `run_diff`
-counts a JIT differential success as one PASS).
+Counts contributed by the hook: 40 guest tests + the NSLog deterministic
+digest = 41 checks (`ok "agent C: ..."`) and 40 interp/JIT comparisons
+(`ok "JIT differential <name> == interpreter"`), i.e. +81 to `Passed` and
++40 comparisons in the standard `tests/run.sh` summary (the same way `run_diff`
+counts a JIT differential success as one PASS).  Wave 4 adds 9 tests
+(`agent-c-constant-string`, `agent-c-hfa-property`, `agent-c-kvo-collection`,
+`agent-c-invocation-fp`, `agent-c-invocation-struct`,
+`agent-c-nsmutabledata`, `agent-c-nsset`, `agent-c-bridging2`,
+`agent-c-notification-queue`) over Wave 3's 32 checks / 31 comparisons.
+
+Wave 4 adds no new shared-file registration requests: the new host sources
+(`src/objc_proxy_collection.c`, `src/foundation/ns_mutable_data.c`, `ns_set.c`,
+`ns_indexpath.c`) are covered by the existing `src/objc_*.c` and
+`src/foundation/*.c` wildcards, the new guest symbols are internal runtime
+entries (`_mb_objc_lookup_symbol`, bridge helpers) resolved by
+`mb_objc_lookup_symbol`, and the dispatch scheduling in
+`ns_notification_center.c` is optional through `__has_include("../mb_dispatch.h")`
+with a synchronous fallback when the header is absent.
 
 ## Not needed
 
@@ -71,6 +84,17 @@ counts a JIT differential success as one PASS).
   used from `objc_runtime.c` and `objc_arc.c`). The no-op single-threaded
   fallback compiles only when the header is absent and is marked
   `/* stub marker: agent-a mb_pthread_* */`.
+- Agent D `src/mb_cf.h` (public API only): the Wave 4 bridge uses
+  CFBoolean/CFNumber/CFURL/CFDate/CFDictionary public functions; D's public
+  CFDictionary subset has no key enumeration, so
+  `mb_objc_bridge_cf_dictionary_to_ns(cf, keys, nkeys)` takes a caller key
+  list and `mb_objc_bridge_cf_to_ns` maps only dictionaries the bridge
+  created (coordination request: `CFDictionaryGetKeysAndValues`).
+- Agent E `src/mb_dispatch.h`: `mb_dispatch_get_main_queue`,
+  `mb_dispatch_async_f` and `mb_dispatch_main_queue_pump` drive the
+  NSNotificationQueue flush and queued block observations through the
+  generic host-call trampoline; guarded by `__has_include`, synchronous
+  fallback without the header.
 
 ## Docs
 
@@ -88,6 +112,13 @@ counts a JIT differential success as one PASS).
   agent C section).
 - `CHANGELOG.md`: agent C entry under `## 0.3.6 (in development)`, the
   language-gaps entries and the updated known-gaps list (idempotent).
+- Wave 4: `COMPATIBILITY.md` HFA property row updated (geometry HFAs are
+  synthesized), Wave 4 rows appended (HFA properties, collection KVO count,
+  NSInvocation FP/struct/HFA, NSMutableData/NSSet/NSOrderedSet/NSIndexPath,
+  bridging gaps, notification queue, constant-string isa symbol, current
+  residual gaps), Wave 4 sections in `ARCHITECTURE.md`/`ROADMAP.md` and a
+  Wave 4 `CHANGELOG.md` entry.  The Wave 3 block markers stay intact so the
+  script remains idempotent on the Wave 3 tree.
 
 The validation recipe (no committed workflow): on a checkout of the base tree,
 run `python3 tests/programs/agent-a/apply_registration.py --check .` /
