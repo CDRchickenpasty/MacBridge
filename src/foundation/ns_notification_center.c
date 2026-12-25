@@ -244,25 +244,24 @@ static void mb_nc_deliver_one(const mb_nc_deliv_t *d, void *notif) {
                     d->queue);
 #if defined(MB_NC_HAVE_DISPATCH)
         if (d->queue) {
-            int sched = 0;
+            /* Retain outside mb_objc_lock: objc_retain/mb_blocks_retain take
+             * the runtime lock themselves (non-recursive mutex). */
+            void *rblock = mb_blocks_retain(d->block);
+            void *rnotif = objc_retain(notif);
+            int added = 0;
             mb_objc_lock();
-            if (g_nc_nasync < 64) {
-                g_nc_async[g_nc_nasync].block = mb_blocks_retain(d->block);
-                g_nc_async[g_nc_nasync].notif = objc_retain(notif);
+            if (g_nc_nasync < 64 && rblock && rnotif) {
+                g_nc_async[g_nc_nasync].block = rblock;
+                g_nc_async[g_nc_nasync].notif = rnotif;
                 g_nc_async[g_nc_nasync].queue = d->queue;
-                if (g_nc_async[g_nc_nasync].block &&
-                    g_nc_async[g_nc_nasync].notif)
-                    g_nc_nasync++;
-                else {
-                    if (g_nc_async[g_nc_nasync].block)
-                        objc_release(g_nc_async[g_nc_nasync].block);
-                    if (g_nc_async[g_nc_nasync].notif)
-                        objc_release(g_nc_async[g_nc_nasync].notif);
-                }
-                sched = g_nc_nasync > 0;
+                g_nc_nasync++;
+                added = 1;
             }
             mb_objc_unlock();
-            if (sched) {
+            if (!added) {
+                if (rblock) objc_release(rblock);
+                if (rnotif) objc_release(rnotif);
+            } else {
                 void *tramp =
                     mb_objc_host_trampoline((void *)&mb_nc_dispatch_pending);
                 if (tramp) {
@@ -276,22 +275,25 @@ static void mb_nc_deliver_one(const mb_nc_deliv_t *d, void *notif) {
                         fprintf(stderr, "nqdbg deliver async done\n");
                     return;
                 }
-                /* no trampoline page: fall through to synchronous */
+                /* no trampoline page: pull the entry back out and deliver
+                 * synchronously (releases happen outside the lock) */
+                int pulled = 0;
                 mb_objc_lock();
                 for (int i = 0; i < g_nc_nasync; i++) {
                     if (g_nc_async[i].queue == d->queue &&
-                        g_nc_async[i].block == d->block) {
-                        if (g_nc_async[i].block)
-                            objc_release(g_nc_async[i].block);
-                        if (g_nc_async[i].notif)
-                            objc_release(g_nc_async[i].notif);
+                        g_nc_async[i].block == rblock) {
                         for (int j = i + 1; j < g_nc_nasync; j++)
                             g_nc_async[j - 1] = g_nc_async[j];
                         g_nc_nasync--;
+                        pulled = 1;
                         break;
                     }
                 }
                 mb_objc_unlock();
+                if (pulled) {
+                    objc_release(rblock);
+                    objc_release(rnotif);
+                }
             }
         }
 #endif
@@ -594,6 +596,10 @@ static int mb_nq_enqueue_style(void *queue_obj, void *notif,
     }
     void *removed[MB_NQ_MAX];
     int nremoved = 0;
+    /* objc_retain takes the runtime lock itself; retain before locking and
+     * release the spare copy outside the lock if the list was full. */
+    void *rnotif = objc_retain(notif);
+    int appended = 0;
     mb_objc_lock();
     if (mask & 3) {
         for (int i = 0; i < g_nq_pending; ) {
@@ -609,11 +615,13 @@ static int mb_nq_enqueue_style(void *queue_obj, void *notif,
     }
     if (g_nq_pending < MB_NQ_MAX) {
         g_nq[g_nq_pending].queue_obj = queue_obj;
-        g_nq[g_nq_pending].notif = objc_retain(notif);
+        g_nq[g_nq_pending].notif = rnotif;
         g_nq[g_nq_pending].style = style;
         g_nq_pending++;
+        appended = 1;
     }
     mb_objc_unlock();
+    if (!appended && rnotif) objc_release(rnotif);
     for (int i = 0; i < nremoved; i++)
         if (removed[i]) objc_release(removed[i]);
 #if defined(MB_NC_HAVE_DISPATCH)

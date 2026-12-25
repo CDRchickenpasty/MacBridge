@@ -82,7 +82,7 @@ int main(void) {
         NSObject *obj = [[NSObject alloc] init];
         if (!obj) FAIL(15);
         else {
-            NSUInteger rc0 = [obj retainCount];
+            long rc0 = mb_objc_refcount((__bridge void *)obj);
             if (rc0 < 1) FAIL(16);
             NSInvocation *inv2 = sigId
                 ? [NSInvocation invocationWithMethodSignature:sigId] : nil;
@@ -96,7 +96,7 @@ int main(void) {
                 void *raw = 0;
                 [inv2 getReturnValue:&raw];
                 if (raw != pv) FAIL(18);
-                NSUInteger rc1 = [obj retainCount];
+                long rc1 = mb_objc_refcount((__bridge void *)obj);
                 if (!(rc1 > rc0)) FAIL(19);
 
                 /* retainArguments retains the object argument (and target) */
@@ -104,19 +104,19 @@ int main(void) {
                     invocationWithMethodSignature:sigId];
                 if (!inv3) FAIL(20);
                 else {
-                    NSUInteger rca = [obj retainCount];
+                    long rca = mb_objc_refcount((__bridge void *)obj);
                     [inv3 setTarget:c];
                     [inv3 setSelector:sId];
                     [inv3 setArgument:&pv atIndex:2];
                     [inv3 retainArguments];
                     if ([inv3 argumentsRetained] != 1) FAIL(21);
-                    NSUInteger rcb = [obj retainCount];
+                    long rcb = mb_objc_refcount((__bridge void *)obj);
                     if (rcb != rca + 1) FAIL(22);
                     [inv3 invoke];
                     void *raw2 = 0;
                     [inv3 getReturnValue:&raw2];
                     if (raw2 != pv) FAIL(23);
-                    NSUInteger rcc = [obj retainCount];
+                    long rcc = mb_objc_refcount((__bridge void *)obj);
                     if (!(rcc > rcb)) FAIL(24);
                     void *ga = 0;
                     [inv3 getArgument:&ga atIndex:2];

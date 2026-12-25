@@ -206,6 +206,7 @@ static void *mb_lookup_core(const char *name) {
         S("__objc_empty_vtable", &g_objc_empty_vtable),
         /* internal test probes */
         S("_mb_objc_lookup_symbol", mb_objc_lookup_symbol),
+        S("_mb_objc_refcount", mb_objc_refcount),
         S("_mb_objc_live_object_count", mb_objc_live_object_count),
         S("_mb_objc_total_alloc_count", mb_objc_total_alloc_count),
         S("_mb_objc_total_free_count", mb_objc_total_free_count),

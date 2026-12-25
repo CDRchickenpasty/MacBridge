@@ -205,6 +205,7 @@ extern long mb_objc_live_object_count(void);
 extern long mb_objc_balance_error_count(void);
 extern long mb_objc_total_alloc_count(void);
 extern long mb_objc_total_free_count(void);
+extern long mb_objc_refcount(void *obj);
 
 /* Blocks (libclosure ABI): _Block_copy/_Block_release/_Block_object_* and
  * the concrete block classes are resolved through the runtime symbol
